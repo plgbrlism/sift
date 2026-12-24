@@ -14,15 +14,11 @@ Reduce total file volume before semantic processing, without touching originals.
 - Track scan roots with stable ids so quarantine paths mirror relative structure.
 
 ## 2. Exact Deduplication (Images & Videos)
-Tiered funnel, using cached hashes:
-1. Group by exact file byte size.
-2. For size groups > 1: compute `blake3` over first 16 KiB (prefix hash).
-3. For prefix collisions: compute full `blake3` in parallel with `rayon`.
-4. Group by full hash. Skip unique sizes without reading whole files.
-
-Details:
-- Use mmap only for large files; buffered read for small files.
+- `scan` computes full `blake3` once for every new/changed media file (parallel with `rayon`, 1 MiB buffered reads) and caches it in the catalog.
+- Prefix hashing is not used in `scan`: every file needs a content hash for cache keying, so a prefix pass would add reads without avoiding a full hash.
+- Exact groups derive from cached full hashes: size is grouped implicitly, identical hashes are duplicates. No re-reads during `dedup plan`.
 - Cache by path + size + mtime_ns; re-hash only changed files.
+- Hardlinks share one hash: unchanged hardlinks reuse by `(dev, ino)` / volume file index; a modified inode re-hashes.
 - All files in an exact group share one content hash in the catalog.
 
 ## 3. Near-Duplicate Detection (Images Only)

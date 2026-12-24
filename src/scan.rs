@@ -1,0 +1,349 @@
+use anyhow::{Context, Result};
+use rayon::prelude::*;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs::{File, Metadata};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+use walkdir::WalkDir;
+
+use crate::catalog::{Catalog, NewFile};
+use crate::media::{self, Kind};
+
+#[derive(Debug, Default, Serialize)]
+pub struct ScanError {
+    pub path: String,
+    pub stage: String,
+    pub error: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ScanReport {
+    pub roots: Vec<String>,
+    pub files_found: usize,
+    pub images: usize,
+    pub videos: usize,
+    pub skipped_unsupported: usize,
+    pub hashed: usize,
+    pub reused: usize,
+    pub hardlinked: usize,
+    pub unique_hashes: usize,
+}
+
+struct Entry {
+    path: String,
+    size: i64,
+    mtime_ns: i64,
+    ext: String,
+    kind: Kind,
+    identity: Option<String>,
+}
+
+fn walk_roots(roots: &[PathBuf]) -> (Vec<Entry>, usize, Vec<ScanError>) {
+    let mut entries = Vec::new();
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+    for root in roots {
+        for item in WalkDir::new(root).follow_links(false) {
+            let entry = match item {
+                Ok(e) => e,
+                Err(e) => {
+                    errors.push(ScanError {
+                        path: e
+                            .path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                        stage: "walk".into(),
+                        error: e.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let Some((ext, kind)) = media::classify_path(path) else {
+                skipped += 1;
+                continue;
+            };
+            match entry.metadata() {
+                Ok(meta) => match entry_info(path, &meta, ext, kind) {
+                    Ok(e) => entries.push(e),
+                    Err(e) => errors.push(ScanError {
+                        path: path.display().to_string(),
+                        stage: "metadata".into(),
+                        error: e.to_string(),
+                    }),
+                },
+                Err(e) => errors.push(ScanError {
+                    path: path.display().to_string(),
+                    stage: "metadata".into(),
+                    error: e.to_string(),
+                }),
+            }
+        }
+    }
+    (entries, skipped, errors)
+}
+
+fn mtime_ns(meta: &Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn entry_info(path: &Path, meta: &Metadata, ext: String, kind: Kind) -> Result<Entry> {
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    Ok(Entry {
+        path: abs.to_string_lossy().into_owned(),
+        size: meta.len().min(i64::MAX as u64) as i64,
+        mtime_ns: mtime_ns(meta),
+        ext,
+        kind,
+        identity: file_identity(meta),
+    })
+}
+
+#[cfg(unix)]
+fn file_identity(meta: &Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(meta: &Metadata) -> Option<String> {
+    use std::os::windows::fs::MetadataExt;
+    match (meta.volume_serial_number(), meta.file_index()) {
+        (Some(v), Some(i)) => Some(format!("{v}:{i}")),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(_meta: &Metadata) -> Option<String> {
+    None
+}
+
+pub fn hash_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+pub fn scan(
+    cat: &mut Catalog,
+    roots: &[PathBuf],
+    _jobs: Option<usize>,
+) -> Result<(ScanReport, Vec<ScanError>)> {
+    let (entries, skipped, mut errors) = walk_roots(roots);
+    let cached = cat.cached_files()?;
+    let mut report = ScanReport {
+        roots: roots.iter().map(|r| r.display().to_string()).collect(),
+        files_found: entries.len(),
+        skipped_unsupported: skipped,
+        ..Default::default()
+    };
+
+    let mut identity_hashes: HashMap<String, String> = HashMap::new();
+    let mut resolved: Vec<Option<String>> = vec![None; entries.len()];
+    let mut to_hash: Vec<usize> = Vec::new();
+    let mut pending_rep: HashMap<String, usize> = HashMap::new();
+    let mut linked: Vec<(usize, usize)> = Vec::new();
+
+    // validated cache hits first so hardlinks to unchanged files reuse the hash
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(h) = cached.get(&e.path)
+            && h.size == e.size
+            && h.mtime_ns == e.mtime_ns
+            && !h.hash.is_empty()
+        {
+            resolved[i] = Some(h.hash.clone());
+            report.reused += 1;
+            if let Some(id) = &e.identity {
+                identity_hashes
+                    .entry(id.clone())
+                    .or_insert_with(|| h.hash.clone());
+            }
+        }
+    }
+
+    for (i, e) in entries.iter().enumerate() {
+        if resolved[i].is_some() {
+            continue;
+        }
+        if let Some(id) = &e.identity {
+            if let Some(h) = identity_hashes.get(id) {
+                resolved[i] = Some(h.clone());
+                report.hardlinked += 1;
+                continue;
+            }
+            if let Some(&rep) = pending_rep.get(id) {
+                linked.push((i, rep));
+                continue;
+            }
+            pending_rep.insert(id.clone(), i);
+        }
+        to_hash.push(i);
+    }
+
+    let results: Vec<(usize, Result<String, String>)> = to_hash
+        .par_iter()
+        .map(|&i| {
+            let e = &entries[i];
+            (
+                i,
+                hash_file(Path::new(&e.path)).map_err(|err| err.to_string()),
+            )
+        })
+        .collect();
+
+    for (i, res) in results {
+        match res {
+            Ok(h) => {
+                if let Some(id) = &entries[i].identity {
+                    identity_hashes.insert(id.clone(), h.clone());
+                }
+                resolved[i] = Some(h);
+                report.hashed += 1;
+            }
+            Err(err) => errors.push(ScanError {
+                path: entries[i].path.clone(),
+                stage: "hash".into(),
+                error: err,
+            }),
+        }
+    }
+
+    for (i, rep) in linked {
+        if let Some(h) = resolved[rep].clone() {
+            resolved[i] = Some(h);
+            report.hardlinked += 1;
+        } else {
+            // representative failed: hash this hardlink directly
+            match hash_file(Path::new(&entries[i].path)) {
+                Ok(h) => {
+                    resolved[i] = Some(h);
+                    report.hashed += 1;
+                }
+                Err(err) => errors.push(ScanError {
+                    path: entries[i].path.clone(),
+                    stage: "hash".into(),
+                    error: err.to_string(),
+                }),
+            }
+        }
+    }
+
+    let mut new_files = Vec::with_capacity(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        match e.kind {
+            Kind::Image => report.images += 1,
+            Kind::Video => report.videos += 1,
+        }
+        if let Some(h) = &resolved[i] {
+            new_files.push(NewFile {
+                path: &e.path,
+                hash: h,
+                size: e.size,
+                mtime_ns: e.mtime_ns,
+                ext: &e.ext,
+                kind: e.kind,
+                identity: e.identity.as_deref(),
+            });
+        } else {
+            // record metadata even when hashing failed so status reflects it
+            cat.touch_file(&e.path, e.size, e.mtime_ns, e.identity.as_deref())?;
+        }
+    }
+    cat.upsert_files(&new_files)?;
+    report.unique_hashes = cat.stats()?.unique_hashes as usize;
+    Ok((report, errors))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("sift-test-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scan_reuses_cache_and_hardlinks() {
+        let dir = tmpdir("scan");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"same").unwrap();
+        std::fs::write(root.join("b.jpg"), b"same").unwrap();
+        std::fs::write(root.join("c.mp4"), b"video-data").unwrap();
+        std::fs::write(root.join("note.txt"), b"ignored").unwrap();
+        #[cfg(unix)]
+        std::fs::hard_link(root.join("a.jpg"), root.join("e.jpg")).unwrap();
+
+        let db = dir.join("catalog.sqlite");
+        let mut cat = Catalog::open(&db).unwrap();
+        let (r1, errs) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        assert!(errs.is_empty());
+        assert_eq!(r1.files_found, if cfg!(unix) { 4 } else { 3 });
+        assert_eq!(r1.skipped_unsupported, 1);
+        assert_eq!(r1.images, if cfg!(unix) { 3 } else { 2 });
+        assert_eq!(r1.videos, 1);
+        assert_eq!(r1.hashed, 3);
+        #[cfg(unix)]
+        assert_eq!(r1.hardlinked, 1);
+
+        let ha = cat
+            .file_hash(&root.join("a.jpg").canonicalize().unwrap().to_string_lossy())
+            .unwrap()
+            .unwrap();
+        let hb = cat
+            .file_hash(&root.join("b.jpg").canonicalize().unwrap().to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!(ha, hb);
+        assert_eq!(ha, blake3::hash(b"same").to_hex().to_string());
+        #[cfg(unix)]
+        {
+            let he = cat
+                .file_hash(&root.join("e.jpg").canonicalize().unwrap().to_string_lossy())
+                .unwrap()
+                .unwrap();
+            assert_eq!(ha, he);
+        }
+
+        let (r2, _) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        assert_eq!(r2.hashed, 0);
+        assert_eq!(r2.reused, if cfg!(unix) { 4 } else { 3 });
+        assert_eq!(r2.hardlinked, 0);
+
+        // modified file forces rehash
+        let p = root.join("c.mp4");
+        std::fs::write(&p, b"changed-video-data").unwrap();
+        let (r3, _) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        assert_eq!(r3.hashed, 1);
+        assert_eq!(r3.reused, if cfg!(unix) { 3 } else { 2 });
+
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

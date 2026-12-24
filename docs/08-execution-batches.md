@@ -8,14 +8,14 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Commit.
 - **Gate:** user reviews final scope and plan.
 
-## Batch 1 — Crate Scaffold, Catalog, and Scan
+## Batch 1 — Crate Scaffold, Catalog, and Scan (done)
 - Set up `sift` crate: clap CLI with global flags, JSON envelope, error handling, logging to stderr.
-- SQLite catalog with migrations (files, file_hashes, signatures, embeddings, classifications, journal).
+- SQLite catalog with migrations (`files`, `signatures`, `embeddings`, `classifications`, `journal`).
 - Media extension table (images incl. HEIC; videos incl. MOV).
-- `sift scan <roots...>`: recursive walk, hardlink detection, size/mtime tracking, BLAKE3 content hash with size -> prefix -> full funnel, cache reuse.
+- `sift scan <roots...>`: recursive walk, hardlink detection, size/mtime tracking, full BLAKE3 content hash for new/changed files, cache reuse by path + size + mtime.
 - `sift status`.
 - Unit tests for funnel, cache, extension classification, JSON envelope.
-- **Gate:** scan a small subset, verify JSON and catalog; rescan shows skipped unchanged files.
+- **Gate:** passed: 358-file subset scanned, JSON and catalog verified; rescan showed 358 reused, 0 hashed; 2 unit tests green; clippy clean.
 
 ## Batch 2 — Exact Dedup Plan
 - Group by content hash; keeper selection rules.

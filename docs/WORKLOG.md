@@ -134,3 +134,29 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit finalized docs, then start Batch 1 (crate scaffold, catalog, scan).
+
+---
+
+## 2026-12-24 — Batch 1: Crate Scaffold, Catalog, Scan
+
+### Achieved
+- Crate scaffold in `Cargo.toml`: `anyhow`, `blake3`, `clap` (derive), `rayon`, `rusqlite` (bundled), `serde`, `serde_json`, `walkdir`. License set to `Apache-2.0`.
+- `src/main.rs`: global flags `--out` (default `/home/paul/Pictures/paul-archive`), `--catalog`, `--json`, `--jobs`; commands `scan <roots...>` and `status`; JSON envelope (`command`, `version`, `ok`, `errors`, `data`); errors on stderr; non-zero exit on fatal error.
+- `src/catalog.rs`: SQLite catalog with WAL + `user_version = 1` migration. Tables: `files`, `signatures`, `embeddings`, `classifications`, `journal`. Indexes on hash and size.
+- `src/media.rs`: extension table; images `jpg jpeg png webp heic gif bmp tiff tif avif`; videos `mp4 mov mkv webm m4v`; unknown extensions skipped and counted.
+- `src/scan.rs`: parallel directory walk (no symlink following), metadata capture, hardlink identity (`dev:ino` on Unix, volume+file index on Windows), full BLAKE3 hashing with 1 MiB buffer via `rayon`, cache reuse by path + size + mtime_ns, hardlink hash reuse. Per-file errors collected in JSON.
+- Tests: extension classification; scan reuse, hardlink handling, and modified-file rehash.
+- Updated docs: removed prefix-ferrule claim from `04-phase1-dedup.md` and Batch 1 notes (catalog needs full content hash for every file, so full BLAKE3 once is the efficient path); fixed `files` schema in `02-architecture.md`; updated Batch 1 status/gate in `08-execution-batches.md`; typo fix in `02-architecture.md`.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 2/2 tests pass.
+- Real-archive subset gate: scanned 358 images, `hashed: 358`, `unique_hashes: 358`; `status` reported 358 files; rescan reported `reused: 358`, `hashed: 0`.
+- Release build succeeded.
+
+### Decisions
+- Scan hashes every new file fully with BLAKE3; exact dedup uses cached hashes. Prefix hashing skipped to avoid extra reads since catalog needs a content hash anyway.
+- `files.identity` stores cross-platform file identity to dedupe hardlink hashing.
+- Dropped redundant `file_hashes` table; `files` carries path + hash + ext + kind.
+
+### Next
+- Commit Batch 1, then Batch 2: exact dedup plan (groups by hash, keeper rules, `manifests/dedup.plan.json`, no file changes).

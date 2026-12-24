@@ -38,8 +38,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 - Single SQLite database (WAL mode), default `<out>/.sift/catalog.sqlite`, overridable with `--catalog`.
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
 - Tables:
-  - `files`: path, hash, size, mtime_ns, ext, mime, kind (image/video), width, height, first_seen, last_seen
-  - `file_hashes`: path, hash, ext, mime
+  - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, first_seen, last_seen
   - `signatures`: hash, dhash (u64), aspect, luma (64x64 blob)
   - `embeddings`: model_id, hash, dim, dtype, vector, created_at
   - `classifications`: taxonomy version, model_id, hash, category, score, margin, source, classified_at

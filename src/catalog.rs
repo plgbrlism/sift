@@ -1,0 +1,224 @@
+use anyhow::{Context, Result};
+use rusqlite::{Connection, params};
+use std::path::{Path, PathBuf};
+
+use crate::media::Kind;
+
+pub struct Catalog {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedFile {
+    pub size: i64,
+    pub mtime_ns: i64,
+    pub hash: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Stats {
+    pub files: i64,
+    pub images: i64,
+    pub videos: i64,
+    pub unique_hashes: i64,
+}
+
+pub struct NewFile<'a> {
+    pub path: &'a str,
+    pub hash: &'a str,
+    pub size: i64,
+    pub mtime_ns: i64,
+    pub ext: &'a str,
+    pub kind: Kind,
+    pub identity: Option<&'a str>,
+}
+
+impl Catalog {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create catalog dir {}", parent.display()))?;
+        }
+        let conn =
+            Connection::open(path).with_context(|| format!("open catalog {}", path.display()))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let cat = Self { conn };
+        cat.migrate()?;
+        Ok(cat)
+    }
+
+    fn migrate(&self) -> Result<()> {
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 1 {
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS files (
+                    path       TEXT PRIMARY KEY,
+                    hash       TEXT,
+                    size       INTEGER NOT NULL,
+                    mtime_ns   INTEGER NOT NULL,
+                    ext        TEXT NOT NULL,
+                    kind       TEXT NOT NULL,
+                    identity   TEXT,
+                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash);
+                CREATE INDEX IF NOT EXISTS idx_files_size ON files(size);
+                CREATE TABLE IF NOT EXISTS signatures (
+                    hash   TEXT PRIMARY KEY,
+                    dhash  INTEGER,
+                    aspect REAL,
+                    luma   BLOB
+                );
+                CREATE TABLE IF NOT EXISTS embeddings (
+                    model_id   TEXT NOT NULL,
+                    hash       TEXT NOT NULL,
+                    dim        INTEGER NOT NULL,
+                    vector     BLOB NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (model_id, hash)
+                );
+                CREATE TABLE IF NOT EXISTS classifications (
+                    taxonomy_hash TEXT NOT NULL,
+                    model_id      TEXT NOT NULL,
+                    hash          TEXT NOT NULL,
+                    category      TEXT NOT NULL,
+                    score         REAL NOT NULL,
+                    margin        REAL NOT NULL,
+                    source        TEXT NOT NULL,
+                    classified_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (taxonomy_hash, model_id, hash)
+                );
+                CREATE TABLE IF NOT EXISTS journal (
+                    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts     TEXT NOT NULL DEFAULT (datetime('now')),
+                    op     TEXT NOT NULL,
+                    src    TEXT,
+                    dst    TEXT,
+                    hash   TEXT,
+                    status TEXT NOT NULL
+                );
+                PRAGMA user_version = 1;",
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn cached_files(&self) -> Result<std::collections::HashMap<String, CachedFile>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, size, mtime_ns, hash FROM files WHERE hash IS NOT NULL AND hash != ''",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                CachedFile {
+                    size: r.get(1)?,
+                    mtime_ns: r.get(2)?,
+                    hash: r.get(3)?,
+                },
+            ))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (path, file) = row?;
+            map.insert(path, file);
+        }
+        Ok(map)
+    }
+
+    pub fn upsert_files(&mut self, files: &[NewFile<'_>]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO files (path, hash, size, mtime_ns, ext, kind, identity, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))
+                 ON CONFLICT(path) DO UPDATE SET
+                    hash       = excluded.hash,
+                    size       = excluded.size,
+                    mtime_ns   = excluded.mtime_ns,
+                    ext        = excluded.ext,
+                    kind       = excluded.kind,
+                    identity   = excluded.identity,
+                    last_seen  = datetime('now')",
+            )?;
+            for f in files {
+                stmt.execute(params![
+                    f.path,
+                    f.hash,
+                    f.size,
+                    f.mtime_ns,
+                    f.ext,
+                    f.kind.as_str(),
+                    f.identity
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn touch_file(
+        &mut self,
+        path: &str,
+        size: i64,
+        mtime_ns: i64,
+        identity: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO files (path, size, mtime_ns, ext, kind, identity, hash, last_seen)
+             VALUES (?1, ?2, ?3, '', '', ?4, NULL, datetime('now'))
+             ON CONFLICT(path) DO UPDATE SET
+                size = excluded.size,
+                mtime_ns = excluded.mtime_ns,
+                identity = excluded.identity,
+                last_seen = datetime('now')",
+            params![path, size, mtime_ns, identity],
+        )?;
+        Ok(())
+    }
+
+    pub fn stats(&self) -> Result<Stats> {
+        let files: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
+        let images: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM files WHERE kind = 'image'", [], |r| {
+                    r.get(0)
+                })?;
+        let videos: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM files WHERE kind = 'video'", [], |r| {
+                    r.get(0)
+                })?;
+        let unique_hashes: i64 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT hash) FROM files WHERE hash IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(Stats {
+            files,
+            images,
+            videos,
+            unique_hashes,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn file_hash(&self, path: &str) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row("SELECT hash FROM files WHERE path = ?1", [path], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+}
+
+pub fn default_catalog_path(out: &Path) -> PathBuf {
+    out.join(".sift").join("catalog.sqlite")
+}

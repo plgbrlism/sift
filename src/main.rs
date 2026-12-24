@@ -1,3 +1,144 @@
+mod catalog;
+mod media;
+mod scan;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use std::path::PathBuf;
+
+use crate::catalog::{Catalog, default_catalog_path};
+use crate::scan::{ScanError, scan};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "sift",
+    version,
+    about = "Local zero-token photo and video sorter"
+)]
+struct Cli {
+    /// output root for catalog and organized media
+    #[arg(
+        long,
+        global = true,
+        default_value = "/home/paul/Pictures/paul-archive"
+    )]
+    out: PathBuf,
+
+    /// catalog sqlite path
+    #[arg(long, global = true)]
+    catalog: Option<PathBuf>,
+
+    /// machine-readable json on stdout
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// worker threads
+    #[arg(long, global = true)]
+    jobs: Option<usize>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// walk roots and index media metadata + content hashes
+    Scan {
+        #[arg(required = true)]
+        roots: Vec<PathBuf>,
+    },
+    /// show catalog counts
+    Status,
+}
+
+#[derive(Serialize)]
+struct Envelope<T: Serialize> {
+    command: String,
+    version: u32,
+    ok: bool,
+    errors: Vec<ScanError>,
+    data: T,
+}
+
+impl<T: Serialize> Envelope<T> {
+    fn new(command: &str, data: T, errors: Vec<ScanError>) -> Self {
+        Self {
+            command: command.into(),
+            version: 1,
+            ok: errors.is_empty(),
+            errors,
+            data,
+        }
+    }
+}
+
+fn emit<T: Serialize>(json: bool, env: &Envelope<T>, human: impl FnOnce(&T)) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(env)?);
+    } else {
+        human(&env.data);
+        for e in &env.errors {
+            eprintln!("error [{}] {}: {}", e.stage, e.path, e.error);
+        }
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<()> {
+    if let Some(jobs) = cli.jobs {
+        if jobs == 0 {
+            anyhow::bail!("--jobs must be > 0");
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(jobs)
+            .build_global()?;
+    }
+    let catalog_path = cli
+        .catalog
+        .clone()
+        .unwrap_or_else(|| default_catalog_path(&cli.out));
+    let mut cat = Catalog::open(&catalog_path)?;
+
+    match cli.command {
+        Command::Scan { roots } => {
+            let (report, errors) = scan(&mut cat, &roots, cli.jobs)?;
+            let env = Envelope::new("scan", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "scanned {} media files ({} images, {} videos): {} hashed, {} reused, {} hardlinked, {} unsupported skipped",
+                    r.files_found,
+                    r.images,
+                    r.videos,
+                    r.hashed,
+                    r.reused,
+                    r.hardlinked,
+                    r.skipped_unsupported
+                );
+            })?;
+        }
+        Command::Status => {
+            let stats = cat.stats()?;
+            let env = Envelope::new("status", stats, Vec::new());
+            emit(cli.json, &env, |s| {
+                println!(
+                    "catalog {}: {} files ({} images, {} videos), {} unique hashes",
+                    catalog_path.display(),
+                    s.files,
+                    s.images,
+                    s.videos,
+                    s.unique_hashes
+                );
+            })?;
+        }
+    }
+    Ok(())
+}
+
 fn main() {
-    println!("Hello, world!");
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("error: {e:#}");
+        std::process::exit(1);
+    }
 }
