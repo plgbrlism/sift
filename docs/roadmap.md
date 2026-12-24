@@ -1,0 +1,169 @@
+# Roadmap to an Industry-Standard Release
+
+Status: v0.1.0 baseline, audited 2026-12-24.
+
+This document maps the release-readiness table to the current codebase, records the
+critical defects found in the audit, and gives an ordered, doable plan. Each phase
+has a gate: do not start the next one until the gate passes.
+
+## 1. Where We Are
+
+| Need | Priority | State | Evidence |
+|---|---|---|---|
+| Code audit of every write, copy and undo path | Critical | Partial, defects found | Writes: `apply::place` (shared by dedup, cluster, organize), journal (`apply.rs`), `undo.rs`, manifests, frame cache, model cache, catalog. Defects in section 2. |
+| Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Missing | 31 unit tests, none cover these cases. |
+| Measured dedup accuracy on a labeled set | Critical | Missing | No labeled set, no eval command. Threshold constants adapted from videre. |
+| Actual cleanup: reversible move or recycle | Critical | Partial | Copy/hardlink only. No space is reclaimed. No trash/recycle integration. |
+| License check for code, models and dependencies | Critical | Blocked | Default model MobileCLIP2 is under the Apple Machine Learning Research Model license (`apple-amlr`), research use only, not commercial. Dependencies not audited. |
+| Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
+| Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
+| One-command workflow with sane defaults | High | Missing | Manual command sequence plus a taxonomy TOML. No `sift run`. |
+| Scale benchmarks at 10k, 100k and 1M files | High | Partial | 10k run recorded in WORKLOG: embed 41m40s, peak RSS 8.69 GB. This exceeds the 2 GB memory target. 100k and 1M not measured. |
+| Video near-duplicate detection | High | Partial | Only indirectly through keyframe mean embeddings plus clustering. Not part of `dedup plan`, not measured. |
+| Pilot with real users | High | Missing | No pilots yet. |
+| Audit report export (CSV or HTML) | Medium | Partial | JSON manifests plus `journal.jsonl`. No CSV/HTML export. Files can be missed by undo when journaling fails. |
+| Network drive and external disk support | Medium | Partial | Scan records per-file errors and batches resume. No offline-root detection, no disconnect tests. |
+| CI on Linux, Windows and macOS | Medium | Partial | Matrix defined in `ci.yml` (Linux x86/arm64, macOS arm64/x86_64, Windows). Only Linux was verified locally. Smoke test covers `--version`, `--help`, `status` only. |
+| Signed releases and versioned catalog migrations | Medium | Partial | SHA256 checksums only, no signatures. Catalog migrations exist (`user_version` 1 to 6) but are untested. |
+| Short user docs and a support channel | Medium | Partial | README and `docs/` are useful. No issue template, no `sift doctor` log bundle. |
+| Android app | Low | Missing | Deferred until desktop users repeat. |
+| RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
+| Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No license, dimension or compatibility checks. |
+
+## 2. Critical Defects Found
+
+Each must be fixed before any release that touches user files.
+
+1. **Undo can delete a user file.** `undo.rs` checks that the path is inside
+   `--out` and differs from the source, but never checks the file's content against
+   the journaled hash. If the user replaces a journaled copy, or creates a new file
+   at an old journaled path, `sift undo` removes it.
+2. **Overwrite race in the copy fallback.** `place()` checks `dst.exists()` in the
+   caller, then copies to a temp file and renames it onto `dst`. On Unix, `rename`
+   overwrites a destination created in between. The hardlink path fails safely; the
+   copy path does not.
+3. **Journal is not atomic with the file.** The file is placed, then the SQLite
+   journal, then the JSONL journal, all without fsync. A crash or full disk can
+   leave an unjournaled file (leaked by undo) or a journal entry without a file.
+   A journal error aborts the run after the file was already placed.
+4. **No durability.** No fsync of file or directory before rename. Power loss can
+   leave a zero-length destination. Manifests use plain `fs::write`, which can
+   truncate on failure.
+5. **Orphan temp files.** A crash leaves `.name.sift-tmp-<pid>` files in the output
+   tree. Undo never cleans them.
+6. **`--out` inside a scan root is unprotected.** Scan indexes sift's own `sorted/`,
+   `_quarantine/` and `_review/` trees, and later runs can copy copies.
+7. **Case-insensitive filesystems (macOS, Windows).** Existence and same-path checks
+   are not case-aware, so clashes can be misclassified.
+
+Already correct and to be kept: symlinks are not followed during walks, hardlink
+identity is tracked, undo checks the canonical prefix and refuses the source,
+quarantine conflicts compare content and are never overwritten, and planning
+commands default to dry-run.
+
+## 3. Roadmap
+
+### Phase 0: Safety hardening (Critical, blocker)
+
+Goal: no code path can lose or overwrite user data.
+
+- Undo verifies the journaled hash before removal. Journal entries carry an
+  operation id so undo can reason about whole operations.
+- `place()` never replaces: hardlink first; copy fallback writes a temp file,
+  fsyncs it, then links it into place with an atomic no-replace operation
+  (`hard_link` on the temp, then unlink the temp), and fsyncs the parent directory.
+- Durable intent journal: write "intent" before placing, "done" after, using
+  `synchronous=FULL`. A startup reconciler resolves intent rows left by a crash
+  and removes orphan temp files.
+- Manifest writes are atomic (temp plus rename).
+- Reject `--out` inside a scan root, and exclude the output directory during walks.
+- Test suite for: kill mid-run at each step, ENOSPC injection, name and case
+  clashes, symlinked and hardlinked sources, `--out` inside the root, user-replaced
+  journaled files, two concurrent runs.
+
+Gate: all safety tests pass; each write path documented with why it is safe.
+
+### Phase 1: License clearance (Critical, blocker)
+
+Goal: every shipped part is cleared for commercial use.
+
+- Generate a dependency license inventory (`cargo deny` or `cargo license`) into
+  `THIRD_PARTY_LICENSES.md`, and gate it in CI.
+- Replace the default MobileCLIP2 model with a commercially licensed embedding
+  model, after checking the weights license on the model card. Keep MobileCLIP2
+  only as an opt-in research model, clearly labeled, or drop it.
+- Record model license metadata and surface it in `models fetch`.
+
+Gate: default binary, default model and all dependencies cleared; research-only
+models are opt-in and documented.
+
+### Phase 2: Measured dedup and video near-duplicates (Critical/High)
+
+Goal: published accuracy, not assumed accuracy.
+
+- Build a labeled set: exact copies, resizes, re-encodes, screenshots, edited
+  Takeout names, hard negatives (burst photos, similar scenes), and video
+  re-encodes.
+- `sift eval --set DIR` reports false positives, misses and per-kind metrics.
+- Add a dedicated video near-duplicate kind to `dedup plan` (keyframe dHash plus
+  luma confirmation), separate from semantic clustering.
+- Tune thresholds against the measurements instead of inherited constants.
+
+Gate: false-positive and miss rates published in the docs for each dedup kind,
+including video.
+
+### Phase 3: Reversible cleanup (Critical)
+
+Goal: users get disk space back safely.
+
+- `sift clean`: move verified duplicates to the OS trash/recycle bin (FreeDesktop
+  trash on Linux, Recycle Bin on Windows, Trash on macOS), with a crash-safe
+  journal and restore support through `sift undo`.
+- Keep `--keep`/`--dry-run` defaults and require explicit confirmation.
+
+Gate: space is reclaimed; every removed file can be restored; originals untouched.
+
+### Phase 4: Usability (High/Medium)
+
+Goal: a non-developer can run it end to end.
+
+- `sift run <roots>`: one command, sane defaults, bundled starter taxonomy,
+  guided model fetch, dry-run summary, then apply.
+- Static HTML review page: side-by-side keeper and copy previews, approve or
+  reject, writes a decisions file consumed by `organize`.
+- Audit export: CSV and HTML from manifests and the journal.
+- `sift doctor`: checks `ffmpeg`, `ffprobe`, `libheif`, model files, catalog health,
+  permissions, and writes a report bundle for support. Issue template in the repo.
+
+Gate: a non-dev completes the flow in one command and approves matches in the
+review page.
+
+### Phase 5: Scale, platforms and releases (High/Medium)
+
+Goal: known limits, tested platforms, repeatable releases.
+
+- Bound embedding memory: streaming batches, decode concurrency caps, ORT memory
+  tuning. Target under 2 GB RSS.
+- Benchmark scripts for 10k, 100k and 1M files, publishing time, RAM and disk.
+- External and network drives: detect disconnected roots, resume, and document
+  behavior.
+- Cross-OS CI with functional tests (scan, plan, apply, undo on a fixture), not
+  just a smoke test. Migration tests from every catalog version.
+- Signed releases (minisign or cosign) plus checksums. Installer checks for
+  `ffmpeg`/`ffprobe` and offers `libheif` guidance.
+
+Gate: 1M-file run within the documented budget; functional CI green on all three
+OS; 3 pilots have run it more than once.
+
+### Deferred
+
+- Android app: after desktop repeat users exist.
+- RAW, XMP and DAM integrations: when a pilot asks.
+- Custom or larger models: when accuracy data shows the need.
+
+## 4. Summary Order
+
+Phase 0 and Phase 1 are blockers: unblock data safety and licensing first.
+Phase 2 and Phase 3 make the product trustworthy and actually useful.
+Phase 4 makes it usable by non-developers. Phase 5 makes it measurable,
+portable and publishable.

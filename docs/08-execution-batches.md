@@ -95,3 +95,55 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Cargo metadata: neutral author, `exclude = ["source/**", ".github/**", "dist/**"]`, env flag support, `directories`.
 - **Gate:** passed: `sift --help` shows no personal path; `SIFT_OUT` temp catalog test; `--out` existing archive compatible; install.sh temp-prefix install runs; package.sh archive + checksum verify; `cargo package --list` clean (no source/dist/personal); 31/31 tests, clippy clean. Windows/macOS CI jobs defined; local Linux only verified.
 
+## Batch 13–21: Release Readiness (planned)
+
+Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blockers.
+
+## Batch 13 — Safety Hardening (blocker)
+- Undo verifies journaled hash before removal; journal entries carry an operation id.
+- `place()` never replaces: hardlink first; copy fallback = temp + fsync + atomic no-replace link + parent fsync.
+- Durable intent journal (`synchronous=FULL`), startup reconciler for intent rows and orphan temp files; atomic manifest writes.
+- Reject `--out` inside a scan root; exclude output dir during walks.
+- Tests: crash at each step, ENOSPC, name/case clash, symlink/hardlink source, out-inside-root, user-replaced journaled file, concurrent runs.
+- **Gate:** all safety tests pass; every write path documented as safe.
+
+## Batch 14 — License Clearance (blocker)
+- Dependency license inventory in `THIRD_PARTY_LICENSES.md`, gated in CI.
+- Replace default MobileCLIP2 with a commercially licensed embedding model; MobileCLIP2 research-only opt-in or removed.
+- Model license metadata surfaced by `models fetch`.
+- **Gate:** binary, default model and dependencies cleared for commercial use.
+
+## Batch 15 — Measured Dedup Accuracy
+- Labeled set: exact, resized, re-encoded, screenshots, Takeout edits, bursts/negatives, video re-encodes.
+- `sift eval --set DIR`: false positives, misses, per-kind metrics.
+- Tune thresholds from measurements.
+- **Gate:** published false-positive and miss rates per kind.
+
+## Batch 16 — Video Near-Duplicate Kind
+- Keyframe dHash + luma confirmation as a `dedup plan` kind; measured on the eval set.
+- **Gate:** re-encoded video copies caught with published accuracy.
+
+## Batch 17 — Reversible Cleanup
+- `sift clean`: verified duplicates to OS trash/recycle, crash-safe journal, restore via undo.
+- **Gate:** space reclaimed, every file restorable, originals untouched.
+
+## Batch 18 — One-Command Workflow
+- `sift run <roots>`: sane defaults, bundled starter taxonomy, guided model fetch, dry-run summary then apply.
+- **Gate:** first result needs no TOML.
+
+## Batch 19 — Review UI and Audit Export
+- Static HTML review page with side-by-side previews; approve/reject decisions file.
+- CSV/HTML audit export from manifests and journal.
+- **Gate:** non-dev approves matches without a terminal.
+
+## Batch 20 — Memory Bounds and Scale Benchmarks
+- Streaming embed batches, decode concurrency caps, ORT tuning; target < 2 GB RSS.
+- Benchmark scripts at 10k, 100k, 1M.
+- **Gate:** time, RAM and disk documented per scale.
+
+## Batch 21 — Platforms, Releases and Support
+- External/network drive detection and resume tests.
+- Functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks.
+- `sift doctor` report bundle and issue template.
+- **Gate:** functional CI green on Linux/macOS/Windows; 3 pilots run it more than once.
+
