@@ -1,8 +1,18 @@
 [package]
-name = "sift"
+name = "sift-media"
 version = "0.1.0"
 edition = "2024"
+authors = ["plgbrlism"]
+description = "Local zero-token photo and video sorter: dedup, embed, cluster, classify, organize"
+repository = "https://github.com/plgbrlism/sift"
+readme = "README.md"
 license = "Apache-2.0"
+categories = ["command-line-utilities", "multimedia::images"]
+keywords = ["cli", "photos", "dedup", "embeddings", "hnsw"]
+
+[[bin]]
+name = "sift"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

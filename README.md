@@ -5,6 +5,23 @@ A local, zero-token, CPU-friendly CLI pipeline in Rust that trims duplicate phot
 ## Why I Built This
 Sorting thousands of accumulated photos and videos by hand takes too much time, and cloud AI/LLM sorting is slow, expensive in tokens, and sends private files online. Simple filename or color rules cannot tell what is actually inside a photo.
 
+## Installation
+
+```sh
+cargo install sift-media     # installs the `sift` binary
+```
+
+From source:
+
+```sh
+git clone https://github.com/plgbrlism/sift
+cd sift
+sudo ./install.sh           # build + install to /usr/local/bin
+```
+
+The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are still `sift`.
+`ffmpeg` and `ffprobe` are required for video keyframes. Vision models are fetched on demand with `sift models fetch`.
+
 `sift` solves this with two phases in one local CLI workflow:
 1. **Cut the clutter first (Phase 1):** Find exact duplicate media and near-duplicate images, then place copies in `_quarantine/` without touching originals.
 2. **Group visually with math, not chatbots (Phase 2):** Run a small local ONNX vision model on CPU to turn photos and video keyframes into vectors, cluster similar media with HNSW mutual neighbors, classify against a user taxonomy, and copy/hardlink results into `sorted/`.
@@ -24,7 +41,7 @@ sift --out ~/Pictures/paul-archive organize --taxonomy ~/taxonomy.toml --apply  
 sift --out ~/Pictures/paul-archive undo                    # remove sift-created files only
 ```
 
-Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`.
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog and active job state.
 
 ## What It Does
 - **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
