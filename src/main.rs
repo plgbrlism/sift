@@ -112,7 +112,7 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         k: usize,
     },
-    /// embed images with local vision model; resumable, checkpointed
+    /// embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
     Embed {
         #[arg(long)]
         model: Option<String>,
@@ -395,7 +395,7 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("organize", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "{}: {} classified hashes ({} unknown), {} files planned, {} placed ({} copied, {} hardlinked), {} skipped, {} errors{}",
+                    "{}: {} classified hashes ({} unknown), {} files planned, {} placed ({} copied, {} hardlinked), {} skipped, {} dedup copies skipped, {} errors{}",
                     r.model,
                     r.classified_hashes,
                     r.unknown_hashes,
@@ -404,6 +404,7 @@ fn run(cli: Cli) -> Result<()> {
                     r.copied,
                     r.hardlinked,
                     r.skipped,
+                    r.skipped_dedup,
                     r.errors.len(),
                     if r.applied {
                         ""

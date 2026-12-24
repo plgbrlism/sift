@@ -45,6 +45,17 @@ All `--json` command output uses one top-level object:
 ```
 `data` shape is command-specific. Errors include path, stage, and error kind.
 
+## Manifests
+Written under `<out>/manifests/`:
+- `scan.json`: `{report, errors}`.
+- `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`.
+- `dedup.apply.json`: groups, copies, placed/skipped/conflicts, hardlinked/copied, bytes, items, errors.
+- `embed.json`: model, total_media, already_embedded, pending, attempted, embedded, images_embedded, videos_embedded, frames_embedded, failed, batches, elapsed_ms, errors.
+- `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
+- `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
+- `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
+- `journal.jsonl`: append-only per created/removed file (`ts`, `op`, `kind`, `src`, `dst`, `hash`, `status`).
+
 ## Taxonomy File (`taxonomy.toml`)
 User-supplied, not stored in the repository by default.
 

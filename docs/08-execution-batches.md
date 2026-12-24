@@ -70,8 +70,13 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - `THIRD_PARTY_LICENSES.md` present with `videre` and `img-fp` attribution.
 - **Gate:** passed: dry-run 100 planned/0 placed; apply 100 placed (copy fallback), 98 sorted + 2 unknown, 0 errors; source sha256 checksums unchanged before/after; rerun skipped 100; undo removed 101 journaled files (100 organize + 1 quarantine), sorted/quarantine dirs removed, sources still unchanged; 28/28 tests green, clippy clean.
 
-## Batch 10 — Full Archive Run and Wrap-Up
-- Run full pipeline on the local archive with checkpoints.
-- Record timings, counts, failures, and tuning in `WORKLOG.md`.
-- Finalize docs, CLI help, and JSON schemas.
-- **Gate:** user verifies output tree and signs off.
+## Batch 10 — Full Archive Run and Wrap-Up (done)
+- Full pipeline run on `clean/` (10,136 media: 9,159 images, 977 videos; 38 GB) to `/home/paul/Pictures/paul-archive/`.
+- Scan: 1m32s; Dedup plan: 6m45s (5 `resized` copies, 670 review-only `similar` groups, 0 errors); Dedup apply: 5 hardlinked to `_quarantine/`.
+- Embed: 41m40s wall (2h50m user CPU), 634 batches, 10,136 embedded, 2,921 video frames, 0 failed; peak RSS 8.69 GB, live RSS 2.45 GB.
+- Cluster: greedy mutual BFS tightened after first run produced a 2,831-member chained cluster; final run 4.6s, 1,166 clusters, 5,727 clustered, 4,409 singletons, max cluster 180 (mean similarity 0.84), 5,727 hardlinked, 0 errors.
+- Taxonomy: starter taxonomy written to archive root. Classify: 1.7s, 10,136 classified, 277 unknown, 0 errors.
+- Organize: dry-run 10,131 planned / 5 dedup copies skipped; apply 1.37s, 10,131 hardlinked (9,854 `sorted/`, 277 `_review/unknown/`), 0 errors; 10,131 source sha256 checksums unchanged after apply.
+- Docs/README finalized, manifests verified, `WORKLOG.md` updated.
+- **Gate:** output tree complete; user verification/sign-off pending.
+- Known follow-ups: live progress reporting (stderr progress + `status` details) and bounded memory/spike fixes for large runs (frame batch cap, decode concurrency, pre-resize, ORT memory tuning).

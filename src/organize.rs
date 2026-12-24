@@ -1,11 +1,13 @@
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::apply::{locate, place, record_journal};
 use crate::catalog::Catalog;
+use crate::dedup::Plan;
 use crate::taxonomy;
 
 #[derive(Debug, Serialize)]
@@ -39,6 +41,7 @@ pub struct OrganizeReport {
     pub copied: usize,
     pub hardlinked: usize,
     pub skipped: usize,
+    pub skipped_dedup: usize,
     pub errors: Vec<OrganizeError>,
     pub items: Vec<OrganizeItem>,
     pub elapsed_ms: u128,
@@ -65,6 +68,19 @@ pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeRep
     }
     let paths = cat.paths_by_hash()?;
     let roots = cat.roots()?;
+    let dedup_copies: HashSet<String> =
+        match fs::read_to_string(opts.out.join("manifests").join("dedup.plan.json")) {
+            Ok(text) => match serde_json::from_str::<Plan>(&text) {
+                Ok(plan) => plan
+                    .groups
+                    .iter()
+                    .filter(|g| !g.review_only)
+                    .flat_map(|g| g.copies.iter().map(|c| c.path.clone()))
+                    .collect(),
+                Err(_) => HashSet::new(),
+            },
+            Err(_) => HashSet::new(),
+        };
     let mut report = OrganizeReport {
         taxonomy: opts.taxonomy.to_string_lossy().into_owned(),
         taxonomy_hash: tax.hash.clone(),
@@ -77,6 +93,7 @@ pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeRep
         copied: 0,
         hardlinked: 0,
         skipped: 0,
+        skipped_dedup: 0,
         errors: Vec::new(),
         items: Vec::new(),
         elapsed_ms: 0,
@@ -113,6 +130,10 @@ pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeRep
             continue;
         };
         for src_path in hash_paths {
+            if dedup_copies.contains(src_path) {
+                report.skipped_dedup += 1;
+                continue;
+            }
             report.planned_files += 1;
             let src = Path::new(src_path);
             let Some((root_id, rel)) = locate(&roots, src_path) else {

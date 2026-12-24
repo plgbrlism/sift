@@ -1,39 +1,67 @@
 # sift
 
-A local, zero-token, CPU-friendly CLI pipeline in Rust that trims duplicate photos and videos, then groups the remaining archive using local vision embeddings and vector search.
+A local, zero-token, CPU-friendly CLI pipeline in Rust that trims duplicate photos and videos, then groups and categorizes the remaining archive using local vision embeddings and vector search.
 
 ## Why I Built This
 Sorting thousands of accumulated photos and videos by hand takes too much time, and cloud AI/LLM sorting is slow, expensive in tokens, and sends private files online. Simple filename or color rules cannot tell what is actually inside a photo.
 
-`sift` solves this by combining two proven ideas in one local CLI workflow:
-1. **Cut the clutter first (Phase 1):** Remove exact duplicates (images and videos) and near-duplicate images before any categorization happens.
-2. **Group visually with math, not chatbots (Phase 2):** Run a small local ONNX vision model on CPU to convert remaining photos and video keyframes into numeric vectors, then cluster similar items in milliseconds using an HNSW index.
+`sift` solves this with two phases in one local CLI workflow:
+1. **Cut the clutter first (Phase 1):** Find exact duplicate media and near-duplicate images, then place copies in `_quarantine/` without touching originals.
+2. **Group visually with math, not chatbots (Phase 2):** Run a small local ONNX vision model on CPU to turn photos and video keyframes into vectors, cluster similar media with HNSW mutual neighbors, classify against a user taxonomy, and copy/hardlink results into `sorted/`.
 
-## Scope
+## Pipeline
+```bash
+sift --out ~/Pictures/paul-archive scan ~/Pictures/archive
+sift --out ~/Pictures/paul-archive dedup plan
+sift --out ~/Pictures/paul-archive dedup apply
+sift --out ~/Pictures/paul-archive models fetch            # one-time network fetch (MobileCLIP2-S2)
+sift --out ~/Pictures/paul-archive embed
+sift --out ~/Pictures/paul-archive cluster
+sift --out ~/Pictures/paul-archive taxonomy init --file ~/taxonomy.toml
+sift --out ~/Pictures/paul-archive classify --taxonomy ~/taxonomy.toml
+sift --out ~/Pictures/paul-archive organize --taxonomy ~/taxonomy.toml           # dry-run plan
+sift --out ~/Pictures/paul-archive organize --taxonomy ~/taxonomy.toml --apply   # create output
+sift --out ~/Pictures/paul-archive undo                    # remove sift-created files only
+```
 
-### Phase 1: Safe Deduplication
-- Recursively scan target folders for images and videos.
-- Detect exact duplicates using a 3-stage funnel: file size → partial `blake3` hash → full `blake3` hash.
-- Detect near-duplicate images (resizes, compressed forwards, burst shots) using perceptual hashing.
-- Select one "best" keeper per group (highest resolution and largest file size).
-- Never delete files automatically—move duplicates to a reversible `quarantine/` folder or emit a dry-run JSON manifest.
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`.
 
-### Phase 2: Local Semantic Grouping & Auto-Bucketing
-- Extract 1 to 3 keyframes per video via `ffmpeg`.
-- Generate 512-dim visual embeddings locally on CPU using `MobileCLIP2-S0` (`FP32` vision + `INT8` text) via `open_clip_inference`.
-- Index embeddings incrementally on disk and query with `USearch` / `hnsw_rs` (HNSW graph).
-- Auto-move high-confidence matches to user-defined categories and cluster the rest for one-command batch sorting.
+## What It Does
+- **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
+- **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification. HEIC/HEIF/AVIF via dynamically loaded system `libheif`.
+- **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
+- **Embed:** local ONNX `MobileCLIP2-S2` (default; S3 optional) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch.
+- **Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
+- **Classify:** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max.
+- **Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies; journaled.
+- **Undo:** removes only journaled sift-created files inside `--out`; originals never touched.
 
-### Out of Scope
-- Cloud API calls or LLM token usage.
+## Output Layout
+```text
+<out>/
+  .sift/catalog.sqlite, models/, frames/, hnsw-*.usearch
+  sorted/<category>/<root-id>/<relative-path>
+  _review/unknown/<root-id>/<relative-path>
+  _review/clusters/<cluster-id>/<root-id>/<relative-path>
+  _quarantine/<kind>/<root-id>/<relative-path>
+  manifests/{scan,dedup.plan,dedup.apply,embed,cluster,classify,organize}.json, journal.jsonl
+```
+
+## Out of Scope
+- Cloud API calls or LLM token usage during normal operation.
 - Automatic permanent file deletion.
 - Frame-by-frame video comparison.
-- Blur or pocket-shot detection (reserved for later iterations).
+- GUI/TUI/web dashboard (headless CLI + JSON only for now).
 
 ## Hardware Target
-Designed and tuned to run smoothly on CPU-only laptops:
-- **Tested baseline:** Dell Latitude 5490 (Intel Core i5 8th Gen, 16 GB RAM, integrated GPU).
+- **Tested baseline:** Dell Latitude 5490, Intel Core i5-8250U, 16 GB RAM, integrated GPU, Linux.
+- Cross-platform design (Linux, macOS, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
+
+## Docs
+Scope, architecture, constraints, phase details, CLI/config, references, and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `THIRD_PARTY_LICENSES.md`.
 
 ## Upstream Inspiration & Base Repos
-- [`MasuRii/RustDupe`](https://github.com/MasuRii/RustDupe) — Multi-phase `blake3` hashing, perceptual hashing, safe trash/script export, and persistent caching.
-- [`LowLevelLogic/synology-dedup-photos`](https://github.com/LowLevelLogic/synology-dedup-photos) — `rayon` parallelism, permanent hash/embedding caching, and dry-run-first semantic deduplication.
+Selected permissive code adapted with attribution:
+- [`aegea-dev/videre`](https://github.com/aegea-dev/videre) — Apache-2.0: decode/dHash/luma signature, dedup constants, Takeout creation names.
+- [`Danielnara24/img-fp`](https://github.com/Danielnara24/img-fp) — MIT/Apache-2.0: dynamic `libheif` loader.
+- Reference: `MasuRii/RustDupe`, `LowLevelLogic/synology-dedup-photos`, `qarmin/czkawka`, `RuurdBijlsma/open-clip-inference-rs`, `Danielnara24/vid-fp`, `viyh/hoshihash`, `Anush008/fastembed-rs`, `Safari77/rupphash` (algorithm reference only, GPL not copied).

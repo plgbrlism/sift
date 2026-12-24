@@ -21,7 +21,7 @@
 
 ## Engineering Constraints
 - **Zero network in normal runs:** Model download happens only through an explicit `sift models fetch` command. After that, no network requests.
-- **CPU-first inference:** Default candidate `MobileCLIP2-S2` (`open_clip_inference`, FP32 vision + INT8 text). Benchmark `S2` vs `S3` on this laptop before locking the default.
+- **CPU-first inference:** Default model locked to `MobileCLIP2-S2` (`open_clip_inference`, FP32 vision + INT8 text) after S2 vs S3 benchmark on this laptop; S3 remains optional via `--model`.
 - **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Process images in small batches and checkpoint the catalog.
 - **Resumability:** Every long command resumes from the catalog. Re-running skips unchanged files by size + mtime and cached content hashes.
 - **Determinism:** Same inputs produce same JSON ordering (sorted by path or group key).

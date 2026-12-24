@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -123,35 +123,68 @@ fn find_components(
         }
     }
 
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(p: &mut [usize], mut i: usize) -> usize {
-        while p[i] != i {
-            p[i] = p[p[i]];
-            i = p[i];
-        }
-        i
-    }
+    // mutual edges only, then greedy BFS with centroid check so chains
+    // of one-directional or drifting neighbors cannot form giant clusters
+    let mut mutual: Vec<Vec<usize>> = vec![Vec::new(); n];
     for i in 0..n {
         for &j in &knn[i] {
-            if j > i && knn[j].contains(&i) {
-                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
-                if ri != rj {
-                    parent[ri] = rj;
-                }
+            if i < j && knn[j].contains(&i) {
+                mutual[i].push(j);
+                mutual[j].push(i);
             }
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    for i in 0..n {
-        let r = find(&mut parent, i);
-        groups.entry(r).or_default().push(i);
+    for list in &mut mutual {
+        list.sort_unstable();
     }
-    let mut out: Vec<Vec<usize>> = groups.into_values().collect();
-    for g in &mut out {
-        g.sort_unstable();
+
+    let mut visited = vec![false; n];
+    let mut out = Vec::new();
+    for seed in 0..n {
+        if visited[seed] {
+            continue;
+        }
+        visited[seed] = true;
+        let mut members = vec![seed];
+        let mut sum = items[seed].1.clone();
+        let mut centroid = normalize(&sum);
+        let mut queue = std::collections::VecDeque::from([seed]);
+        while let Some(u) = queue.pop_front() {
+            for &j in &mutual[u] {
+                if visited[j] {
+                    continue;
+                }
+                if dot(&items[j].1, &items[seed].1) < threshold
+                    || dot(&items[j].1, &centroid) < threshold
+                {
+                    continue;
+                }
+                if sum.len() != items[j].1.len() {
+                    continue;
+                }
+                visited[j] = true;
+                members.push(j);
+                for (s, x) in sum.iter_mut().zip(items[j].1.iter()) {
+                    *s += *x;
+                }
+                centroid = normalize(&sum);
+                queue.push_back(j);
+            }
+        }
+        members.sort_unstable();
+        out.push(members);
     }
     out.sort_by_key(|g| g[0]);
     Ok(out)
+}
+
+fn normalize(v: &[f32]) -> Vec<f32> {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        v.iter().map(|x| x / norm).collect()
+    } else {
+        v.to_vec()
+    }
 }
 
 fn cluster_id(hashes: &[&str]) -> String {

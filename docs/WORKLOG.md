@@ -459,3 +459,41 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 9, then Batch 10: full archive run with checkpoints, timings, failure counts, final docs/CLI help, sign-off.
+
+---
+
+## 2026-12-24 — Batch 10: Full Archive Run and Wrap-Up
+
+### Changes before full run
+- `src/organize.rs`: loads `manifests/dedup.plan.json` when present and skips removable dedup copies (`skipped_dedup`) so only unique media is sorted; report/main updated.
+- `src/cluster.rs`: replaced connected-components mutual graph with greedy BFS over mutual edges requiring candidate cosine >= threshold to both seed and running centroid. Initial full run produced a 2,831-member chained cluster; tightened algorithm final run max cluster 180, mean similarity 0.84.
+- Docs/README refreshed to current pipeline/defaults; `docs/07-cli-and-config.md` manifests section; docs/03 S2 default locked; docs/06 used crates; `src/main.rs` embed help text.
+
+### Full archive run (source `clean/`, output `/home/paul/Pictures/paul-archive/`)
+- Source: 10,136 files, 38 GB, 9,159 images + 977 videos; 0 unsupported, 0 hardlinks, 10,136 unique content hashes.
+- Model: copied S2 local model dir (9 files, 405 MB) into `<out>/.sift/models/RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`.
+- `scan`: 1m32s, 10,136 hashed, 0 reused, 0 errors.
+- `dedup plan` (all kinds): 6m45s, 9,159 image signatures decoded, 0 errors; 5 `resized` groups (5 removable copies, 599,542 bytes), 670 `similar` review-only groups, 0 exact/creation groups.
+- `dedup apply`: 0.02s, 5 placed (hardlinked same filesystem), 0 skipped/conflicts/errors; `_quarantine/resized/clean-3a026f31/...`.
+- `embed --batch-size 16`: 41m40s wall, 2h50m user CPU, 5m5s sys; 634 batches; 10,136 embedded (9,159 images, 977 videos), 2,921 frames, 0 failed; catalog 65 MB, WAL 4.1 MB. During run: RSS 2.45 GB, peak VmHWM 8.69 GB, 352% CPU, 12 threads. No live progress output; JSON written only at end.
+- Cluster tuning: first full run 10.4s produced 654 clusters, 6,084 hardlinked, but a 2,831-member cluster (mean similarity 0.485) from chaining. Used `undo` (removed 6,089 created files), reapplied dedup, changed algorithm; second run produced 562-max still chained; undo (5,936), reapplied; final run 4.6s: 1,166 clusters, 5,727 clustered, 4,409 singletons, max 180 (mean 0.844), 5,727 hardlinked, 0 errors. Index 10 MB range.
+- `taxonomy init --file /home/paul/Pictures/paul-archive/taxonomy.toml`: starter taxonomy (6 categories, 12 prompts).
+- `classify`: 1.7s, 10,136 classified, 277 unknown, 0 errors. Counts: documents 238, food 157, memes 3,075, people 4,645, scenery 102, screenshots 1,642, unknown 277.
+- `organize` dry-run: 10,136 classified hashes (277 unknown), 10,131 planned files, 5 dedup copies skipped, 0 placed, 0 errors.
+- `organize --apply`: 1.37s, 10,131 placed (hardlinked same filesystem), 0 copied/skipped/errors, 5 dedup skipped. Output: `sorted/` 9,854 files, `_review/unknown/` 277, `_review/clusters/` 5,727, `_quarantine/` 5. Manifest/journal present:
+  - `manifests/{scan,dedup.plan,dedup.apply,embed,cluster,classify,organize}.json`, `journal.jsonl`.
+- Source verification: sha256 of all 10,131 organized source paths recorded before apply; `sha256sum -c` all OK after apply. Source paths with spaces handled via NUL-delimited manifest extraction; initial xargs whitespace split failed only the checksum step, not apply.
+- `undo` tested on full archive tuning runs: removed only journaled outputs, originals intact.
+
+### Known gaps / follow-ups
+- Live progress: embed/dedup plan/cluster/classify print only at end; no stderr progress bar/log, no progress manifest until finish, `sift status` lacks embedding/classification counts.
+- Memory spikes: peak 8.69 GB during embed on 16 GB machine. Likely variable flattened frame batch (up to 48 frames at batch-size 16), parallel full-res image decodes, ORT allocator high-water mark. Proposed: cap frames per ONNX batch, bound decode/extraction concurrency, pre-resize decoded images, tune ORT memory pattern/arena; benchmark safe defaults.
+- Taxonomy is starter generic categories; user should edit `taxonomy.toml` and rerun classify/organize (new taxonomy hash reclassifies; old `sorted/` dirs remain unless undone or new out).
+- `similar` 670 groups are review-only, not applied to quarantine.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: 28/28 pass (before full run final docs edits; no code changes after last release build except docs).
+- Full output tree/build verified; user sign-off pending.
+
+### Next
+- Commit Batch 10. Follow-up iteration: progress reporting + bounded memory, then user taxonomy tuning and optional `similar` review workflow.

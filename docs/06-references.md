@@ -28,7 +28,13 @@ All repositories below are cloned under `source/` (gitignored) for study and sel
 
 Keep `THIRD_PARTY_LICENSES` updated with exact file list whenever code is copied.
 
-## Candidate Crates
-- Core: `clap`, `serde`, `serde_json`, `rusqlite` (bundled), `rayon`, `walkdir`/`jwalk`, `blake3`, `anyhow`, `thiserror`, `tracing`, `directories`, `toml`
-- Phase 1: `image`, `fast_image_resize`, `bk-tree`, `kamadak-exif`, `libloading` (optional `libheif`)
-- Phase 2: `open_clip_inference`, `ort`, `usearch` (or `hnsw_rs`), `half`, `ffmpeg`/`ffprobe` CLI, `tokenizers` (via `open_clip_inference`)
+## Used Crates
+- Core: `clap`, `serde`, `serde_json`, `rusqlite` (bundled), `rayon`, `walkdir`, `blake3`, `anyhow`, `toml`
+- Phase 1: `image`, `libloading` (dynamic `libheif`), `half` (f16 storage)
+- Phase 2: `open_clip_inference`, `hf-hub` (blocking, fetch only), `ndarray`, `usearch`, `ffmpeg`/`ffprobe` CLI
+- Tests: built-in test harness; temporary directories under system temp
+
+## Not Used
+- `bk-tree`: replaced by `videre`-style multi-index banding (no dependency).
+- `jwalk`, `kamadak-exif`, `thiserror`, `tracing`, `directories`: not needed in current single-binary CLI; standard error handling and explicit paths used.
+- `fast_image_resize`: enabled through `open_clip_inference` feature only.

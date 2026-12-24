@@ -38,7 +38,8 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 
 ## 5. Visual Clustering
 - Query k nearest neighbors per vector (`--k`, default 10); keep neighbors with cosine `>= --threshold` (default `0.80`).
-- Edge is mutual only when both vectors select each other as neighbors. Connected components over mutual edges; bridges through one-directional neighbors are dropped.
+- Edge is mutual only when both vectors select each other as neighbors.
+- Greedy BFS from an unvisited seed over mutual edges; a candidate joins only if its cosine to the seed AND to the running centroid are both `>= threshold`. This prevents chain/bridge growth; cluster size is bounded by the seed's neighborhood connectivity. Tunable via `--k`/`--threshold`.
 - Singletons are counted, not emitted as clusters.
 - Cluster id: `cluster-` + first 12 hex chars of blake3 over sorted member hashes.
 - Output fields per cluster: `id`, `size`, `representative_hash`, `representative` (path with highest average cosine to other members; ties by first sorted order), `mean_similarity` (mean pairwise cosine), `members` (`{hash, paths}`).
@@ -79,8 +80,9 @@ Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`
     - `sorted/<output>/<root-id>/<relative path>` for accepted categories (`output` from taxonomy, default category name).
     - `_review/unknown/<root-id>/<relative path>` for `unknown`.
   - Existing destinations are skipped (`skipped_exists`); originals stay untouched; hardlink first, atomic copy fallback.
+  - If `manifests/dedup.plan.json` exists, removable dedup copies (`exact`/`creation`/`resized`) are skipped (`skipped_dedup`) so only unique media is sorted.
   - Every placed file is journaled (`organize:<category>`) in catalog `journal` and `manifests/journal.jsonl`.
-  - Manifest `manifests/organize.json` includes `applied`, counts, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`), errors.
+  - Manifest `manifests/organize.json` includes `applied`, counts, `skipped_dedup`, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`), errors.
 - `sift undo` removes only files sift created (journaled `quarantine:*`, `organize:*`, `cluster:*` entries), verifying each path is inside `--out` and not the original source; removes empty parent dirs; appends `undo` journal entries. Originals are never touched.
 - `embed`, `cluster`, `classify`, `organize`, `scan` write their manifests under `<out>/manifests/`.
 
