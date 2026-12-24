@@ -2,7 +2,7 @@
 
 ## Global Flags
 ```text
-sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] <command> ...
+sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] [--allow-research-model] <command> ...
 ```
 - `--out`: output root. Default platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`); env `SIFT_OUT`.
 - `--catalog`: catalog path. Default `<out>/.sift/catalog.sqlite`.
@@ -10,6 +10,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 - `--jobs`: worker threads. Default number of logical CPUs.
 - `--model-dir`: local model directory. Default platform cache `sift/models`; env `SIFT_MODEL_DIR`; legacy `<out>/.sift/models` used when present.
 - `--progress`: `auto` (default: TTY bar on stderr, plain 10s lines otherwise), `always` (forced progress on stderr), `never` (silent, no progress file).
+- `--allow-research-model`: allow weights not cleared for commercial use (MobileCLIP2 / DFN5B, Apple AMLR). Env `SIFT_ALLOW_RESEARCH_MODEL`; default refuses those models.
 
 ## Live Progress
 - Long commands (`scan`, `dedup plan`, `dedup apply`, `embed`, `cluster`, `classify`, `organize`, `models fetch`, `undo`) update stderr progress: phase, done/total, %, rate, ETA, frames/failed, RSS (Linux).
@@ -23,7 +24,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 sift scan <roots...>              Walk roots, record files, compute content hashes
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
-sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
+sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
@@ -109,3 +110,4 @@ Rules:
 4. Legacy fallback: `<out>/.sift/models` if it already exists
 
 Model files are local-only; no network unless `sift models fetch` is invoked.
+Model licenses: default `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` is Apache-2.0; MobileCLIP2 and DFN5B are research-only (Apple AMLR) and require `--allow-research-model`. Unknown model ids run with a warning and `commercial_use: null` in fetch output.

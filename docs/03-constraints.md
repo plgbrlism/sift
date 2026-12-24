@@ -23,7 +23,7 @@
 
 ## Engineering Constraints
 - **Zero network in normal runs:** Model download happens only through an explicit `sift models fetch` command. After that, no network requests.
-- **CPU-first inference:** Default model locked to `MobileCLIP2-S2` (`open_clip_inference`, FP32 vision + INT8 text) after S2 vs S3 benchmark on this laptop; S3 remains optional via `--model`.
+- **CPU-first inference:** Default model is `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (SigLIP2 SO400M, Apache-2.0, ~4.6 GB download) via `open_clip_inference`; this is the commercially cleared default. MobileCLIP2 (`apple-amlr`, research-only) remains available only with explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`. Size/latency tradeoff for the new default is a Batch 20 benchmark item.
 - **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Process images in small batches and checkpoint the catalog.
 - **Resumability:** Every long command resumes from the catalog. Re-running skips unchanged files by size + mtime and cached content hashes.
 - **Determinism:** Same inputs produce same JSON ordering (sorted by path or group key).
@@ -38,6 +38,7 @@
 
 ## Licensing
 - Project license: Apache-2.0.
+- Dependencies: permissive allowlist gated by `scripts/check_licenses.py` in CI; inventory in `THIRD_PARTY_LICENSES.md`. Default model Apache-2.0; Apple AMLR MobileCLIP2 weights are research-only opt-in.
 - Permissive upstream code (MIT, Apache-2.0) may be copied with attribution.
 - `rupphash` is GPL-3.0-only AND Apache-2.0: algorithm reference only, no code copied.
 - Maintain `THIRD_PARTY_LICENSES` with repo, commit, license, and copied file list.

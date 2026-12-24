@@ -50,7 +50,7 @@ Default output root is `Pictures/sift-archive` in your user profile (override wi
 sift scan ~/Pictures/archive
 sift dedup plan
 sift dedup apply
-sift models fetch                  # one-time download (MobileCLIP2-S2, ~405 MB); no network after this
+sift models fetch                  # one-time download (SigLIP2 SO400M, ~4.6 GB, Apache-2.0); no network after this
 sift embed
 sift cluster
 sift taxonomy init --file ~/taxonomy.toml
@@ -66,7 +66,8 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
 - **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
 - **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification. HEIC/HEIF/AVIF via dynamically loaded system `libheif`.
 - **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
-- **Embed:** local ONNX `MobileCLIP2-S2` (default; S3 optional) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch.
+- **Embed:** local ONNX `SigLIP2 SO400M` (`RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX`, Apache-2.0, default) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Research-only models such as MobileCLIP2 (Apple AMLR) require explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`.
+- **Licenses:** default model is cleared for commercial use; dependency inventory and gate live in `THIRD_PARTY_LICENSES.md` / `scripts/check_licenses.py`.
 - **Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
 - **Classify:** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max.
 - **Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies; journaled.

@@ -95,9 +95,10 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Cargo metadata: neutral author, `exclude = ["source/**", ".github/**", "dist/**"]`, env flag support, `directories`.
 - **Gate:** passed: `sift --help` shows no personal path; `SIFT_OUT` temp catalog test; `--out` existing archive compatible; install.sh temp-prefix install runs; package.sh archive + checksum verify; `cargo package --list` clean (no source/dist/personal); 31/31 tests, clippy clean. Windows/macOS CI jobs defined; local Linux only verified.
 
-## Batch 13–21: Release Readiness (planned)
+## Batch 13–21: Release Readiness
 
-Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blockers.
+Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blockers
+and are done.
 
 ## Batch 13 — Safety Hardening (blocker) (done)
 - Undo verifies journaled blake3 content hash before removal; journal entries carry `op_id`; schema v7 adds `journal.op_id`; catalog `synchronous=FULL`, 10s busy timeout.
@@ -110,11 +111,13 @@ Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blocke
 - Docs: write-path safety table in `02-architecture.md`; CLI/constraints updated.
 - **Gate:** passed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 45/45 green.
 
-## Batch 14 — License Clearance (blocker)
-- Dependency license inventory in `THIRD_PARTY_LICENSES.md`, gated in CI.
-- Replace default MobileCLIP2 with a commercially licensed embedding model; MobileCLIP2 research-only opt-in or removed.
-- Model license metadata surfaced by `models fetch`.
-- **Gate:** binary, default model and dependencies cleared for commercial use.
+## Batch 14 — License Clearance (blocker) (done)
+- `scripts/check_licenses.py`: parses every registry crate in `Cargo.lock` via `cargo metadata`, evaluates SPDX expressions against the permissive allowlist (MIT, Apache-2.0 incl. LLVM exception, BSD-2/3, ISC, Zlib, BSL-1.0, Unicode-3.0, CC0-1.0, 0BSD, Unlicense, NCSA, CDLA-Permissive-2.0, MPL-2.0 as unmodified dependency), fails on GPL/LGPL/AGPL/unknown, and keeps a generated 507-crate inventory in `THIRD_PARTY_LICENSES.md`. CI step `license check` on Linux.
+- Default model switched to `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (Apache-2.0; base `timm/ViT-SO400M-16-SigLIP2-384` Apache-2.0). `src/models.rs` carries a model registry with license, commercial-use flag, source URL and notes; `gopt` SigLIP2 also cleared. MobileCLIP2 S0/S2/S3/S4/B and DFN5B marked research-only (Apple AMLR).
+- Opt-in gate: global `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`; `models::check_usable` refuses listed research-only models and warns for unknown model ids. Enforced by `models fetch`, `embed`, `cluster`, `classify`, `organize`.
+- `models fetch` report now includes `license`, `commercial_use`, `license_source`, `license_notes`; prints license line; writes `<model-dir>/<model-id>/SIFT_MODEL_LICENSE.json` atomically.
+- Docs: README, `02`, `03`, `05`, `07`, `08`, `roadmap.md`, `THIRD_PARTY_LICENSES.md` model-license section.
+- **Gate:** passed: dependency check 507/507 allowlisted; default model Apache-2.0; research-only models refused without opt-in; 48/48 tests green, clippy clean. Default model download/embed not benchmarked locally yet (Batch 20).
 
 ## Batch 15 — Measured Dedup Accuracy
 - Labeled set: exact, resized, re-encoded, screenshots, Takeout edits, bursts/negatives, video re-encodes.

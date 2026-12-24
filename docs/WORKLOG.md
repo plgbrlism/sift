@@ -600,3 +600,32 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 14 License Clearance (blocker): dependency license inventory, commercial default model, model license metadata/gate.
+
+---
+
+## 2026-12-24 — Batch 14: License Clearance
+
+### Achieved
+- Audited resolved dependency licenses with `cargo metadata`: 507 registry crates, all under permissive licenses (MIT, Apache-2.0 incl. LLVM exception, BSD-2/3, ISC, Zlib, BSL-1.0, Unicode-3.0, CC0-1.0, 0BSD, Unlicense, NCSA, CDLA-Permissive-2.0, MPL-2.0 for unmodified `colored`/`option-ext`). `LGPL-2.1-or-later` appears only as an unchosen OR branch of `r-efi`.
+- Added `scripts/check_licenses.py`: evaluates SPDX expressions (OR = any allowed, AND = all allowed), rejects GPL/LGPL/AGPL/unknown, regenerates the dependency inventory block in `THIRD_PARTY_LICENSES.md` (`--write`), and verifies freshness + allowlist (`--check`). Generated inventory: 507 crates.
+- CI `.github/workflows/ci.yml`: added `license check` step on Linux running `python3 scripts/check_licenses.py --check`.
+- Model licensing: checked Hugging Face model cards/API tags. `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` is Apache-2.0 (base `timm/ViT-SO400M-16-SigLIP2-384`, Apache-2.0); `RuteNL/ViT-gopt-16-SigLIP2-384-ONNX` also Apache-2.0. MobileCLIP2 S0/S2/S3/S4/B and DFN5B are `apple-amlr` research-only, not commercial.
+- `src/models.rs`: default model switched to `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX`; added `ModelInfo` registry (`MODELS`) with license, commercial-use flag, source URL, notes; `info`, `check_usable`; fetch report adds `license`, `commercial_use`, `license_source`, `license_notes`; fetch writes `<model-dir>/<model-id>/SIFT_MODEL_LICENSE.json` atomically.
+- Global CLI flag `--allow-research-model` / env `SIFT_ALLOW_RESEARCH_MODEL=1`; `models fetch`, `embed`, `cluster`, `classify`, `organize` refuse research-only models unless opted in; unknown model ids allowed with warning + `commercial_use: null`.
+- `THIRD_PARTY_LICENSES.md`: added model-license section and generated dependency inventory block. Docs updated: README, `docs/02`, `03`, `05`, `07`, `08`, `roadmap.md`.
+- Tests added: default model commercial metadata, MobileCLIP2 opt-in refusal/allowance, unknown model warning path.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 48/48 pass.
+- `python3 scripts/check_licenses.py --check --offline`: passed, 507 registry crates allowlisted.
+- HF API/card check: default ONNX repo has all 9 `open_clip_inference::model_manager::MODEL_FILES` siblings and license tag apache-2.0; MobileCLIP2 tag apple-amlr (research-only). Model card for Apple weights states research purposes, excludes commercial use.
+- Default SigLIP2 model not downloaded locally (~4.6 GB); fetch/embed speed and memory to be measured in Batch 20 (locked laptop target; existing archives with MobileCLIP2 embeddings keep working but need `--allow-research-model` to reuse that model id).
+
+### Decisions
+- Keep research-only models available behind explicit opt-in rather than delete them.
+- Fail closed for known research-only weights; warn but allow unknown custom model ids (user supplies their own license check).
+- Dependency allowlist includes MPL-2.0 for unmodified libraries; LGPL/GPL/AGPL are never selected.
+- Default model compliance beats MobileCLIP2 speed for now; Batch 20 evaluates a smaller commercially licensed default if needed.
+
+### Next
+- Batch 15 Measured Dedup Accuracy: labeled set, `sift eval`, published false-positive/miss rates.

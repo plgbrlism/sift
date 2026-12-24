@@ -6,7 +6,7 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 ## 1. Video Keyframes
 - Probe duration with `ffprobe -show_entries format=duration` (fallback to in-house MP4 `moov/mvhd` box parser in `src/video.rs` for duration when ffprobe fails or is absent).
 - Positions: videos under 3 seconds -> 1 frame at 50%; otherwise 3 frames at 20%, 50%, 80%.
-- Extract via `ffmpeg`, one frame per position, using the model's input size (`vision_cfg.image_size`, 256 for S2) with shortest-side scale + center crop to match `open_clip_inference` preprocessing:
+- Extract via `ffmpeg`, one frame per position, using the model's input size (`vision_cfg.image_size`, 256 for MobileCLIP2-S2 / 384 for SigLIP2 SO400M) with shortest-side scale + center crop to match `open_clip_inference` preprocessing:
   `scale=S:S:force_original_aspect_ratio=increase,crop=S:S`.
 - Cache frames on disk by video content hash: `<out>/.sift/frames/<hash>/<idx>-<size>.jpg`; reused on rerun/re-embed.
 - Missing ffmpeg/ffprobe, corrupt video, or zero duration -> recorded in `embed.errors` (stage `video`), other media continue.
@@ -14,11 +14,11 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 
 ## 2. Local Embeddings
 - Implementation: `open_clip_inference` 0.5 (`ort` ONNX Runtime), `VisionEmbedder` + `TextEmbedder`.
-- Default model: `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (FP32 vision + INT8 text), model dir `<out>/.sift/models/<model-id>` by default, overridable with `--model-dir`.
+- Default model: `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (SigLIP2 SO400M, Apache-2.0, ~4.6 GB download; commercial use cleared). MobileCLIP2-S2/S3 (`apple-amlr`, research-only) are opt-in via `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`. Model dir is the platform cache `sift/models/<model-id>` by default, overridable with `--model-dir` (legacy `<out>/.sift/models` fallback).
 - Benchmark on target laptop (i5-8250U, 100 images, batch 8):
   - S2: 24.1 s (0.24 s/image), 405 MB model dir.
   - S3: 35.1 s (0.35 s/image), 1.0 GB model dir.
-  - S2 locked as default; S3 optional via `--model RuteNL/MobileCLIP2-S3-OpenCLIP-ONNX`.
+  - The S2/S3 benchmark above used the earlier MobileCLIP2 default. After the Batch 14 license swap the default is SigLIP2 SO400M; its speed and memory profile is scheduled for Benchmark Batch 20. MobileCLIP2 remains explicit research-only opt-in via `--model RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX --allow-research-model`.
 - No implicit downloads: `sift models fetch [--model ID]` downloads/validates the 9 required files into the local model dir using Hugging Face Hub; normal commands fail clearly if files are missing and never hit the network.
 - Embeddings: 512-dim, L2-normalized, stored as f16 in the catalog keyed by `(model_id, content_hash)`. `dtype` column added in schema v4.
 - Batch size: default 8 (`--batch-size`), single ORT session; decode/video extraction in parallel per batch, SQLite checkpoint after every batch.

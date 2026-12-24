@@ -22,7 +22,8 @@
 [Phase 2: keyframes + embeddings]
       │   images: direct decode
       │   videos: ffprobe duration + ffmpeg 1-3 frames at 20/50/80%
-      │   MobileCLIP2 (ONNX via ort) on CPU, local model files only
+      │   SigLIP2 SO400M (ONNX via ort, Apache-2.0) on CPU, local model files only;
+      │   MobileCLIP2 is research-only opt-in (--allow-research-model)
       │
       ▼
 catalog: embeddings (f16, 512-dim, L2 normalized)
@@ -114,6 +115,6 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
   - `videre`: SQLite library schema, orientation-aware decode, dHash + 64x64 luma signature, dedup kinds/constants, zero-shot margin rule, MP4/MOV box parsing.
   - `RustDupe`: exact hash funnel, hardlink skipping, cache structure.
   - `czkawka`: perceptual hash variant ideas, later video similarity reference.
-  - `open-clip-inference-rs`: ONNX MobileCLIP2 vision/text inference, local model dir loading.
+  - `open-clip-inference-rs`: ONNX CLIP-family vision/text inference, local model dir loading.
   - `img-fp` / `hoshihash`: optional later deep near-duplicate matching.
   - `vid-fp`: optional later video dedup by keyframe fingerprints.

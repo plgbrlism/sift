@@ -14,7 +14,7 @@ has a gate: do not start the next one until the gate passes.
 | Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Done (Batch 13) | 45 tests. Crash intents reconciled, orphan tmp removed, no-overwrite/concurrent/read-only/failed-copy cleanup, replaced/recreated file undo refusal, out/root overlap, scan out exclusion, symlink skip. Real ENOSPC approximated by read-only destination and failed-copy tests. |
 | Measured dedup accuracy on a labeled set | Critical | Missing | No labeled set, no eval command. Threshold constants adapted from videre. |
 | Actual cleanup: reversible move or recycle | Critical | Partial | Copy/hardlink only. No space is reclaimed. No trash/recycle integration. |
-| License check for code, models and dependencies | Critical | Blocked | Default model MobileCLIP2 is under the Apple Machine Learning Research Model license (`apple-amlr`), research use only, not commercial. Dependencies not audited. |
+| License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
 | One-command workflow with sane defaults | High | Missing | Manual command sequence plus a taxonomy TOML. No `sift run`. |
@@ -83,7 +83,7 @@ Goal: no code path can lose or overwrite user data.
 
 Gate: all safety tests pass; each write path documented with why it is safe.
 
-### Phase 1: License clearance (Critical, blocker)
+### Phase 1: License clearance (Critical, blocker) — done in Batch 14
 
 Goal: every shipped part is cleared for commercial use.
 
@@ -96,6 +96,8 @@ Goal: every shipped part is cleared for commercial use.
 
 Gate: default binary, default model and all dependencies cleared; research-only
 models are opt-in and documented.
+Follow-up (Batch 20): benchmark the larger SigLIP2 default for speed/memory and
+consider a smaller commercially licensed default.
 
 ### Phase 2: Measured dedup and video near-duplicates (Critical/High)
 
