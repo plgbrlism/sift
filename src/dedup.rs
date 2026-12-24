@@ -1,8 +1,17 @@
+#![allow(non_upper_case_globals)]
 use anyhow::Result;
+use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog::Catalog;
+use crate::signature::{Signature, compute};
+
+pub const resized_max_bits: u32 = 4;
+pub const resized_max_mad: f32 = 0.5;
+pub const aspect_tolerance: f32 = 0.01;
+pub const similar_max_bits: u32 = 10;
+const degenerate_bits: u32 = 6;
 
 #[derive(Debug, Serialize)]
 pub struct FileRef {
@@ -17,6 +26,14 @@ pub struct Group {
     pub hash: String,
     pub keeper: FileRef,
     pub copies: Vec<FileRef>,
+    pub review_only: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanError {
+    pub path: String,
+    pub stage: String,
+    pub error: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -26,6 +43,7 @@ pub struct Plan {
     pub files_in_groups: usize,
     pub copies: usize,
     pub bytes_reclaimable: i64,
+    pub errors: Vec<PlanError>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,7 +54,23 @@ pub struct Row {
     pub mtime_ns: i64,
 }
 
-// priority: larger size (resolution comes in batch 3), older mtime, smaller path
+fn file_ref(r: &Row) -> FileRef {
+    FileRef {
+        path: r.path.clone(),
+        size: r.size,
+        mtime_ns: r.mtime_ns,
+    }
+}
+
+fn hamming(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
+fn degenerate(h: u64) -> bool {
+    hamming(h, 0) <= degenerate_bits || hamming(h, u64::MAX) <= degenerate_bits
+}
+
+// larger bytes, older mtime, smaller path
 fn keeper_cmp(a: &Row, b: &Row) -> std::cmp::Ordering {
     b.size
         .cmp(&a.size)
@@ -44,15 +78,13 @@ fn keeper_cmp(a: &Row, b: &Row) -> std::cmp::Ordering {
         .then(a.path.cmp(&b.path))
 }
 
-pub fn plan_exact(rows: &[Row]) -> Plan {
+pub fn plan_exact(rows: &[Row]) -> Vec<Group> {
     let mut by_hash: HashMap<&str, Vec<&Row>> = HashMap::new();
     for r in rows {
-        if r.hash.is_empty() {
-            continue;
+        if !r.hash.is_empty() {
+            by_hash.entry(&r.hash).or_default().push(r);
         }
-        by_hash.entry(&r.hash).or_default().push(r);
     }
-
     let mut groups = Vec::new();
     for (hash, mut files) in by_hash {
         if files.len() < 2 {
@@ -60,53 +92,483 @@ pub fn plan_exact(rows: &[Row]) -> Plan {
         }
         files.sort_by(|a, b| keeper_cmp(a, b));
         let keeper = files[0];
-        let copies: Vec<FileRef> = files[1..]
-            .iter()
-            .map(|r| FileRef {
-                path: r.path.clone(),
-                size: r.size,
-                mtime_ns: r.mtime_ns,
-            })
-            .collect();
+        let copies: Vec<FileRef> = files[1..].iter().map(|r| file_ref(r)).collect();
         groups.push(Group {
             kind: "exact".into(),
             hash: hash.into(),
-            keeper: FileRef {
-                path: keeper.path.clone(),
-                size: keeper.size,
-                mtime_ns: keeper.mtime_ns,
-            },
+            keeper: file_ref(keeper),
             copies,
+            review_only: false,
         });
     }
-    groups.sort_by(|a, b| a.keeper.path.cmp(&b.keeper.path));
+    groups
+}
+
+/// Google Takeout creation name (`a-edited.jpg` -> `a.jpg`), case variants kept.
+fn original_names(file_name: &str) -> Vec<String> {
+    let (stem, ext) = match file_name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, Some(ext)),
+        _ => (file_name, None),
+    };
+    let (stem, counter) = split_counter(stem);
+    let suffixes = ["-edited", "-EFFECTS", "-SMILE"];
+    let Some(base) = suffixes
+        .iter()
+        .find_map(|s| stem.strip_suffix(s))
+        .filter(|b| !b.is_empty())
+    else {
+        return Vec::new();
+    };
+    let full = format!("{base}{counter}");
+    let mut stems = vec![full];
+    if !counter.is_empty() {
+        stems.push(base.to_string());
+    }
+    let mut names = Vec::new();
+    for stem in stems {
+        match ext {
+            Some(e) => {
+                for variant in [e.to_string(), e.to_uppercase(), e.to_lowercase()] {
+                    let n = format!("{stem}.{variant}");
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+            None => {
+                if !names.contains(&stem) {
+                    names.push(stem);
+                }
+            }
+        }
+    }
+    names
+}
+
+fn split_counter(stem: &str) -> (&str, &str) {
+    if let Some(open) = stem.strip_suffix(')').and_then(|s| s.rfind('(')) {
+        let digits = &stem[open + 1..stem.len() - 1];
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            return (&stem[..open], &stem[open..]);
+        }
+    }
+    (stem, "")
+}
+
+fn creation_pairs(rows: &[Row]) -> Vec<(String, String)> {
+    let by_path: HashMap<&str, &str> = rows
+        .iter()
+        .map(|r| (r.path.as_str(), r.hash.as_str()))
+        .collect();
+    let mut edits = HashSet::new();
+    let mut pairs = Vec::new();
+    for r in rows {
+        let path = std::path::Path::new(&r.path);
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let names = original_names(name);
+        if names.is_empty() {
+            continue;
+        }
+        let mut found = None;
+        for n in names {
+            let candidate = path.with_file_name(n).to_string_lossy().into_owned();
+            if let Some(orig_hash) = by_path.get(candidate.as_str())
+                && *orig_hash != r.hash.as_str()
+            {
+                found = Some(candidate);
+                break;
+            }
+        }
+        if let Some(orig) = found
+            && edits.insert(r.path.clone())
+        {
+            pairs.push((orig, r.path.clone()));
+        }
+    }
+    pairs.sort();
+    pairs
+}
+
+fn creation_groups(rows: &[Row]) -> Vec<Group> {
+    let by_path: HashMap<&str, &Row> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
+    let mut by_original: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut edits = HashSet::new();
+    for (original, edit) in creation_pairs(rows) {
+        edits.insert(edit.clone());
+        by_original.entry(original).or_default().push(edit);
+    }
+    let mut groups = Vec::new();
+    for (original, mut made) in by_original {
+        let Some(orig) = by_path.get(original.as_str()) else {
+            continue;
+        };
+        made.sort();
+        let copies: Vec<FileRef> = made
+            .iter()
+            .filter_map(|p| by_path.get(p.as_str()).map(|r| file_ref(r)))
+            .collect();
+        if copies.is_empty() {
+            continue;
+        }
+        groups.push(Group {
+            kind: "creation".into(),
+            hash: orig.hash.clone(),
+            keeper: file_ref(orig),
+            copies,
+            review_only: false,
+        });
+    }
+    groups
+}
+
+/// Confirm two fingerprints are the same picture at different sizes.
+fn confirms(a: &Signature, b: &Signature) -> bool {
+    let ratio = a.aspect() / b.aspect();
+    a.pixels() != b.pixels()
+        && (ratio - 1.0).abs() <= aspect_tolerance
+        && crate::signature::signature_mad(&a.luma, &b.luma) <= resized_max_mad
+}
+
+/// Multi-index banding: fingerprints within `threshold` agree on at least one
+/// slice, so only pairs sharing a slice are compared.
+fn candidate_pairs(hashes: &[u64], threshold: u32) -> Vec<(usize, usize)> {
+    let slices = threshold + 1;
+    let width = 64_u32.div_ceil(slices);
+    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    for s in 0..slices {
+        let shift = s * width;
+        let mask = if shift + width >= 64 {
+            u64::MAX >> shift
+        } else {
+            (1u64 << width) - 1
+        };
+        let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, h) in hashes.iter().enumerate() {
+            buckets.entry((h >> shift) & mask).or_default().push(i);
+        }
+        for bucket in buckets.values() {
+            for x in 0..bucket.len() {
+                for &b in &bucket[x + 1..] {
+                    let a = bucket[x];
+                    if seen.contains(&(a, b)) {
+                        continue;
+                    }
+                    if hamming(hashes[a], hashes[b]) <= threshold {
+                        seen.insert((a, b));
+                    }
+                }
+            }
+        }
+    }
+    let mut pairs: Vec<(usize, usize)> = seen.into_iter().collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+struct Rep<'a> {
+    row: &'a Row,
+    sig: &'a Signature,
+}
+
+fn reps<'a>(
+    rows: &'a [Row],
+    sigs: &'a HashMap<String, Signature>,
+    edits: &HashSet<String>,
+    canonical: &HashMap<String, &'a Row>,
+) -> Vec<Rep<'a>> {
+    let mut reps = Vec::new();
+    for row in canonical.values() {
+        if edits.contains(&row.path) || row.path.is_empty() {
+            continue;
+        }
+        let Some(sig) = sigs.get(&row.hash) else {
+            continue;
+        };
+        if degenerate(sig.dhash) {
+            continue;
+        }
+        reps.push(Rep { row, sig });
+    }
+    let _ = rows;
+    reps.sort_by(|a, b| a.row.path.cmp(&b.row.path));
+    reps
+}
+
+fn resized_groups<'a>(reps: &[Rep<'a>]) -> Vec<Group> {
+    let hashes: Vec<u64> = reps.iter().map(|r| r.sig.dhash).collect();
+    let pairs = candidate_pairs(&hashes, resized_max_bits);
+    let mut parent: Vec<usize> = (0..reps.len()).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for &(a, b) in &pairs {
+        if !confirms(reps[a].sig, reps[b].sig) {
+            continue;
+        }
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        if ra != rb {
+            parent[ra] = rb;
+        }
+    }
+    let mut comps: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..reps.len() {
+        let r = find(&mut parent, i);
+        comps.entry(r).or_default().push(i);
+    }
+    let mut groups = Vec::new();
+    for mut members in comps.into_values() {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by(|&a, &b| {
+            reps[b]
+                .sig
+                .pixels()
+                .cmp(&reps[a].sig.pixels())
+                .then(keeper_cmp(reps[a].row, reps[b].row))
+        });
+        let keeper = &reps[members[0]];
+        let mut copies = Vec::new();
+        for &m in &members[1..] {
+            // a chain must not join two pictures: verify against keeper only
+            if confirms(keeper.sig, reps[m].sig) {
+                copies.push(file_ref(reps[m].row));
+            }
+        }
+        if copies.is_empty() {
+            continue;
+        }
+        groups.push(Group {
+            kind: "resized".into(),
+            hash: format!("{:016x}", keeper.sig.dhash),
+            keeper: file_ref(keeper.row),
+            copies,
+            review_only: false,
+        });
+    }
+    groups
+}
+
+fn similar_groups<'a>(reps: &[Rep<'a>]) -> Vec<Group> {
+    let hashes: Vec<u64> = reps.iter().map(|r| r.sig.dhash).collect();
+    let pairs = candidate_pairs(&hashes, similar_max_bits);
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); reps.len()];
+    for &(a, b) in &pairs {
+        adj[a].push(b);
+        adj[b].push(a);
+    }
+    for a in adj.iter_mut() {
+        a.sort_unstable();
+    }
+    let mut visited = vec![false; reps.len()];
+    let mut groups = Vec::new();
+    for i in 0..reps.len() {
+        if visited[i] || degenerate(reps[i].sig.dhash) {
+            continue;
+        }
+        visited[i] = true;
+        let mut members = vec![i];
+        for &j in &adj[i] {
+            if j > i && !visited[j] && hamming(hashes[i], hashes[j]) <= similar_max_bits {
+                visited[j] = true;
+                members.push(j);
+            }
+        }
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by(|&a, &b| {
+            reps[a]
+                .row
+                .mtime_ns
+                .cmp(&reps[b].row.mtime_ns)
+                .then(reps[a].row.path.cmp(&reps[b].row.path))
+        });
+        let keeper = &reps[members[0]];
+        let copies = members[1..]
+            .iter()
+            .map(|&m| file_ref(reps[m].row))
+            .collect();
+        groups.push(Group {
+            kind: "similar".into(),
+            hash: format!("{:016x}", keeper.sig.dhash),
+            keeper: file_ref(keeper.row),
+            copies,
+            review_only: true,
+        });
+    }
+    groups
+}
+
+fn ensure_signatures(
+    cat: &mut Catalog,
+    rows: &[Row],
+) -> Result<(HashMap<String, Signature>, Vec<PlanError>)> {
+    let mut sigs = cat.load_signatures()?;
+    let mut missing: BTreeMap<String, &str> = BTreeMap::new();
+    for row in rows {
+        if !row.hash.is_empty() && !sigs.contains_key(&row.hash) {
+            missing.entry(row.hash.clone()).or_insert(row.path.as_str());
+        }
+    }
+    let mut errors = Vec::new();
+    let computed: Vec<(String, String, Result<Signature>)> = missing
+        .into_iter()
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(hash, path)| (hash, path.to_string(), compute(std::path::Path::new(path))))
+        .collect();
+    let mut stored = Vec::new();
+    for (hash, path, res) in computed {
+        match res {
+            Ok(sig) => {
+                stored.push((hash.clone(), sig.clone()));
+                sigs.insert(hash, sig);
+            }
+            Err(e) => errors.push(PlanError {
+                path,
+                stage: "signature".into(),
+                error: format!("{e:#}"),
+            }),
+        }
+    }
+    let refs: Vec<(&str, &Signature)> = stored.iter().map(|(h, s)| (h.as_str(), s)).collect();
+    cat.put_signatures(&refs)?;
+    Ok((sigs, errors))
+}
+
+fn canonical_map<'a>(rows: &'a [Row], exact_groups: &[Group]) -> HashMap<String, &'a Row> {
+    let by_path: HashMap<&str, &Row> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
+    let mut keeper_by_hash: HashMap<&str, &str> = HashMap::new();
+    for g in exact_groups {
+        keeper_by_hash.insert(g.hash.as_str(), g.keeper.path.as_str());
+    }
+    let mut out: HashMap<String, &'a Row> = HashMap::new();
+    for row in rows {
+        let keeper_path = keeper_by_hash
+            .get(row.hash.as_str())
+            .copied()
+            .unwrap_or(row.path.as_str());
+        if let Some(&r) = by_path.get(keeper_path) {
+            out.entry(row.hash.clone()).or_insert(r);
+        }
+    }
+    out
+}
+
+pub fn plan(cat: &mut Catalog, kinds: &[String]) -> Result<Plan> {
+    let known = ["exact", "creation", "resized", "similar"];
+    let mut wanted: Vec<String> = Vec::new();
+    for k in kinds {
+        if !known.contains(&k.as_str()) {
+            anyhow::bail!(
+                "unknown dedup kind {k:?}; expected one of {}",
+                known.join(", ")
+            );
+        }
+        if !wanted.contains(k) {
+            wanted.push(k.clone());
+        }
+    }
+    if wanted.is_empty() {
+        wanted = known.iter().map(|s| s.to_string()).collect();
+    }
+    wanted.sort_by_key(|k| match k.as_str() {
+        "exact" => 0,
+        "creation" => 1,
+        "resized" => 2,
+        _ => 3,
+    });
+
+    let all_rows = cat.dedup_rows()?;
+    let image_rows = cat.image_rows()?;
+    let exact = if wanted.iter().any(|k| k == "exact") {
+        plan_exact(&all_rows)
+    } else {
+        Vec::new()
+    };
+    let canonical = canonical_map(&image_rows, &exact);
+    let mut errors = Vec::new();
+
+    let creation = if wanted.iter().any(|k| k == "creation") {
+        creation_groups(&image_rows)
+    } else {
+        Vec::new()
+    };
+    let mut edits = HashSet::new();
+    for (_, edit) in creation_pairs(&image_rows) {
+        edits.insert(edit);
+    }
+
+    let need_sigs = wanted.iter().any(|k| k == "resized" || k == "similar");
+    let (sigs, sig_errors) = if need_sigs {
+        ensure_signatures(cat, &image_rows)?
+    } else {
+        (HashMap::new(), Vec::new())
+    };
+    errors.extend(sig_errors);
+
+    let reps = if need_sigs {
+        reps(&image_rows, &sigs, &edits, &canonical)
+    } else {
+        Vec::new()
+    };
+    let resized = if wanted.iter().any(|k| k == "resized") {
+        resized_groups(&reps)
+    } else {
+        Vec::new()
+    };
+    let similar = if wanted.iter().any(|k| k == "similar") {
+        similar_groups(&reps)
+    } else {
+        Vec::new()
+    };
+
+    let mut groups = Vec::new();
+    groups.extend(exact);
+    groups.extend(creation);
+    groups.extend(resized);
+    groups.extend(similar);
+    // stable deterministic ordering within kinds: kind order then keeper path
+    groups.sort_by(|a, b| {
+        let rank = |k: &str| match k {
+            "exact" => 0,
+            "creation" => 1,
+            "resized" => 2,
+            _ => 3,
+        };
+        rank(&a.kind)
+            .cmp(&rank(&b.kind))
+            .then(a.keeper.path.cmp(&b.keeper.path))
+    });
 
     let files_in_groups = groups.iter().map(|g| 1 + g.copies.len()).sum();
-    let copies = groups.iter().map(|g| g.copies.len()).sum();
+    let copies = groups
+        .iter()
+        .filter(|g| !g.review_only)
+        .map(|g| g.copies.len())
+        .sum();
     let bytes_reclaimable = groups
         .iter()
+        .filter(|g| !g.review_only)
         .flat_map(|g| g.copies.iter())
         .map(|c| c.size)
         .sum();
 
-    Plan {
-        kinds: vec!["exact".into()],
+    Ok(Plan {
+        kinds: wanted,
         groups,
         files_in_groups,
         copies,
         bytes_reclaimable,
-    }
-}
-
-pub fn plan(cat: &Catalog, kinds: &[String]) -> Result<Plan> {
-    if !kinds.is_empty() && kinds.iter().any(|k| k != "exact") {
-        anyhow::bail!("batch 2 supports --kinds exact only");
-    }
-    if !kinds.is_empty() && !kinds.iter().any(|k| k == "exact") {
-        return Ok(Plan::default());
-    }
-    let rows = cat.dedup_rows()?;
-    Ok(plan_exact(&rows))
+        errors,
+    })
 }
 
 #[cfg(test)]
@@ -122,6 +584,15 @@ mod tests {
         }
     }
 
+    fn sig(dhash: u64, w: u32, h: u32, luma: Vec<u8>) -> Signature {
+        Signature {
+            dhash,
+            width: w,
+            height: h,
+            luma,
+        }
+    }
+
     #[test]
     fn groups_exact_by_hash_with_keeper_order() {
         let rows = vec![
@@ -131,28 +602,84 @@ mod tests {
             row("/d.jpg", "h1", 10, 1),
             row("/u.jpg", "h2", 7, 1),
         ];
-        let p = plan_exact(&rows);
-        assert_eq!(p.groups.len(), 1);
-        assert_eq!(p.copies, 3);
-        let g = &p.groups[0];
+        let groups = plan_exact(&rows);
+        assert_eq!(groups.len(), 1);
+        let g = &groups[0];
         assert_eq!(g.keeper.path, "/c.jpg");
         let copy_paths: Vec<&str> = g.copies.iter().map(|c| c.path.as_str()).collect();
         assert_eq!(copy_paths, vec!["/d.jpg", "/a.jpg", "/b.jpg"]);
-        assert_eq!(p.bytes_reclaimable, 30);
     }
 
     #[test]
     fn ignores_unique_and_empty_hashes() {
         let rows = vec![row("/a.jpg", "", 5, 1), row("/b.jpg", "", 5, 1)];
-        let p = plan_exact(&rows);
-        assert!(p.groups.is_empty());
-        assert_eq!(p.files_in_groups, 0);
+        assert!(plan_exact(&rows).is_empty());
     }
 
     #[test]
-    fn skips_unknown_kinds() {
-        let rows = vec![row("/a.jpg", "h", 5, 1), row("/b.jpg", "h", 5, 2)];
-        let p = super::plan_exact(&rows);
-        assert_eq!(p.groups.len(), 1);
+    fn takeout_creation_names() {
+        assert!(original_names("a-edited.jpg").contains(&"a.jpg".to_string()));
+        assert!(original_names("a-edited.jpg").contains(&"a.JPG".to_string()));
+        assert!(original_names("a-EFFECTS(1).jpg").contains(&"a(1).jpg".to_string()));
+        assert!(original_names("a-SMILE.JPG").contains(&"a.jpg".to_string()));
+        assert!(original_names("a.jpg").is_empty());
+        assert_eq!(split_counter("x(12)"), ("x", "(12)"));
+        assert_eq!(split_counter("x()"), ("x()", ""));
+    }
+
+    #[test]
+    fn resized_requires_different_size_and_close_pixels() {
+        let luma = vec![100u8; 64 * 64];
+        let a = sig(0x1234, 800, 600, luma.clone());
+        let b = sig(0x1235, 1600, 1200, luma.clone());
+        let c = sig(0x1235, 1600, 1200, luma.clone());
+        assert!(confirms(&a, &b));
+        assert!(!confirms(&b, &c));
+        let diff = vec![200u8; 64 * 64];
+        let d = sig(0x1235, 1600, 1200, diff);
+        assert!(!confirms(&a, &d));
+    }
+
+    #[test]
+    fn candidate_search_finds_close_hash() {
+        let hashes = [0b0000u64, 0b0001u64, 0xffff_ffff_ffff_ffffu64];
+        let pairs = candidate_pairs(&hashes, 4);
+        assert!(pairs.contains(&(0, 1)));
+        assert!(!pairs.contains(&(0, 2)));
+    }
+
+    #[test]
+    fn resized_group_verifies_against_keeper() {
+        let rows = [
+            row("/small.jpg", "h1", 100, 2),
+            row("/big.jpg", "h2", 200, 1),
+        ];
+        let luma = vec![100u8; 64 * 64];
+        let sigs = HashMap::from([
+            ("h1".to_string(), sig(0xaaaa, 800, 600, luma.clone())),
+            ("h2".to_string(), sig(0xaaab, 1600, 1200, luma)),
+        ]);
+        let canonical: HashMap<String, &Row> = rows.iter().map(|r| (r.hash.clone(), r)).collect();
+        let reps = reps(&rows, &sigs, &HashSet::new(), &canonical);
+        let groups = resized_groups(&reps);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].keeper.path, "/big.jpg");
+        assert_eq!(groups[0].copies[0].path, "/small.jpg");
+    }
+
+    #[test]
+    fn creation_groups_pair_edit_and_mark_review_only() {
+        let rows = [
+            row("/p/a.jpg", "h1", 100, 2),
+            row("/p/a-edited.jpg", "h2", 90, 2),
+            row("/p/b.jpg", "h3", 100, 2),
+        ];
+        let groups = creation_groups(&rows);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].keeper.path, "/p/a.jpg");
+        assert_eq!(groups[0].copies[0].path, "/p/a-edited.jpg");
+        assert!(!groups[0].review_only);
+        let edits: HashSet<String> = creation_pairs(&rows).into_iter().map(|(_, e)| e).collect();
+        assert!(edits.contains("/p/a-edited.jpg"));
     }
 }

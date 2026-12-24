@@ -39,7 +39,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
 - Tables:
   - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, first_seen, last_seen
-  - `signatures`: hash, dhash (u64), aspect, luma (64x64 blob)
+  - `signatures`: hash, dhash (u64), width, height, luma (64x64 blob)
   - `embeddings`: model_id, hash, dim, dtype, vector, created_at
   - `classifications`: taxonomy version, model_id, hash, category, score, margin, source, classified_at
   - `journal`: id, ts, op, src, dst, hash, status

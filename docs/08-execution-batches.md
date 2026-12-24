@@ -23,12 +23,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - No file changes; non-`exact` kinds rejected until later batches.
 - **Gate:** passed: scanned 2025-pic (1,087 files) with 0 exact dups; fixture with identical copies produced 1 group, keeper `a.jpg`, copy `b.jpg`, no files moved; 5/5 unit tests green, clippy clean.
 
-## Batch 3 — Perceptual Near-Duplicate Plan
-- Orientation-aware decode, 64-bit dHash, 64x64 luma signature, aspect.
-- BK-tree candidate search, luma verification, keeper comparison against group head to avoid chaining.
-- Kinds: `resized`, `similar`, `creation` (Takeout suffix names).
-- Optional HEIC via dynamic `libheif`; decode failures recorded in JSON.
-- **Gate:** review sample groups on subset; tune only via documented constants if needed.
+## Batch 3 — Perceptual Near-Duplicate Plan (done)
+- Orientation-aware decode, 64-bit dHash, 64x64 luma signature, aspect/width/height stored in catalog by content hash.
+- Multi-index banding candidate search, luma MAD verification, keeper comparison against group head to avoid chaining.
+- Kinds: `resized`, `similar` (review-only), `creation` (Takeout suffix names). `similar` excluded from `copies`/`bytes_reclaimable`.
+- HEIC/HEIF/AVIF via system `libheif` loaded dynamically (adapted from `img-fp`); decode failures recorded in `plan.errors`.
+- **Gate:** passed: 1,445-file subset (2025-pic + 2026-pic) decoded in ~82 s first run (signatures cached), rerun 0.10 s; 1 resized group, 77 similar groups, 0 errors. HEIC + creation fixture: `a.HEIC` + `a-EFFECTS.HEIC` paired as creation, 0 errors. 11/11 tests green, clippy clean.
 
 ## Batch 4 — Dedup Apply (Copy/Hardlink)
 - Read plan, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>`.

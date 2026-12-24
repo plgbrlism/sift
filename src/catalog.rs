@@ -69,9 +69,10 @@ impl Catalog {
                 CREATE INDEX IF NOT EXISTS idx_files_size ON files(size);
                 CREATE TABLE IF NOT EXISTS signatures (
                     hash   TEXT PRIMARY KEY,
-                    dhash  INTEGER,
-                    aspect REAL,
-                    luma   BLOB
+                    dhash  INTEGER NOT NULL,
+                    width  INTEGER NOT NULL,
+                    height INTEGER NOT NULL,
+                    luma   BLOB NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS embeddings (
                     model_id   TEXT NOT NULL,
@@ -101,7 +102,20 @@ impl Catalog {
                     hash   TEXT,
                     status TEXT NOT NULL
                 );
-                PRAGMA user_version = 1;",
+                PRAGMA user_version = 2;",
+            )?;
+        } else if version < 2 {
+            // v1 did not store decoded dimensions
+            self.conn.execute_batch(
+                "DROP TABLE IF EXISTS signatures;
+                 CREATE TABLE signatures (
+                    hash   TEXT PRIMARY KEY,
+                    dhash  INTEGER NOT NULL,
+                    width  INTEGER NOT NULL,
+                    height INTEGER NOT NULL,
+                    luma   BLOB NOT NULL
+                 );
+                 PRAGMA user_version = 2;",
             )?;
         }
         Ok(())
@@ -208,9 +222,18 @@ impl Catalog {
     }
 
     pub fn dedup_rows(&self) -> Result<Vec<crate::dedup::Row>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT path, hash, size, mtime_ns FROM files WHERE kind = 'image' OR kind = 'video'",
-        )?;
+        self.rows_where("kind = 'image' OR kind = 'video'")
+    }
+
+    pub fn image_rows(&self) -> Result<Vec<crate::dedup::Row>> {
+        self.rows_where("kind = 'image'")
+    }
+
+    fn rows_where(&self, filter: &str) -> Result<Vec<crate::dedup::Row>> {
+        let sql = format!(
+            "SELECT path, hash, size, mtime_ns FROM files WHERE hash IS NOT NULL AND hash != '' AND {filter} ORDER BY path"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| {
             Ok(crate::dedup::Row {
                 path: r.get(0)?,
@@ -224,6 +247,57 @@ impl Catalog {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    pub fn load_signatures(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::signature::Signature>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT hash, dhash, width, height, luma FROM signatures")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                crate::signature::Signature {
+                    dhash: r.get::<_, i64>(1)? as u64,
+                    width: r.get::<_, i64>(2)? as u32,
+                    height: r.get::<_, i64>(3)? as u32,
+                    luma: r.get::<_, Vec<u8>>(4)?,
+                },
+            ))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (hash, sig) = row?;
+            out.insert(hash, sig);
+        }
+        Ok(out)
+    }
+
+    pub fn put_signatures(&mut self, items: &[(&str, &crate::signature::Signature)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO signatures (hash, dhash, width, height, luma)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(hash) DO UPDATE SET
+                    dhash = excluded.dhash,
+                    width = excluded.width,
+                    height = excluded.height,
+                    luma = excluded.luma",
+            )?;
+            for (hash, sig) in items {
+                stmt.execute(params![
+                    hash,
+                    sig.dhash as i64,
+                    sig.width as i64,
+                    sig.height as i64,
+                    sig.luma
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     #[cfg(test)]

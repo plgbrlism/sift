@@ -1,7 +1,9 @@
 mod catalog;
 mod dedup;
+mod heif;
 mod media;
 mod scan;
+mod signature;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -62,7 +64,10 @@ enum Command {
 enum DedupCommand {
     /// compute duplicate groups and write a json plan; no files change
     Plan {
-        #[arg(long, num_args = 1.., default_values_t = ["exact".to_string()])]
+        /// comma or space separated: exact, creation, resized, similar
+        #[arg(long, value_delimiter = ',', num_args = 1..,
+              default_values_t = ["exact".to_string(), "creation".to_string(),
+                                  "resized".to_string(), "similar".to_string()])]
         kinds: Vec<String>,
     },
 }
@@ -149,7 +154,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Plan { kinds },
         } => {
-            let plan = dedup::plan(&cat, &kinds)?;
+            let plan = dedup::plan(&mut cat, &kinds)?;
             let manifest = cli.out.join("manifests").join("dedup.plan.json");
             if let Some(parent) = manifest.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -159,10 +164,11 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("dedup plan", plan, Vec::new());
             emit(cli.json, &env, |p| {
                 println!(
-                    "{} duplicate groups, {} copies, {} bytes reclaimable -> {}",
+                    "{} duplicate groups, {} removable copies, {} bytes reclaimable, {} errors -> {}",
                     p.groups.len(),
                     p.copies,
                     p.bytes_reclaimable,
+                    p.errors.len(),
                     manifest.display()
                 );
             })?;

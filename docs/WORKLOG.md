@@ -184,3 +184,39 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 2, then Batch 3: perceptual signatures + near-duplicate plan (`resized`, `similar`, `creation`).
+
+---
+
+## 2026-12-24 — Batch 3: Perceptual Near-Duplicate Plan
+
+### Achieved
+- `src/signature.rs` (adapted from `videre`, Apache-2.0): orientation-aware decode (EXIF orientation, PNG eXIf fallback), 64-bit dHash, 64x64 luma signature, aspect, MAD. HEIC/HEIF/AVIF fallback to dynamic libheif.
+- `src/heif.rs` (adapted from `img-fp`, MIT OR Apache-2.0): dynamic libheif loader via `libloading`, in-memory primary-image decode to RGB/RGBA. Missing library is a clear error, not a link dependency.
+- Catalog migration to v2: `signatures` table now stores `hash`, `dhash`, `width`, `height`, `luma`. `Catalog::load_signatures`, `put_signatures`, `image_rows` added. Old v1 signatures table is recreated (it was empty in practice; signatures are derived data).
+- `src/dedup.rs` expanded:
+  - `exact`: unchanged, over all media.
+  - `creation`: Google Takeout names (`-edited`, `-EFFECTS`, `-SMILE`, optional `(1)` counter, extension case variants) in same folder, different hash; original kept.
+  - `resized`: one canonical alive path per hash (exact keeper if hash has exact copies), skip creation edits and degenerate hashes; multi-index banding (5 slices x 13 bits) for threshold 4; confirms pair by different pixel count, aspect within 0.01, luma MAD <= 0.5; union-find components then each non-keeper re-verified against keeper; keeper order pixels desc, size desc, oldest mtime, path.
+  - `similar`: multi-index banding for threshold 10 (11 slices), greedy pivot grouping by path, oldest mtime keeper; review-only, not counted in `copies`/`bytes_reclaimable`.
+  - Signature computation on demand inside `dedup plan` (parallel via rayon, stored in catalog; decode failures in `plan.errors`).
+  - CLI default kinds now `exact,creation,resized,similar`; `--kinds` accepts comma or space list; unknown kinds rejected. `Plan` manifest includes `errors` and per-group `review_only`.
+- `THIRD_PARTY_LICENSES.md` created with `videre` and `img-fp` attribution.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 11/11 pass.
+- Real subset gate (`/tmp/opencode/sift-gate`, 2025-pic + 2026-pic, 1,445 files):
+  - First full plan: ~82 s, 10 min user CPU (parallel decode), 0 errors.
+  - Result: 1 `resized` group (`IMG_20251024_220815_393.jpg` keeper, `IMG_20251109_160155_197.webp` copy, 315 KB reclaimable), 77 `similar` review groups.
+  - Cached rerun: 0.10 s, same 78 groups.
+- Fixtures:
+  - HEIC exact + creation: `a.HEIC` + `a-EFFECTS.HEIC` -> `creation` group, 0 decode errors (libheif decode worked).
+  - Corrupt JPEG recorded in `plan.errors` with stage `signature`, non-fatal.
+
+### Decisions
+- Candidate search uses multi-index banding rather than BK-tree; faster, no extra dependency, matches `videre`.
+- `similar` groups are review-only and excluded from removable copy counts and reclaimable bytes.
+- Perceptual groups operate on canonical paths per hash to avoid double-listing exact duplicates as quarantine copies.
+- Added root `THIRD_PARTY_LICENSES.md` now rather than deferring to Batch 9, since code is copied in this batch.
+
+### Next
+- Commit Batch 3, then Batch 4: dedup apply (copy/hardlink losers into `_quarantine/`, journal, idempotency).

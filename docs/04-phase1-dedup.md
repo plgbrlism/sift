@@ -40,9 +40,13 @@ Grouping rules:
 - `similar`: review only, never auto-quarantined. dHash Hamming distance `<= 10`.
 
 Candidate lookup:
-- BK-tree over dHash values (`bk-tree` crate, as in `RustDupe`/`czkawka`).
+- Multi-index banding over dHash values (the `videre` approach): with threshold `t`, `t + 1` slices of the 64-bit hash; pairs sharing a slice are compared by Hamming distance. No BK-tree dependency.
 - Verification by luma signature prevents false groups.
-- Group membership is validated against the group's keeper, avoiding transitive chaining.
+- `resized` group membership is validated against the group's keeper, avoiding transitive chaining.
+- `similar` is greedy pivot grouping: review only, never auto-quarantined, not counted in `copies`/`bytes_reclaimable`.
+- `creation` pairs Google Takeout names (`-edited`, `-EFFECTS`, `-SMILE`, with `(1)` counters) in the same folder; original kept.
+- Perceptual groups use one canonical path per hash (the exact keeper if that hash has exact copies); `scan`/`plan` caches 64x64 luma signatures keyed by hash in `signatures`.
+- HEIC/HEIF/AVIF decode: orientation-aware `image` decode first; on failure loads system `libheif` dynamically (`libloading`, adapted from `img-fp`). Missing library or decode failure recorded in `plan.errors`, never fatal.
 
 Later optional deep stage (not default):
 - Local-feature matching (`img-fp` style) for crops/rotations/collages.
@@ -50,13 +54,13 @@ Later optional deep stage (not default):
 
 ## 4. Keeper Selection
 Deterministic priority:
-1. Highest pixel resolution (`width * height`), once image dimensions are decoded in Batch 3.
+1. Highest pixel resolution (`width * height`) for `resized` groups (decoded dimensions).
 2. Largest file size.
 3. Has EXIF metadata, once EXIF extraction lands.
 4. Oldest mtime (`mtime_ns`).
 5. Lexicographically smallest path.
 
-Exact copies in Batch 2 tie on size, so the keeper is the oldest copy, then smallest path.
+Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` only orders by oldest mtime then path for review; nothing removed.
 
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes.
