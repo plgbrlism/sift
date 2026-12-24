@@ -166,6 +166,14 @@ mod platform {
         Ok(home.join(".Trash"))
     }
 
+    fn sidecar_for(location: &Path) -> std::path::PathBuf {
+        let name = location
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        location.with_file_name(format!(".{name}.sift.json"))
+    }
+
     fn unique_dst(dir: &Path, name: &OsString) -> std::path::PathBuf {
         let mut n = 1u32;
         loop {
@@ -174,7 +182,7 @@ mod platform {
             } else {
                 dir.join(format!("{} {n}", name.to_string_lossy()))
             };
-            if !candidate.exists() {
+            if !candidate.exists() && !sidecar_for(&candidate).exists() {
                 return candidate;
             }
             n += 1;
@@ -189,10 +197,17 @@ mod platform {
             .context("source has no file name")?
             .to_os_string();
         let dst = unique_dst(&dir, &name);
+        let sidecar = sidecar_for(&dst);
+        let original = crate::fsutil::resolve_existing(src);
+        let meta_json = serde_json::json!({"original": original.to_string_lossy()}).to_string();
         crate::fsutil::move_no_replace(src, &dst)?;
+        if let Err(e) = crate::fsutil::atomic_write(&sidecar, meta_json.as_bytes()) {
+            let _ = crate::fsutil::move_no_replace(&dst, src);
+            return Err(e).with_context(|| "write macOS trash sidecar");
+        }
         Ok(TrashPlacement {
             location: dst.to_string_lossy().into_owned(),
-            meta: String::new(),
+            meta: sidecar.to_string_lossy().into_owned(),
         })
     }
 
@@ -204,7 +219,7 @@ mod platform {
         Ok(TrashCheck::PresentHash(crate::scan::hash_file(file)?))
     }
 
-    pub(super) fn restore_to(location: &str, _meta: &str, original: &Path) -> Result<()> {
+    pub(super) fn restore_to(location: &str, meta: &str, original: &Path) -> Result<()> {
         if original.exists() {
             bail!("destination exists: {}", original.display());
         }
@@ -212,7 +227,14 @@ mod platform {
         if !file.is_file() {
             bail!("trashed file missing: {}", location);
         }
-        crate::fsutil::move_no_replace(file, original)
+        crate::fsutil::move_no_replace(file, original)?;
+        if !meta.is_empty() {
+            let sidecar = Path::new(meta);
+            if sidecar.is_file() {
+                let _ = fs::remove_file(sidecar);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn rollback_unfinished(src: &Path, hash: &str) -> Result<Option<()>> {
@@ -220,23 +242,46 @@ mod platform {
         if !dir.is_dir() {
             return Ok(None);
         }
-        let Some(name) = src.file_name() else {
-            return Ok(None);
-        };
+        let src_abs = crate::fsutil::resolve_existing(src)
+            .to_string_lossy()
+            .into_owned();
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             if !entry.file_type()?.is_file() {
                 continue;
             }
-            let p = entry.path();
-            let fname = p.file_name().unwrap_or_default().to_string_lossy();
-            if !fname.starts_with(&*name.to_string_lossy()) {
+            let sidecar = entry.path();
+            let fname = sidecar
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if !fname.starts_with('.') || !fname.ends_with(".sift.json") {
                 continue;
             }
-            if crate::scan::hash_file(&p)? != hash {
+            let Ok(text) = fs::read_to_string(&sidecar) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if v.get("original").and_then(|x| x.as_str()) != Some(src_abs.as_str()) {
                 continue;
             }
-            restore_to(&p.to_string_lossy(), "", src)?;
+            let Some(trashed_name) = fname
+                .strip_prefix('.')
+                .and_then(|s| s.strip_suffix(".sift.json"))
+            else {
+                continue;
+            };
+            let location = dir.join(trashed_name);
+            if !location.is_file() {
+                continue;
+            }
+            if crate::scan::hash_file(&location)? != hash {
+                continue;
+            }
+            restore_to(&location.to_string_lossy(), &sidecar.to_string_lossy(), src)?;
             return Ok(Some(()));
         }
         Ok(None)

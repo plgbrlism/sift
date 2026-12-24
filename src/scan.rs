@@ -128,27 +128,36 @@ fn entry_info(path: &Path, meta: &Metadata, ext: String, kind: Kind) -> Result<E
         mtime_ns: mtime_ns(meta),
         ext,
         kind,
-        identity: file_identity(meta),
+        identity: file_identity(path, meta),
     })
 }
 
 #[cfg(unix)]
-fn file_identity(meta: &Metadata) -> Option<String> {
+fn file_identity(_path: &Path, meta: &Metadata) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     Some(format!("{}:{}", meta.dev(), meta.ino()))
 }
 
 #[cfg(windows)]
-fn file_identity(meta: &Metadata) -> Option<String> {
-    use std::os::windows::fs::MetadataExt;
-    match (meta.volume_serial_number(), meta.file_index()) {
-        (Some(v), Some(i)) => Some(format!("{v}:{i}")),
-        _ => None,
+fn file_identity(path: &Path, _meta: &Metadata) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let file = std::fs::File::open(path).ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+    if ok == 0 {
+        return None;
     }
+    Some(format!(
+        "{:08x}:{:08x}{:08x}",
+        info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+    ))
 }
 
 #[cfg(not(any(unix, windows)))]
-fn file_identity(_meta: &Metadata) -> Option<String> {
+fn file_identity(_path: &Path, _meta: &Metadata) -> Option<String> {
     None
 }
 

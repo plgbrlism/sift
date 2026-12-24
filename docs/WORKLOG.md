@@ -832,3 +832,24 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Next
 - Push and observe CI across Linux/macOS/Windows; tag a release to verify checksums + Sigstore bundle; run 3 real-user pilots (gate). Re-run 1M scan/dedup + live default-model embed/cluster/classify benchmark when model is downloaded.
 
+
+
+---
+
+## 2026-12-24 — Batch 21 CI fixes: Windows build, macOS rollback flake, Intel macOS matrix
+
+### Achieved
+- Windows `src/scan.rs`: replaced unstable `std::os::windows::fs::MetadataExt::{volume_serial_number,file_index}` (`windows_by_handle` E0658) with stable `GetFileInformationByHandle` via target-only `windows-sys 0.61` features `Win32_Foundation`/`Win32_Storage_FileSystem`; `file_identity(path, meta)` opens file and formats volume serial + file index; returns `None` on failure. Cargo.lock adds `windows-sys 0.61.2` to sift-media deps (already in dependency inventory).
+- macOS trash backend (`src/trash.rs`): each trashed item gets hidden sidecar `.<name>.sift.json` storing absolute original path; `restore_to` removes sidecar; `rollback_unfinished` matches sidecar original path + hash instead of filename prefix, eliminating parallel-test wrong-item restore. `clean::tests::clean_reconcile_rolls_back_unfinished_intent` now uses unique content `rollback-unique`.
+- CI matrix: removed `macos-x86_64` (`macos-26-intel`) because `ort-sys 2.0.0-rc.15` has no prebuilt ONNX Runtime binaries for `x86_64-apple-darwin`; README/docs note macOS arm64 support.
+- Docs updated: README requirements/platform, `02-architecture` trash restore, `03-constraints`, `08-execution-batches`, roadmap.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 pass.
+- Repeated clean tests pass locally (Linux); macOS sidecar logic compile-path not run locally; Windows target check still blocked locally by missing mingw C compiler for `aws-lc-sys`, so Windows compile will be confirmed by CI.
+- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
+
+### Decisions
+- Keep Windows hardlink identity via stable Win32 API rather than dropping hardlink dedup.
+- macOS rollback requires sidecar metadata; old pre-fix unclosed macOS trash intents without sidecars are not auto-rolled back (recover manually from Trash).
+- Drop Intel macOS from CI/support instead of source-building ONNX Runtime.

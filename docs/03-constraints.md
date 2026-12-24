@@ -8,7 +8,7 @@
 - **Storage:** SSD, ~205 GB home partition
 
 ## Platform
-- Cross-platform: Linux, macOS, Windows.
+- Cross-platform: Linux, macOS (Apple Silicon/arm64; Intel macOS lacks prebuilt `ort-sys` ONNX Runtime binaries), Windows.
 - Primary development and performance target: Linux on the hardware above.
 - Default output root uses platform pictures directory + `sift-archive`; default model cache uses platform cache `sift/models`; override with `--out`/`SIFT_OUT`, `--model-dir`/`SIFT_MODEL_DIR`.
 - Use cross-platform path handling, avoid Unix-only APIs in the core; runtime tools: `ffmpeg`/`ffprobe` required for video, system `libheif` optional for HEIC/HEIF/AVIF.

@@ -425,6 +425,7 @@ mod tests {
     fn clean_reconcile_rolls_back_unfinished_intent() {
         let (dir, root, out, mut cat, _plan_path) = setup("rollback");
         let b = root.join("b.jpg");
+        fs::write(&b, b"rollback-unique").unwrap();
         let b_str = b.to_string_lossy().into_owned();
         let hash = hash_file(&b).unwrap();
         let moved = trash::move_to_trash(&b).unwrap();

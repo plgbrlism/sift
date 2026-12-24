@@ -122,7 +122,7 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 | User taxonomy file | `taxonomy::init` | Writes only with `--force` when the file exists |
 | File removal | `undo` | Canonical path inside `--out`, not the source, content hash matches journal, intent journal row before unlink, empty parent dirs pruned only inside `--out` |
 | Trash move (`clean`) | `clean` + `trash` platform backends | Catalog hash + actual file hash check, keeper exists and hash-checked, exact copies equal keeper; intent journal row before OS trash move; trash location/meta committed before `ok`; post-move hash verified where exposed (Linux/macOS) and rolled back on mismatch; Windows Recycle Bin via `IFileOperation` |
-| Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored` |
+| Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored`. macOS stores a hidden sidecar recording the original path for exact rollback |
 
 ## Review and Audit
 - `sift review` reads `manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<out>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/`. Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<out>/manifests/review.decisions.json`.

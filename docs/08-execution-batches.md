@@ -182,5 +182,6 @@ and are done.
 - Release `.github/workflows/release.yml`: release job gets `id-token: write`; computes `SHA256SUMS` over artifacts, installs cosign, signs `SHA256SUMS` keylessly to `SHA256SUMS.sigstore.json`, attaches both via GitHub release.
 - Installers: `install.sh`/`install.ps1` check `ffmpeg`/`ffprobe` (warn + install hint) and optional `libheif`, mention `sift doctor`.
 - Issue template `.github/ISSUE_TEMPLATE/bug_report.md` asks for the doctor bundle, command, environment, safety checklist. README support/troubleshooting section + release signature verification command.
+- CI fixes after first matrix run: Windows `file_identity` now uses stable `GetFileInformationByHandle` via `windows-sys` (replaces unstable `windows_by_handle` std methods); macOS trash backend writes hidden sidecar metadata for exact rollback and rollback test uses unique bytes (parallel test race); removed `macos-x86_64` job because `ort-sys 2.0.0-rc.15` has no prebuilt ONNX Runtime for Intel macOS — documented macOS arm64 only.
 - **Gate:** partial: local Linux test suite green (69/69); Windows/macOS functional CI and Sigstore signing require a push/tag to verify (not yet observed); 3 real-user pilots and 1M benchmark remain open.
 

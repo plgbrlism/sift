@@ -11,7 +11,7 @@ Sorting thousands of accumulated photos and videos by hand takes too much time, 
 
 ## Installation
 
-Requirements: `ffmpeg` and `ffprobe` on `PATH` for video keyframes. Optional: system `libheif` for HEIC/HEIF/AVIF images.
+Requirements: `ffmpeg` and `ffprobe` on `PATH` for video keyframes. Optional: system `libheif` for HEIC/HEIF/AVIF images. Prebuilt macOS binaries target Apple Silicon (arm64); Intel macOS is not supported by the current `ort-sys` ONNX Runtime binaries.
 
 ### Prebuilt binary (recommended)
 Download the archive for your platform from the project releases page, extract it, and put `sift` (or `sift.exe` on Windows) on `PATH`.
@@ -117,7 +117,7 @@ Legacy archives with models at `<out>/.sift/models` keep using that location; ne
 
 ## Hardware Target
 - **Tested baseline:** Intel Core i5-8250U (4c/8t), 16 GB RAM, integrated GPU, Linux.
-- Cross-platform design (Linux, macOS, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
+- Cross-platform design (Linux, macOS arm64, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
 
 ## Docs
 Scope, architecture, constraints, phase details, CLI/config, references, and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `THIRD_PARTY_LICENSES.md`.
