@@ -41,6 +41,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, first_seen, last_seen
   - `signatures`: hash, dhash (u64), width, height, luma (64x64 blob)
   - `embeddings`: model_id, hash, dim, dtype (`f16`), vector, created_at
+  - `frame_embeddings`: model_id, hash, frame_idx, ts_ms, dim, dtype, vector (per video keyframe)
   - `classifications`: taxonomy version, model_id, hash, category, score, margin, source, classified_at
   - `journal`: id, ts, op, src, dst, hash, status
   - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)

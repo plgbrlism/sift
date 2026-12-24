@@ -4,11 +4,12 @@
 Group and categorize deduplicated photos and videos using local CPU vision embeddings with zero cloud calls.
 
 ## 1. Video Keyframes
-- Probe duration with `ffprobe` (fallback to in-house MP4/MOV box parsing for metadata).
-- Extract 1-3 frames per video with `ffmpeg`, scaled directly to model input size:
-  - Videos under ~3 seconds: 1 frame at 50%.
-  - Otherwise: frames at 20%, 50%, 80%.
-- Cache frames by video content hash.
+- Probe duration with `ffprobe -show_entries format=duration` (fallback to in-house MP4 `moov/mvhd` box parser in `src/video.rs` for duration when ffprobe fails or is absent).
+- Positions: videos under 3 seconds -> 1 frame at 50%; otherwise 3 frames at 20%, 50%, 80%.
+- Extract via `ffmpeg`, one frame per position, using the model's input size (`vision_cfg.image_size`, 256 for S2) with shortest-side scale + center crop to match `open_clip_inference` preprocessing:
+  `scale=S:S:force_original_aspect_ratio=increase,crop=S:S`.
+- Cache frames on disk by video content hash: `<out>/.sift/frames/<hash>/<idx>-<size>.jpg`; reused on rerun/re-embed.
+- Missing ffmpeg/ffprobe, corrupt video, or zero duration -> recorded in `embed.errors` (stage `video`), other media continue.
 - Use frames for both embeddings and optional review thumbnails.
 
 ## 2. Local Embeddings
@@ -20,10 +21,10 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
   - S2 locked as default; S3 optional via `--model RuteNL/MobileCLIP2-S3-OpenCLIP-ONNX`.
 - No implicit downloads: `sift models fetch [--model ID]` downloads/validates the 9 required files into the local model dir using Hugging Face Hub; normal commands fail clearly if files are missing and never hit the network.
 - Embeddings: 512-dim, L2-normalized, stored as f16 in the catalog keyed by `(model_id, content_hash)`. `dtype` column added in schema v4.
-- Batch size: default 8 (`--batch-size`), single ORT session; decode in parallel per batch, SQLite checkpoint after every batch.
-- `sift embed [--model ID] [--limit N] [--batch-size N]`: skips already-embedded content hashes; `--limit` for sample runs.
-- Decode failures and inference failures are recorded in `embed.errors`, non-fatal; other files continue.
-- Video aggregation: store per-keyframe vectors; derive mean vector for clustering and per-label max cosine for classification.
+- Batch size: default 8 (`--batch-size`), single ORT session; decode/video extraction in parallel per batch, SQLite checkpoint after every batch.
+- `sift embed [--model ID] [--limit N] [--batch-size N]` handles both images and videos; skips hashes already in `embeddings` for the model; `--limit` for sample runs.
+- Decode/extraction/inference failures are recorded in `embed.errors`, non-fatal; other media continue. Failed media remain pending for a later retry; fix or remove the source to clear them.
+- Video aggregation: per-keyframe normalized vectors stored in `frame_embeddings` (with `frame_idx`, `ts_ms`); mean of frame vectors (re-normalized) stored in `embeddings` for clustering; per-label max cosine will use `frame_embeddings` in classification.
 
 ## 3. Incremental Vector Cache
 - Embeddings keyed by content hash, so moving/renaming files does not re-embed.

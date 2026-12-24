@@ -7,6 +7,7 @@ mod media;
 mod models;
 mod scan;
 mod signature;
+mod video;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -263,6 +264,7 @@ fn run(cli: Cli) -> Result<()> {
             let opts = embed::EmbedOptions {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 model_dir: model_base,
+                frames_dir: cli.out.join(".sift").join("frames"),
                 limit,
                 batch_size,
             };
@@ -279,13 +281,16 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("embed", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "{}: {} embedded in {} ms ({} attempted, {} pending of {}, {} failed)",
+                    "{}: {} embedded ({} images, {} videos / {} frames) in {} ms ({} attempted, {} pending of {}, {} failed)",
                     r.model,
                     r.embedded,
+                    r.images_embedded,
+                    r.videos_embedded,
+                    r.frames_embedded,
                     r.elapsed_ms,
                     r.attempted,
                     r.pending,
-                    r.total_images,
+                    r.total_media,
                     r.failed
                 );
             })?;

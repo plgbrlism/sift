@@ -107,7 +107,17 @@ impl Catalog {
                     id   TEXT PRIMARY KEY,
                     path TEXT NOT NULL UNIQUE
                 );
-                PRAGMA user_version = 4;",
+                CREATE TABLE IF NOT EXISTS frame_embeddings (
+                    model_id  TEXT NOT NULL,
+                    hash      TEXT NOT NULL,
+                    frame_idx INTEGER NOT NULL,
+                    ts_ms     INTEGER NOT NULL,
+                    dim       INTEGER NOT NULL,
+                    dtype     TEXT NOT NULL DEFAULT 'f16',
+                    vector    BLOB NOT NULL,
+                    PRIMARY KEY (model_id, hash, frame_idx)
+                );
+                PRAGMA user_version = 5;",
             )?;
         } else {
             if version < 2 {
@@ -146,6 +156,21 @@ impl Catalog {
                         PRIMARY KEY (model_id, hash)
                      );
                      PRAGMA user_version = 4;",
+                )?;
+            }
+            if version < 5 {
+                self.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS frame_embeddings (
+                        model_id  TEXT NOT NULL,
+                        hash      TEXT NOT NULL,
+                        frame_idx INTEGER NOT NULL,
+                        ts_ms     INTEGER NOT NULL,
+                        dim       INTEGER NOT NULL,
+                        dtype     TEXT NOT NULL DEFAULT 'f16',
+                        vector    BLOB NOT NULL,
+                        PRIMARY KEY (model_id, hash, frame_idx)
+                     );
+                     PRAGMA user_version = 5;",
                 )?;
             }
         }
@@ -373,6 +398,7 @@ impl Catalog {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn pending_images(&self, model_id: &str) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.hash, MIN(f.path) AS path
@@ -389,13 +415,61 @@ impl Catalog {
         Ok(out)
     }
 
-    pub fn image_hash_count(&self) -> Result<i64> {
+    pub fn pending_media(&self, model_id: &str) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.hash, MIN(f.path) AS path, MIN(f.kind) AS kind
+             FROM files f
+             LEFT JOIN embeddings e ON e.hash = f.hash AND e.model_id = ?1
+             WHERE f.kind IN ('image', 'video') AND f.hash IS NOT NULL AND f.hash != ''
+               AND e.hash IS NULL
+             GROUP BY f.hash ORDER BY path",
+        )?;
+        let rows = stmt.query_map([model_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn media_hash_count(&self) -> Result<i64> {
         let n: i64 = self.conn.query_row(
-            "SELECT COUNT(DISTINCT hash) FROM files WHERE kind = 'image' AND hash IS NOT NULL AND hash != ''",
+            "SELECT COUNT(DISTINCT hash) FROM files WHERE kind IN ('image', 'video') AND hash IS NOT NULL AND hash != ''",
             [],
             |r| r.get(0),
         )?;
         Ok(n)
+    }
+
+    pub fn put_frame_embeddings(
+        &mut self,
+        model_id: &str,
+        hash: &str,
+        frames: &[(i64, i64, Vec<f32>)],
+    ) -> Result<()> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            tx.execute(
+                "DELETE FROM frame_embeddings WHERE model_id = ?1 AND hash = ?2",
+                params![model_id, hash],
+            )?;
+            let mut stmt = tx.prepare(
+                "INSERT INTO frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'f16', ?6)",
+            )?;
+            for (idx, ts_ms, vec) in frames {
+                let bytes: Vec<u8> = vec
+                    .iter()
+                    .flat_map(|v| half::f16::from_f32(*v).to_le_bytes())
+                    .collect();
+                stmt.execute(params![model_id, hash, idx, ts_ms, vec.len() as i64, bytes])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn embedding_count(&self, model_id: &str) -> Result<i64> {

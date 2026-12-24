@@ -43,11 +43,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Benchmark on target laptop (i5-8250U, 100 images, batch 8): S2 24.1 s / 405 MB; S3 35.1 s / 1.0 GB. **S2 locked default**; S3 optional.
 - **Gate:** passed: S2 fetched 9 files 404,816,488 bytes; 100 images embedded in 24.1 s, 0 failed; cache reuse confirmed (`already_embedded: 100`, `pending: 1345`, rerun `--limit 0` 0.011 s, no inference); S3 fetched 1,002,585,794 bytes, 100 images in 35.1 s; normal embed path reads local model dir only; 14/14 tests green, clippy clean.
 
-## Batch 6 — Video Keyframes and Embedding
-- `ffprobe`/`ffmpeg` extraction (1-3 frames at 20/50/80%), cached frames.
-- Store per-frame vectors and derived mean/max vectors.
-- Handle corrupt/unreadable videos as recorded errors.
-- **Gate:** test sample mp4/mov files, including rotation and short clips.
+## Batch 6 — Video Keyframes and Embedding (done)
+- `src/video.rs`: ffprobe duration + in-house MP4 `mvhd` fallback; positions (short <3 s -> 1 frame 50%, else 20/50/80%); ffmpeg extraction cropped to model size; frames cached under `<out>/.sift/frames/<hash>/<idx>-<size>.jpg`.
+- Schema v5 `frame_embeddings` (model_id, hash, frame_idx, ts_ms, dim, dtype, vector); `pending_media` includes images and videos; mean frame vector stored in `embeddings` for clustering; per-frame vectors stored for later per-label max.
+- `embed` now decodes/extracts items in parallel per batch, flattens frames into one model batch, checkpoints video frame rows before mean embedding row.
+- Corrupt videos / missing ffmpeg recorded in `embed.errors`, non-fatal; remain pending for retry.
+- **Gate:** passed: fixture with short mp4 (~2.3 s) and mov (~25 s): 2 embedded, 4 frames total (1 short, 3 long), 512-dim f16 (1024 bytes), frames cached on disk, 0 failed. Corrupt `bad.mp4` added: 0 embedded, 1 failed with stage `video`, envelope `ok: false`, other videos not re-embedded. 18/18 tests green, clippy clean.
 
 ## Batch 7 — HNSW Index and Visual Clusters
 - `usearch` HNSW (cosine) from cached embeddings; deterministic kNN queries.

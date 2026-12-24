@@ -301,3 +301,40 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 5, then Batch 6: video keyframes (`ffprobe`/`ffmpeg`, 1-3 frames) and embedding integration, per-frame + mean/max vectors.
+
+---
+
+## 2026-12-24 — Batch 6: Video Keyframes and Embedding
+
+### Achieved
+- `src/video.rs`:
+  - `frame_positions`: `< 3.0 s` -> `[0.5]`; otherwise `[0.2, 0.5, 0.8]`.
+  - `duration_secs`: `ffprobe -show_entries format=duration`; fallback MP4/MOV `moov/mvhd` parser (`scan_boxes`, v0/v1 mvhd) reading top-level and moov child boxes with seek; handles 64-bit/zero box sizes.
+  - `extract_frames`: ffmpeg per frame at timestamp `pos * duration`, filter `scale=S:S:force_original_aspect_ratio=increase,crop=S:S` matching open_clip preprocessing; frames cached by content hash and size at `<frames_dir>/<hash>/<idx>-<size>.jpg`; reuses existing non-empty cache files.
+  - Unit tests: frame positions, mvhd v0/v1 parsing.
+- Catalog schema v5: `frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)`. Added `pending_media`, `media_hash_count`, `put_frame_embeddings` (replaces frame rows per model/hash).
+- `src/embed.rs`:
+  - Uses `pending_media` (images + videos), `media_hash_count`.
+  - `EmbedOptions` gained `frames_dir` (`<out>/.sift/frames`).
+  - Per batch: parallel decode/extraction across chunk items; videos extract keyframes at model input size (read from `embedder.config.model_cfg.vision_cfg.image_size`, 256 for S2); frames flattened into one `embed_images` batch.
+  - Images: single vector stored in `embeddings`. Videos: per-frame vectors stored in `frame_embeddings`; mean frame vector (re-normalized) stored in `embeddings`. Frame rows inserted before mean embedding row for crash safety.
+  - Report adds `total_media`, `images_embedded`, `videos_embedded`, `frames_embedded`; errors stage `video` for extraction/corrupt.
+- CLI embed report updated; no new flags.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 18/18 pass.
+- Gate fixture (two real videos copied under `/tmp/opencode/sift-b6`):
+  - short mp4 (~2.3 s) -> 1 frame at 1150 ms; mov (~25 s) -> 3 frames at 3753/9382/15011 ms.
+  - `embedded: 2` (0 images, 2 videos, 4 frames), `failed: 0`, elapsed 1727 ms inclusive model load (~0.6 s/model load + extraction/inference).
+  - Catalog: `embeddings` 2 rows (512-dim f16 = 1024 bytes), `frame_embeddings` 4 rows; cached frames: `.sift/frames/<hash>/0-256.jpg` etc.
+  - Corrupt `bad.mp4` added: pending 1, embedded 0, failed 1, envelope `ok: false`, error stage `video` (ffprobe + mvhd fallback both failed); previously embedded videos not re-embedded.
+- Unit tests cover pending_media mixed image/video, mean vector normalization, mvhd parse, short/long positions.
+
+### Decisions
+- Frame cache key includes model size in filename (`<idx>-<size>.jpg`) so different model input sizes do not reuse mismatched crops.
+- Mean vector (re-normalized) is the canonical row in `embeddings`; per-frame vectors kept for per-label max cosine in Batch 8.
+- Corrupt videos remain pending; no permanent error table yet (shortcut: repeated retries until source fixed/removed).
+- Rotation metadata: ffmpeg applies display matrix automatically in normal builds; not separately verified on a rotated sample in this batch.
+
+### Next
+- Commit Batch 6, then Batch 7: `usearch` HNSW index and mutual-neighbor visual clustering, `_review/clusters/` output.
