@@ -878,3 +878,18 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69.
 - Repeated `cargo test clean::` local runs pass; CI Linux test failure targeted (was `clean_dry_run_then_apply_then_undo_restores` at `clean.rs:389`).
+
+
+---
+
+## 2026-12-24 — Windows CI link fix: static CRT for MSVC target
+
+### Achieved
+- Added `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`.
+- Cause: `esaxx-rs` (via `tokenizers`) hardcodes `.static_crt(true)` `/MT`, while `usearch` via `cxx-build` uses `/MD`; MSVC link failed LNK2038 `RuntimeLibrary` mismatch + fatal LNK1319. Cargo propagates `crt-static` into `CARGO_CFG_TARGET_FEATURE`, so cc-rs builds all native deps with `/MT` and rustc links static CRT.
+- Docs updated: README build note, `03-constraints`, `08-execution-batches`.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config only affects Windows MSVC target).
+- `python3 scripts/check_licenses.py --check --offline`: 508/508.
+- Windows link verification requires CI (local cross-compile unavailable).

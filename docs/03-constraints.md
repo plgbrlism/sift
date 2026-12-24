@@ -12,7 +12,7 @@
 - Primary development and performance target: Linux on the hardware above.
 - Default output root uses platform pictures directory + `sift-archive`; default model cache uses platform cache `sift/models`; override with `--out`/`SIFT_OUT`, `--model-dir`/`SIFT_MODEL_DIR`.
 - Use cross-platform path handling, avoid Unix-only APIs in the core; runtime tools: `ffmpeg`/`ffprobe` required for video, system `libheif` optional for HEIC/HEIF/AVIF.
-- Packaging: Unix `install.sh` + Windows `install.ps1` (dependency checks for ffmpeg/ffprobe/libheif); releases via `scripts/package.sh` and `.github/workflows/release.yml` with checksums signed keylessly by Sigstore cosign; CI matrix on Linux/macOS/Windows with functional smoke tests (scan/plan/apply/undo/audit/doctor); `cargo package` excludes ignored references and dist output.
+- Packaging: Unix `install.sh` + Windows `install.ps1` (dependency checks for ffmpeg/ffprobe/libheif); Windows MSVC builds use static CRT via `.cargo/config.toml` to keep native deps consistent; releases via `scripts/package.sh` and `.github/workflows/release.yml` with checksums signed keylessly by Sigstore cosign; CI matrix on Linux/macOS/Windows with functional smoke tests (scan/plan/apply/undo/audit/doctor); `cargo package` excludes ignored references and dist output.
 
 ## Scale
 - Basis: 11,196 local files (9,143 images, 1,053 videos).
