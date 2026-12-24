@@ -78,6 +78,7 @@ impl Catalog {
                     model_id   TEXT NOT NULL,
                     hash       TEXT NOT NULL,
                     dim        INTEGER NOT NULL,
+                    dtype      TEXT NOT NULL DEFAULT 'f16',
                     vector     BLOB NOT NULL,
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     PRIMARY KEY (model_id, hash)
@@ -106,7 +107,7 @@ impl Catalog {
                     id   TEXT PRIMARY KEY,
                     path TEXT NOT NULL UNIQUE
                 );
-                PRAGMA user_version = 3;",
+                PRAGMA user_version = 4;",
             )?;
         } else {
             if version < 2 {
@@ -130,6 +131,21 @@ impl Catalog {
                         path TEXT NOT NULL UNIQUE
                      );
                      PRAGMA user_version = 3;",
+                )?;
+            }
+            if version < 4 {
+                self.conn.execute_batch(
+                    "DROP TABLE IF EXISTS embeddings;
+                     CREATE TABLE embeddings (
+                        model_id   TEXT NOT NULL,
+                        hash       TEXT NOT NULL,
+                        dim        INTEGER NOT NULL,
+                        dtype      TEXT NOT NULL DEFAULT 'f16',
+                        vector     BLOB NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                        PRIMARY KEY (model_id, hash)
+                     );
+                     PRAGMA user_version = 4;",
                 )?;
             }
         }
@@ -355,6 +371,76 @@ impl Catalog {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn pending_images(&self, model_id: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.hash, MIN(f.path) AS path
+             FROM files f
+             LEFT JOIN embeddings e ON e.hash = f.hash AND e.model_id = ?1
+             WHERE f.kind = 'image' AND f.hash IS NOT NULL AND f.hash != '' AND e.hash IS NULL
+             GROUP BY f.hash ORDER BY path",
+        )?;
+        let rows = stmt.query_map([model_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn image_hash_count(&self) -> Result<i64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT hash) FROM files WHERE kind = 'image' AND hash IS NOT NULL AND hash != ''",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n)
+    }
+
+    pub fn embedding_count(&self, model_id: &str) -> Result<i64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM embeddings WHERE model_id = ?1",
+            [model_id],
+            |r| r.get(0),
+        )?;
+        Ok(n)
+    }
+
+    pub fn put_embeddings(&mut self, model_id: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO embeddings (model_id, hash, dim, dtype, vector)
+                 VALUES (?1, ?2, ?3, 'f16', ?4)",
+            )?;
+            for (hash, vec) in items {
+                let bytes: Vec<u8> = vec
+                    .iter()
+                    .flat_map(|v| half::f16::from_f32(*v).to_le_bytes())
+                    .collect();
+                stmt.execute(params![model_id, hash, vec.len() as i64, bytes])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn raw_vector_len(&self, model_id: &str, hash: &str) -> Result<i64> {
+        use rusqlite::OptionalExtension;
+        let len = self
+            .conn
+            .query_row(
+                "SELECT length(vector) FROM embeddings WHERE model_id = ?1 AND hash = ?2",
+                params![model_id, hash],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(len.unwrap_or(-1))
     }
 
     #[cfg(test)]

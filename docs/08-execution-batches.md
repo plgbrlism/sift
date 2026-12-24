@@ -36,11 +36,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Idempotent: existing identical destination -> `skipped_exists`; existing different destination -> conflict error, never overwritten.
 - **Gate:** passed: 1 resized copy placed from resized plan (cross-device copy fallback), originals intact and byte-identical, quarantine tree correct, journal line written, rerun skipped 1 / placed 0; conflicting destination test covered by unit test; 13/13 tests green, clippy clean.
 
-## Batch 5 — Embedding Model Pipeline
-- `sift models fetch` for `MobileCLIP2-S2` via `open_clip_inference` local-dir APIs (`ort`).
-- Image preprocessing and batched inference; checkpoint to catalog every batch.
-- Benchmark `MobileCLIP2-S2` vs `MobileCLIP2-S3` on target laptop; record timing in `WORKLOG.md`; lock default.
-- **Gate:** embed a 100-image sample; verify cache reuse and zero network after fetch.
+## Batch 5 — Embedding Model Pipeline (done)
+- Added `open_clip_inference` 0.5 (local-dir API, `ort`), `hf-hub` sync blocking (fetch only), `half`, `ndarray`.
+- `sift models fetch [--model ID]`: downloads all 9 required model files, atomic copy to `<model-dir>/<model-id>`, verifies model dir; idempotent by file size.
+- `sift embed [--model ID] [--limit N] [--batch-size N]`: pending unique image hashes, parallel decode per batch, batched inference, L2 normalize, f16 storage (schema v4 `embeddings.dtype`), checkpoint after each batch, errors non-fatal.
+- Benchmark on target laptop (i5-8250U, 100 images, batch 8): S2 24.1 s / 405 MB; S3 35.1 s / 1.0 GB. **S2 locked default**; S3 optional.
+- **Gate:** passed: S2 fetched 9 files 404,816,488 bytes; 100 images embedded in 24.1 s, 0 failed; cache reuse confirmed (`already_embedded: 100`, `pending: 1345`, rerun `--limit 0` 0.011 s, no inference); S3 fetched 1,002,585,794 bytes, 100 images in 35.1 s; normal embed path reads local model dir only; 14/14 tests green, clippy clean.
 
 ## Batch 6 — Video Keyframes and Embedding
 - `ffprobe`/`ffmpeg` extraction (1-3 frames at 20/50/80%), cached frames.

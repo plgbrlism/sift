@@ -257,3 +257,47 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 4, then Batch 5: embedding model fetch (`MobileCLIP2-S2` via `open_clip_inference`), image embedding with checkpoints, S2 vs S3 benchmark.
+
+---
+
+## 2026-12-24 — Batch 5: Embedding Model Pipeline
+
+### Achieved
+- Dependencies added: `open_clip_inference` 0.5 (default features off; `download-binaries`, `copy-dylibs`, `fast_image_resize`), `hf-hub` 1 with `blocking` feature (fetch only), `half`, `ndarray`.
+- `src/models.rs`:
+  - `default_model = RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`.
+  - `fetch`: sync HF Hub download of `MODEL_FILES` (9 files: configs, tokenizer, text/visual ONNX + `.data`), atomic copy to `<model_dir>/<model_id>`, size-based idempotency, verifies with `verify_model_dir`.
+  - `ensure_model`: local-only verification; clear error tells user to run `sift models fetch`.
+- `src/embed.rs`:
+  - Pending unique image content hashes not yet embedded under `model_id`; excludes videos; deterministic order by path.
+  - Per batch: parallel decode via `signature::load_image` (incl. HEIC libheif), batched `VisionEmbedder::embed_images`, L2 normalize each row, f16 store in SQLite after each batch (checkpoint/resume).
+  - Decode/inference failures collected in `embed.errors`, other images continue.
+- Catalog migration v4: `embeddings.dtype` column default `f16`; embeddings table recreated (was empty). Added `pending_images`, `image_hash_count`, `embedding_count`, `put_embeddings`.
+- `src/signature.rs`: extracted `load_image` shared by signatures and embeddings.
+- CLI:
+  - Global `--model-dir` (default `<out>/.sift/models`).
+  - `sift models fetch [--model ID]`.
+  - `sift embed [--model ID] [--limit N] [--batch-size N=8]`.
+- Docs updated: `05-phase2-semantic.md` benchmark + locked S2 default; `07-cli-and-config.md` flags/commands; `02-architecture.md` embeddings dtype; `08-execution-batches.md` gate.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 14/14 pass.
+- Model fetch (local gate, model dir under `/tmp/opencode`):
+  - S2: 9 files, 404,816,488 bytes, ~69 s.
+  - S3: 9 files, 1,002,585,794 bytes, ~3m14s.
+- Embedding benchmark on i5-8250U, 100 images, batch 8, 0 failed:
+  - S2: 24,105 ms (~0.24 s/image, ~10 min user CPU).
+  - S3: 35,148 ms (~0.35 s/image, ~2 min user CPU).
+  - S2 locked default: faster, 2.5x smaller; S3 available via `--model`.
+- Cache reuse: after S2 sample, `embedding_count = 100`, `pending = 1345`; rerun `--limit 0` returned in 0.011 s with `attempted: 0`, `batches: 0` (no model load, no network).
+- Normal `embed` path uses `VisionEmbedder::from_local_dir` only; network code exists only in `models fetch`.
+
+### Decisions
+- S2 default model; S3 optional.
+- f16 storage per docs; L2 normalization applied defensively after ONNX output.
+- `models fetch` downloads all 9 files including text tower files even though vision-only embedding uses `visual.onnx`; text model needed in Batch 8 classification.
+- Per-content-hash embeddings: exact duplicate paths share one vector; `pending_images` picks MIN(path) representative.
+- No auto retry of failed decodes; errors recorded, re-run will attempt missing hashes again.
+
+### Next
+- Commit Batch 5, then Batch 6: video keyframes (`ffprobe`/`ffmpeg`, 1-3 frames) and embedding integration, per-frame + mean/max vectors.

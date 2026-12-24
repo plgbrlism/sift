@@ -2,20 +2,21 @@
 
 ## Global Flags
 ```text
-sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] <command> ...
+sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] <command> ...
 ```
 - `--out`: output root. Default `/home/paul/Pictures/paul-archive/`.
 - `--catalog`: catalog path. Default `<out>/.sift/catalog.sqlite`.
 - `--json`: emit machine-readable JSON on stdout. Human logs go to stderr.
 - `--jobs`: worker threads. Default number of logical CPUs.
+- `--model-dir`: local model directory. Default `<out>/.sift/models`.
 
 ## Commands
 ```text
 sift scan <roots...>              Walk roots, record files, compute content hashes
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
-sift models fetch [--model ...]   Download/verify model files into local model dir
-sift embed [--model ...]          Extract keyframes and generate embeddings
+sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
+sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images, checkpoint per batch
 sift cluster [--threshold ...]    Build HNSW index and visual clusters
 sift classify --taxonomy <FILE>   Zero-shot / prototype classify against taxonomy
 sift organize                      Copy/hardlink classified media into sorted/

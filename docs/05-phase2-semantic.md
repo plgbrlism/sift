@@ -12,12 +12,17 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 - Use frames for both embeddings and optional review thumbnails.
 
 ## 2. Local Embeddings
-- Primary implementation: `open_clip_inference` crate (`ort` ONNX Runtime), `VisionEmbedder` + `TextEmbedder`.
-- Model candidate: `MobileCLIP2-S2` (FP32 vision + INT8 text), local model directory only.
-- Benchmark `MobileCLIP2-S2` vs `MobileCLIP2-S3` on the target i5-8250U before locking the default.
-- No implicit downloads: `sift models fetch` downloads/validates model files into a local model dir. Normal commands fail clearly if model files are missing.
-- Embeddings: 512-dim, L2-normalized, stored as f16 in the catalog keyed by `(model_id, content_hash)`.
-- Batch size: small fixed batch (default 8, tunable) with a single ORT session and tuned intra-op threads. Checkpoint to SQLite every batch.
+- Implementation: `open_clip_inference` 0.5 (`ort` ONNX Runtime), `VisionEmbedder` + `TextEmbedder`.
+- Default model: `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (FP32 vision + INT8 text), model dir `<out>/.sift/models/<model-id>` by default, overridable with `--model-dir`.
+- Benchmark on target laptop (i5-8250U, 100 images, batch 8):
+  - S2: 24.1 s (0.24 s/image), 405 MB model dir.
+  - S3: 35.1 s (0.35 s/image), 1.0 GB model dir.
+  - S2 locked as default; S3 optional via `--model RuteNL/MobileCLIP2-S3-OpenCLIP-ONNX`.
+- No implicit downloads: `sift models fetch [--model ID]` downloads/validates the 9 required files into the local model dir using Hugging Face Hub; normal commands fail clearly if files are missing and never hit the network.
+- Embeddings: 512-dim, L2-normalized, stored as f16 in the catalog keyed by `(model_id, content_hash)`. `dtype` column added in schema v4.
+- Batch size: default 8 (`--batch-size`), single ORT session; decode in parallel per batch, SQLite checkpoint after every batch.
+- `sift embed [--model ID] [--limit N] [--batch-size N]`: skips already-embedded content hashes; `--limit` for sample runs.
+- Decode failures and inference failures are recorded in `embed.errors`, non-fatal; other files continue.
 - Video aggregation: store per-keyframe vectors; derive mean vector for clustering and per-label max cosine for classification.
 
 ## 3. Incremental Vector Cache
@@ -64,7 +69,7 @@ Starter taxonomy is created only by `sift taxonomy init`; it is not embedded in 
 
 ## CLI Sketch
 ```bash
-sift --out /home/paul/Pictures/paul-archive models fetch --model MobileCLIP2-S2
+sift --out /home/paul/Pictures/paul-archive models fetch
 sift --out /home/paul/Pictures/paul-archive embed --json
 sift --out /home/paul/Pictures/paul-archive cluster --json
 sift --out /home/paul/Pictures/paul-archive classify --taxonomy taxonomy.toml --json
@@ -72,6 +77,5 @@ sift --out /home/paul/Pictures/paul-archive organize --json
 ```
 
 ## Open Items
-- Final default model after S2 vs S3 benchmark.
 - Exact threshold and margin defaults after trying on real archive.
 - Whether to keep `videre`-style coarse pre-pass classes separately from user taxonomy.

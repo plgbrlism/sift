@@ -85,21 +85,25 @@ impl Signature {
     }
 }
 
-pub fn compute(path: &Path) -> Result<Signature> {
+pub fn load_image(path: &Path) -> Result<image::DynamicImage> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    let img = match decode_oriented_file(path) {
-        Ok(img) => img,
+    match decode_oriented_file(path) {
+        Ok(img) => Ok(img),
         Err(primary) if matches!(ext.as_str(), "heic" | "heif" | "avif") => {
             let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
             crate::heif::decode_bytes(&bytes)
-                .with_context(|| format!("decode {} ({}; {primary:#})", path.display(), ext))?
+                .with_context(|| format!("decode {} ({}; {primary:#})", path.display(), ext))
         }
-        Err(e) => return Err(e).with_context(|| format!("decode {}", path.display())),
-    };
+        Err(e) => Err(e).with_context(|| format!("decode {}", path.display())),
+    }
+}
+
+pub fn compute(path: &Path) -> Result<Signature> {
+    let img = load_image(path)?;
     Ok(Signature {
         dhash: dhash(&img),
         width: img.width(),

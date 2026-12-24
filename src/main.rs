@@ -1,8 +1,10 @@
 mod apply;
 mod catalog;
 mod dedup;
+mod embed;
 mod heif;
 mod media;
+mod models;
 mod scan;
 mod signature;
 
@@ -42,6 +44,10 @@ struct Cli {
     #[arg(long, global = true)]
     jobs: Option<usize>,
 
+    /// local model directory; default <out>/.sift/models
+    #[arg(long, global = true)]
+    model_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -59,6 +65,30 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         command: DedupCommand,
+    },
+    /// model files management (network only on fetch)
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+    /// embed images with local vision model; resumable, checkpointed
+    Embed {
+        #[arg(long)]
+        model: Option<String>,
+        /// max images this run (useful for samples)
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long, default_value_t = 8)]
+        batch_size: usize,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ModelsCommand {
+    /// download/verify model files into the local model dir
+    Fetch {
+        #[arg(long)]
+        model: Option<String>,
     },
 }
 
@@ -126,6 +156,10 @@ fn run(cli: Cli) -> Result<()> {
         .catalog
         .clone()
         .unwrap_or_else(|| default_catalog_path(&cli.out));
+    let model_base = cli
+        .model_dir
+        .clone()
+        .unwrap_or_else(|| cli.out.join(".sift").join("models"));
     let mut cat = Catalog::open(&catalog_path)?;
 
     match cli.command {
@@ -205,6 +239,54 @@ fn run(cli: Cli) -> Result<()> {
                 println!(
                     "{} groups: {} placed ({} hardlinked, {} copied), {} skipped, {} conflicts, {} bytes",
                     r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                );
+            })?;
+        }
+        Command::Models {
+            command: ModelsCommand::Fetch { model },
+        } => {
+            let model = model.unwrap_or_else(|| models::default_model.to_string());
+            let report = models::fetch(&model_base, &model)?;
+            let env = Envelope::new("models fetch", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
+                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
+                );
+            })?;
+        }
+        Command::Embed {
+            model,
+            limit,
+            batch_size,
+        } => {
+            let opts = embed::EmbedOptions {
+                model: model.unwrap_or_else(|| models::default_model.to_string()),
+                model_dir: model_base,
+                limit,
+                batch_size,
+            };
+            let report = embed::embed(&mut cat, &opts)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("embed", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{}: {} embedded in {} ms ({} attempted, {} pending of {}, {} failed)",
+                    r.model,
+                    r.embedded,
+                    r.elapsed_ms,
+                    r.attempted,
+                    r.pending,
+                    r.total_images,
+                    r.failed
                 );
             })?;
         }
