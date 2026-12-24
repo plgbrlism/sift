@@ -746,3 +746,33 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 19 Review UI and Audit Export: static HTML side-by-side review page, CSV/HTML audit export from manifests+journal.
+
+---
+
+## 2026-12-24 — Batch 19: Review UI and Audit Export
+
+### Achieved
+- Added `src/review.rs` + CLI `sift review [--plan FILE]`: renders review-only dedup groups (`similar`) to self-contained `<out>/review/index.html` (no server/network) with side-by-side keeper/copy cards, 360px JPEG previews in `review/thumbs/` (content/stat-keyed, atomic), Approve duplicate/Reject buttons, approve-all/reject-all, localStorage state, Download `decisions.json`; writes `manifests/review.json`.
+- Stable group ids: blake3 of kind + keeper + copies (`g-<12hex>`). Decisions format `review.decisions.json` (`version`, `groups[{id,kind,keeper,copies,decision}]`); `review::approved_copies` validates version/id/keeper/copies against current plan and rejects stale/malformed decisions.
+- `organize` now consumes `<out>/manifests/review.decisions.json` when present: validates against dedup plan, adds approved copies to skip set (`skipped_dedup`); reject/empty ignored; stale decisions or missing plan fail organize.
+- Added `src/audit.rs` + CLI `sift audit [--format html|csv] [--file FILE]`: reads full catalog journal (`journal_all`, any status) plus dedup plan/classify manifest to attach a reason per action (duplicate of keeper, classification score/margin/source, cluster membership, clean, undo removal/restore); CSV proper escaping; HTML styled report with per-manifest summary cards + action table; atomic write; defaults `manifests/audit.csv|html`.
+- Catalog: `JournalEntry.status`; journal queries include status/meta; new `journal_all`.
+- Docs updated: README, `02-architecture`, `07-cli-and-config`, `08-execution-batches`, roadmap.
+- Tests added (3): approved decisions validation, review HTML + thumbnails, audit CSV/HTML reasons + summaries.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 64/64 pass.
+- Review smoke on fixture (3 similar groups, 6 copies): `sift review` generated `review/index.html` + 9 previews (0 unavailable), `manifests/review.json`; HTML contains cards/buttons/thumbs links.
+- Audit smoke: `sift audit --format csv` and `--format html` wrote files; unit test checks reasons for quarantine/clean/organize/cluster/undo/failed rows and manifest summary cards.
+- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
+- User offered `/home/paul/Pictures/google-photos-backup` for real runs; Batch 19 smoke used generated fixture under /tmp/opencode, no user archive touched.
+
+### Decisions
+- Review page is static HTML with browser-downloaded decisions file rather than a local server (keeps headless/no-network design).
+- Organize consumes only explicitly saved decisions at `manifests/review.decisions.json`; stale decision ids fail loudly instead of being ignored silently.
+- Audit is generated on demand from catalog journal + manifests; `journal.jsonl` remains the append-only mirror.
+- Decisions→organize consumption is unit-tested at validation layer; no full embed/classify fixture run locally (default model not downloaded).
+
+### Next
+- Batch 20 Memory Bounds and Scale Benchmarks: streaming embed batch memory cap, decode concurrency/ORT tuning, 10k/100k/1M benchmark scripts.
+

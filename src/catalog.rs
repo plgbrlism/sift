@@ -23,6 +23,7 @@ pub struct JournalEntry {
     pub dst: String,
     pub hash: String,
     pub meta: String,
+    pub status: String,
 }
 
 pub struct Catalog {
@@ -370,7 +371,7 @@ impl Catalog {
 
     pub fn journal_entries(&self) -> Result<Vec<JournalEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, '')
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, ''), status
              FROM journal WHERE status = 'ok' ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -382,6 +383,7 @@ impl Catalog {
                 dst: r.get(4)?,
                 hash: r.get(5)?,
                 meta: r.get(6)?,
+                status: r.get(7)?,
             })
         })?;
         let mut out = Vec::new();
@@ -393,7 +395,7 @@ impl Catalog {
 
     pub fn journal_intents(&self) -> Result<Vec<JournalEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, '')
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, ''), status
              FROM journal WHERE status = 'intent' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -405,7 +407,36 @@ impl Catalog {
                 dst: r.get(4)?,
                 hash: r.get(5)?,
                 meta: r.get(6)?,
+                status: r.get(7)?,
             })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// All journal rows (any status) with timestamp, oldest first, for audit export.
+    pub fn journal_all(&self) -> Result<Vec<(String, JournalEntry)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, ''), status
+             FROM journal ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                JournalEntry {
+                    id: r.get(1)?,
+                    op_id: r.get(2)?,
+                    op: r.get(3)?,
+                    src: r.get(4)?,
+                    dst: r.get(5)?,
+                    hash: r.get(6)?,
+                    meta: r.get(7)?,
+                    status: r.get(8)?,
+                },
+            ))
         })?;
         let mut out = Vec::new();
         for row in rows {

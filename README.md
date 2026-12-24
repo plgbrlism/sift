@@ -70,6 +70,8 @@ sift taxonomy init --file ~/taxonomy.toml
 sift classify --taxonomy ~/taxonomy.toml
 sift organize --taxonomy ~/taxonomy.toml           # dry-run plan
 sift organize --taxonomy ~/taxonomy.toml --apply   # create sorted/ output
+sift review                                        # static HTML review of review-only matches
+sift audit --format html                           # CSV or HTML audit report (journal + manifests)
 sift undo                                          # remove sift-created copies; restore cleaned files
 ```
 
@@ -84,7 +86,9 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
 - **Licenses:** default model is cleared for commercial use; dependency inventory and gate live in `THIRD_PARTY_LICENSES.md` / `scripts/check_licenses.py`.
 - **Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
 - **Classify:** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max.
-- **Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies; journaled.
+- **Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies and review-approved similar copies (reads `manifests/review.decisions.json` if present); journaled.
+- **Review:** `sift review` writes `<out>/review/index.html`, a static side-by-side preview page for review-only (`similar`) dedup groups with thumbnails under `review/thumbs/`. Approve/reject buttons, then Download `decisions.json`; save it as `<out>/manifests/review.decisions.json`; `sift organize` skips approved copies. No server or network.
+- **Audit:** `sift audit --format csv|html` exports every journal action with a reason (duplicate of keeper, classification scores, cluster membership, clean/undo) plus a summary of available manifests; default `<out>/manifests/audit.csv` or `audit.html`.
 - **Undo:** removes journaled sift-created copies inside `--out` (hash-checked) and restores trashed duplicates from `clean`; never overwrites an occupied original path.
 
 ## Output Layout
@@ -95,7 +99,8 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
   _review/unknown/<root-id>/<relative-path>
   _review/clusters/<cluster-id>/<root-id>/<relative-path>
   _quarantine/<kind>/<root-id>/<relative-path>
-  manifests/{scan,dedup.plan,dedup.apply,clean,embed,cluster,classify,organize,run}.json, journal.jsonl
+  manifests/{scan,dedup.plan,dedup.apply,clean,embed,cluster,classify,organize,review,run,audit}.json/.csv/.html, journal.jsonl
+  review/index.html, thumbs/               # static side-by-side review page
 ```
 Legacy archives with models at `<out>/.sift/models` keep using that location; new installations use the platform cache directory.
 

@@ -16,12 +16,12 @@ has a gate: do not start the next one until the gate passes.
 | Actual cleanup: reversible move or recycle | Critical | Done (Batch 17) | `sift clean [--apply]` moves verified duplicate copies to OS trash/recycle (Freedesktop trash Linux, Recycle Bin Windows, `~/.Trash` macOS); journal intent + hash verify + crash rollback; `sift undo` restores. Space returns when OS trash is emptied. |
 | License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
-| Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
+| Review UI with side-by-side previews | High | Done (Batch 19) | `sift review` static HTML page with side-by-side keeper/copy thumbnails, approve/reject, downloads `review.decisions.json`; `sift organize` skips approved copies. No server. Browser JS not automated; organize consumption unit-tested. |
 | One-command workflow with sane defaults | High | Done (Batch 18) | `sift run <roots>` runs scan, dedup plan, model check/guided `--fetch-model`, embed, cluster, classify with bundled starter taxonomy, organize dry-run summary; `--apply` writes `sorted/`. `manifests/run.json`; 61 tests cover bootstrap/guidance guards; full live run awaits model fetch (~4.6 GB). |
 | Scale benchmarks at 10k, 100k and 1M files | High | Partial | 10k run recorded in WORKLOG: embed 41m40s, peak RSS 8.69 GB. This exceeds the 2 GB memory target. 100k and 1M not measured. |
 | Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
-| Audit report export (CSV or HTML) | Medium | Partial | JSON manifests plus `journal.jsonl`. No CSV/HTML export. Files can be missed by undo when journaling fails. |
+| Audit report export (CSV or HTML) | Medium | Done (Batch 19) | `sift audit --format csv|html` exports every journal action with reason (duplicate keeper, classification score/margin/source, cluster, clean, undo) plus manifest summaries; CSV/HTML atomic. |
 | Network drive and external disk support | Medium | Partial | Scan records per-file errors and batches resume. No offline-root detection, no disconnect tests. |
 | CI on Linux, Windows and macOS | Medium | Partial | Matrix defined in `ci.yml` (Linux x86/arm64, macOS arm64/x86_64, Windows). Only Linux was verified locally. Smoke test covers `--version`, `--help`, `status` only. |
 | Signed releases and versioned catalog migrations | Medium | Partial | SHA256 checksums only, no signatures. Catalog migrations exist (`user_version` 1 to 6) but are untested. |
@@ -125,7 +125,7 @@ Goal: users get disk space back safely.
 
 Gate: space is reclaimed; every removed file can be restored; originals untouched.
 
-### Phase 4: Usability (High/Medium) — in progress (Batch 18 done; review UI + audit export Batch 19)
+### Phase 4: Usability (High/Medium) — Batches 18–19 done; doctor/issue template moved to Batch 21
 
 Goal: a non-developer can run it end to end.
 

@@ -156,10 +156,15 @@ and are done.
 - Tests added (3): taxonomy starter bootstrap/reuse/explicit path/missing explicit error; missing model guidance before scanning (no run.json written); out inside root rejected.
 - **Gate:** passed: `sift run` CLI helper smoke shows `--fetch-model` hint for missing default model; starter taxonomy created without TOML; 61/61 tests green, clippy clean. Full pipeline run with real model not executed locally because default SigLIP2 model (~4.6 GB) was not downloaded; stage functions are unchanged and individually tested.
 
-## Batch 19 — Review UI and Audit Export
-- Static HTML review page with side-by-side previews; approve/reject decisions file.
-- CSV/HTML audit export from manifests and journal.
-- **Gate:** non-dev approves matches without a terminal.
+## Batch 19 — Review UI and Audit Export (done)
+- `src/review.rs` + `sift review [--plan FILE]`: reads dedup plan, filters `review_only` groups (`similar`), generates 360px JPEG preview thumbnails in `<out>/review/thumbs/` (content/stat keyed, atomic), writes self-contained static `<out>/review/index.html` (no server/network) with keeper/copy side-by-side cards, Approve duplicate / Reject buttons, approve-all/reject-all, localStorage persistence, Download `decisions.json`; writes `manifests/review.json`.
+- Decisions format `review.decisions.json` (`version`, `groups[{id, kind, keeper, copies, decision}]`); group id stable via blake3(kind, keeper, copies). `review::approved_copies` validates version, group id, keeper and copies against current plan; unknown/stale/malformed fails.
+- `organize` now consumes `<out>/manifests/review.decisions.json` when present: validates against current dedup plan, adds approved copies to `dedup_copies` skip set (counts in `skipped_dedup`); reject/empty ignored; stale decisions fail organize.
+- `src/audit.rs` + `sift audit --format html|csv [--file FILE]`: exports all catalog journal rows (any status, oldest first) with a reason column: duplicate-of-keeper from dedup plan, classification score/margin/source from classify manifest, cluster membership, clean, undo removal/restore; CSV escaped; HTML styled with per-manifest summary cards (scan, dedup plan/apply, clean, review, embed, cluster, classify, organize, run) and action table; atomic write; default `manifests/audit.csv|html`.
+- Added `Catalog::journal_all` and `JournalEntry.status`; queries include status/meta.
+- Docs updated: README, `02`, `07`, `08`, roadmap.
+- Tests added (3): approved decisions validation (approve/reject/stale/bad), review HTML + thumbnails, audit CSV/HTML reasons and summaries.
+- **Gate:** passed: review smoke on 3 review-only groups generated HTML + 9 thumbnails (0 unavailable), audit smoke wrote CSV/HTML with manifest summaries; 64/64 tests green, clippy clean. Decisions→organize consumption tested at unit level only (no model/classification fixture); browser UI interactions not automated (static HTML/JS inspected).
 
 ## Batch 20 — Memory Bounds and Scale Benchmarks
 - Streaming embed batches, decode concurrency caps, ORT tuning; target < 2 GB RSS.

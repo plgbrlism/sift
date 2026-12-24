@@ -77,8 +77,10 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
     cluster.json
     classify.json
     organize.json
+    review.json
     run.json
     journal.jsonl
+  review/index.html, thumbs/       # static review page + preview thumbnails
   taxonomy.toml                    # optional copy of the taxonomy used
 ```
 
@@ -120,6 +122,11 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 | File removal | `undo` | Canonical path inside `--out`, not the source, content hash matches journal, intent journal row before unlink, empty parent dirs pruned only inside `--out` |
 | Trash move (`clean`) | `clean` + `trash` platform backends | Catalog hash + actual file hash check, keeper exists and hash-checked, exact copies equal keeper; intent journal row before OS trash move; trash location/meta committed before `ok`; post-move hash verified where exposed (Linux/macOS) and rolled back on mismatch; Windows Recycle Bin via `IFileOperation` |
 | Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored` |
+
+## Review and Audit
+- `sift review` reads `manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<out>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/`. Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<out>/manifests/review.decisions.json`.
+- `sift organize` validates approved decisions against the current plan (group id = blake3 of kind + keeper + copies) and adds approved copies to its skip set.
+- `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, clean/undo) and summarizes other manifests.
 
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from permissive upstreams (see `06-references.md`).

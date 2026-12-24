@@ -32,6 +32,8 @@ sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + vid
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
+sift review [--plan FILE]          Static HTML review page for review-only matches; writes review/index.html + thumbs/
+sift audit [--format html|csv] [--file FILE]  Export audit report from journal + manifests (default manifests/audit.<ext>)
 sift undo                          Remove sift-created files from journal (quarantine/organize/cluster) and restore trashed clean copies; never originals
 sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
 sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
@@ -67,6 +69,8 @@ Written under `<out>/manifests/`:
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
+- `review.json`: plan, html, decisions_path, groups, copies, thumbs_ok, thumbs_missing, elapsed_ms.
+- `audit.csv` / `audit.html`: exported journal actions with reasons + manifest summaries; generated on demand by `sift audit`.
 - `run.json`: summary for the one-command workflow (applied, model/model_fetched, taxonomy/taxonomy_created, scan counts, dedup counts, embed/cluster/classify counts, organize planned/placed/copied/hardlinked/skipped, errors, elapsed_ms).
 - `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
@@ -108,6 +112,7 @@ Rules:
 - Taxonomy hash is stored with classifications so reruns are traceable.
 - Unknown keys are rejected; `description` is allowed as a note.
 - `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
+- `sift review` renders only `review_only` dedup groups (`similar`) with side-by-side keeper/copy previews. Decisions file format: `{version:1, groups:[{id, kind, keeper, copies, decision:"approve"|"reject"}]}`; save as `<out>/manifests/review.decisions.json`. `sift organize` validates group ids/keeper/copies against the current dedup plan and skips approved copies; stale or malformed decisions fail organize.
 - `sift run` without `--taxonomy` uses `<out>/taxonomy.toml`, creating it from the bundled starter on first run; `--taxonomy FILE` must exist. Missing model fails with a `--fetch-model` / `models fetch` hint unless `--fetch-model` is passed.
 
 ## Resolution Order

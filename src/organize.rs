@@ -73,19 +73,30 @@ pub fn organize(
     }
     let paths = cat.paths_by_hash()?;
     let roots = cat.roots()?;
-    let dedup_copies: HashSet<String> =
+    let plan_opt: Option<Plan> =
         match fs::read_to_string(opts.out.join("manifests").join("dedup.plan.json")) {
-            Ok(text) => match serde_json::from_str::<Plan>(&text) {
-                Ok(plan) => plan
-                    .groups
-                    .iter()
-                    .filter(|g| !g.review_only)
-                    .flat_map(|g| g.copies.iter().map(|c| c.path.clone()))
-                    .collect(),
-                Err(_) => HashSet::new(),
-            },
-            Err(_) => HashSet::new(),
+            Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
+            Err(_) => None,
         };
+    let mut dedup_copies: HashSet<String> = match &plan_opt {
+        Some(plan) => plan
+            .groups
+            .iter()
+            .filter(|g| !g.review_only)
+            .flat_map(|g| g.copies.iter().map(|c| c.path.clone()))
+            .collect(),
+        None => HashSet::new(),
+    };
+    let decisions_path = opts.out.join("manifests").join("review.decisions.json");
+    if decisions_path.is_file() {
+        let Some(plan) = &plan_opt else {
+            bail!(
+                "{} exists but manifests/dedup.plan.json is missing or invalid; run `sift dedup plan` and regenerate review first",
+                decisions_path.display()
+            );
+        };
+        dedup_copies.extend(crate::review::approved_copies(&decisions_path, plan)?);
+    }
     let total_paths: u64 = classifications
         .iter()
         .filter_map(|(hash, _, _, _, _)| paths.get(hash))

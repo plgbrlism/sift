@@ -1,4 +1,5 @@
 mod apply;
+mod audit;
 mod catalog;
 mod classify;
 mod clean;
@@ -12,6 +13,7 @@ mod media;
 mod models;
 mod organize;
 mod progress;
+mod review;
 mod run;
 mod scan;
 mod signature;
@@ -83,6 +85,21 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         command: DedupCommand,
+    },
+    /// write static HTML review page with side-by-side previews of review-only matches
+    Review {
+        /// dedup plan manifest; defaults to <out>/manifests/dedup.plan.json
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    /// export audit report (CSV or HTML) from journal and manifests
+    Audit {
+        /// output format
+        #[arg(long, value_enum, default_value = "html")]
+        format: audit::AuditFormat,
+        /// output file; defaults to <out>/manifests/audit.<csv|html>
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     /// one-command workflow: scan, dedup plan, model check, embed, cluster, classify, organize
     Run {
@@ -528,6 +545,39 @@ fn run(cli: Cli) -> Result<()> {
                         .map(|v| format!("{:.2}%", v * 100.0))
                         .unwrap_or_else(|| "n/a".into()),
                     r.false_positive_rate * 100.0
+                );
+            })?;
+        }
+        Command::Review { plan } => {
+            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
+            let progress = Progress::new("review", &out, cli.progress);
+            let report = review::review(
+                &review::ReviewOptions {
+                    plan: plan_path,
+                    out: out.clone(),
+                },
+                &progress,
+            )?;
+            progress.finish();
+            let env = Envelope::new("review", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "review: {} groups, {} copies, {} previews ({} unavailable) -> {}",
+                    r.groups, r.copies, r.thumbs_ok, r.thumbs_missing, r.html
+                );
+                println!(
+                    "  download decisions.json from the page and save it to {}",
+                    r.decisions_path
+                );
+            })?;
+        }
+        Command::Audit { format, file } => {
+            let report = audit::export(&cat, &out, format, file)?;
+            let env = Envelope::new("audit", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "audit: wrote {} ({} actions, {} manifests) format {}",
+                    r.path, r.actions, r.manifests, r.format
                 );
             })?;
         }
