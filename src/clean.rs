@@ -321,9 +321,10 @@ mod tests {
         let root = dir.join("root");
         let out = dir.join("out");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.jpg"), b"same").unwrap();
+        // unique file names per test avoid cross-test collisions in the shared OS trash
+        fs::write(root.join(format!("a-{tag}.jpg")), b"same").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(10));
-        fs::write(root.join("b.jpg"), b"same").unwrap();
+        fs::write(root.join(format!("b-{tag}.jpg")), b"same").unwrap();
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
         let pg = Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
@@ -355,8 +356,10 @@ mod tests {
         assert_eq!(dry.moved, 0);
         assert_eq!(dry.bytes_planned, 4);
         assert_eq!(dry.bytes_moved, 0);
-        assert!(root.join("a.jpg").exists());
-        assert!(root.join("b.jpg").exists());
+        let a = root.join("a-apply.jpg");
+        let b = root.join("b-apply.jpg");
+        assert!(a.exists());
+        assert!(b.exists());
 
         let rep = clean(
             &mut cat,
@@ -371,8 +374,8 @@ mod tests {
         assert_eq!(rep.moved, 1);
         assert_eq!(rep.bytes_moved, 4);
         assert_eq!(rep.errors.len(), 0);
-        assert!(root.join("a.jpg").exists(), "keeper untouched");
-        assert!(!root.join("b.jpg").exists(), "duplicate moved");
+        assert!(a.exists(), "keeper untouched");
+        assert!(!b.exists(), "duplicate moved");
         assert_eq!(rep.items[0].action, "trashed");
         assert!(
             Path::new(&rep.items[0].trash).exists(),
@@ -383,9 +386,9 @@ mod tests {
         assert_eq!(u.restored, 1);
         assert_eq!(u.removed, 0);
         assert_eq!(u.errors.len(), 0);
-        assert!(root.join("a.jpg").exists());
-        assert!(root.join("b.jpg").exists());
-        assert_eq!(fs::read(root.join("b.jpg")).unwrap(), b"same");
+        assert!(a.exists());
+        assert!(b.exists());
+        assert_eq!(fs::read(&b).unwrap(), b"same");
         assert!(!Path::new(&rep.items[0].trash).exists());
 
         let u2 = undo::undo(&mut cat, &out, &pg).unwrap();
@@ -398,7 +401,9 @@ mod tests {
     #[test]
     fn clean_refuses_file_changed_since_scan() {
         let (dir, root, out, mut cat, plan_path) = setup("changed");
-        fs::write(root.join("b.jpg"), b"changed-after-scan").unwrap();
+        let a = root.join("a-changed.jpg");
+        let b = root.join("b-changed.jpg");
+        fs::write(&b, b"changed-after-scan").unwrap();
         let pg = Progress::noop();
         let rep = clean(
             &mut cat,
@@ -414,8 +419,8 @@ mod tests {
         assert_eq!(rep.moved, 0);
         assert_eq!(rep.errors.len(), 1);
         assert_eq!(rep.errors[0].stage, "hash");
-        assert_eq!(fs::read(root.join("b.jpg")).unwrap(), b"changed-after-scan");
-        assert!(root.join("a.jpg").exists());
+        assert_eq!(fs::read(&b).unwrap(), b"changed-after-scan");
+        assert!(a.exists());
         assert!(cat.journal_entries().unwrap().is_empty());
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
@@ -424,7 +429,7 @@ mod tests {
     #[test]
     fn clean_reconcile_rolls_back_unfinished_intent() {
         let (dir, root, out, mut cat, _plan_path) = setup("rollback");
-        let b = root.join("b.jpg");
+        let b = root.join("b-rollback.jpg");
         fs::write(&b, b"rollback-unique").unwrap();
         let b_str = b.to_string_lossy().into_owned();
         let hash = hash_file(&b).unwrap();
@@ -455,6 +460,7 @@ mod tests {
     #[test]
     fn undo_clean_refuses_occupied_original_and_retries_after_clear() {
         let (dir, root, out, mut cat, plan_path) = setup("occupied");
+        let b = root.join("b-occupied.jpg");
         let pg = Progress::noop();
         let rep = clean(
             &mut cat,
@@ -467,16 +473,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rep.moved, 1);
-        fs::write(root.join("b.jpg"), b"user-new-file").unwrap();
+        fs::write(&b, b"user-new-file").unwrap();
         let u = undo::undo(&mut cat, &out, &pg).unwrap();
         assert_eq!(u.restored, 0);
         assert_eq!(u.errors.len(), 1);
         assert_eq!(u.errors[0].stage, "restore_conflict");
-        assert_eq!(fs::read(root.join("b.jpg")).unwrap(), b"user-new-file");
-        fs::remove_file(root.join("b.jpg")).unwrap();
+        assert_eq!(fs::read(&b).unwrap(), b"user-new-file");
+        fs::remove_file(&b).unwrap();
         let u2 = undo::undo(&mut cat, &out, &pg).unwrap();
         assert_eq!(u2.restored, 1);
-        assert_eq!(fs::read(root.join("b.jpg")).unwrap(), b"same");
+        assert_eq!(fs::read(&b).unwrap(), b"same");
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }

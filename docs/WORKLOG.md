@@ -866,3 +866,15 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 pass.
 - `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 - Windows compile confirmation still requires CI push (local mingw C compiler unavailable for unrelated `aws-lc-sys` build script).
+
+
+---
+
+## 2026-12-24 — Linux CI fix: clean tests shared-trash filename race
+
+### Achieved
+- `src/clean.rs` tests: `setup(tag)` now uses test-specific file names (`a-<tag>.jpg`, `b-<tag>.jpg`) so parallel tests no longer reuse the same trash location name (`files/b.jpg`), which could reappear after another test moved its file there between undo and the `!trash.exists()` assertion.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69.
+- Repeated `cargo test clean::` local runs pass; CI Linux test failure targeted (was `clean_dry_run_then_apply_then_undo_restores` at `clean.rs:389`).
