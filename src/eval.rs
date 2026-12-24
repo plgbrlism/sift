@@ -212,11 +212,11 @@ pub fn evaluate(set: &Path, progress: &Progress) -> Result<EvalReport> {
             }
         }
 
-        let kinds: Vec<String> = ["exact", "creation", "resized", "similar"]
+        let kinds: Vec<String> = ["exact", "creation", "resized", "similar", "video"]
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let plan = dedup::plan(&mut cat, &kinds, progress)?;
+        let plan = dedup::plan(&mut cat, &kinds, &tmp.join("frames"), progress)?;
 
         let mut pred_pairs: HashMap<PairKey, BTreeSet<String>> = HashMap::new();
         let mut pred_groups_by_kind: BTreeMap<String, usize> = BTreeMap::new();

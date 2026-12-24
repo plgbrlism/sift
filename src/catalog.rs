@@ -7,6 +7,13 @@ use crate::media::Kind;
 pub type ClassificationRow = (String, String, f32, f32, String);
 
 #[derive(Debug, Clone)]
+pub struct VideoFrameSig {
+    pub frame_idx: i64,
+    pub ts_ms: i64,
+    pub sig: crate::signature::Signature,
+}
+
+#[derive(Debug, Clone)]
 pub struct JournalEntry {
     pub id: i64,
     #[allow(dead_code)]
@@ -253,6 +260,21 @@ impl Catalog {
             self.conn.execute_batch(
                 "ALTER TABLE journal ADD COLUMN op_id TEXT NOT NULL DEFAULT '';
                  PRAGMA user_version = 7;",
+            )?;
+        }
+        if version < 8 {
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS video_signatures (
+                    hash      TEXT NOT NULL,
+                    frame_idx INTEGER NOT NULL,
+                    ts_ms     INTEGER NOT NULL,
+                    dhash     INTEGER NOT NULL,
+                    width     INTEGER NOT NULL,
+                    height    INTEGER NOT NULL,
+                    luma      BLOB NOT NULL,
+                    PRIMARY KEY (hash, frame_idx)
+                 );
+                 PRAGMA user_version = 8;",
             )?;
         }
         Ok(())
@@ -545,6 +567,10 @@ impl Catalog {
         self.rows_where("kind = 'image'")
     }
 
+    pub fn video_rows(&self) -> Result<Vec<crate::dedup::Row>> {
+        self.rows_where("kind = 'video'")
+    }
+
     fn rows_where(&self, filter: &str) -> Result<Vec<crate::dedup::Row>> {
         let sql = format!(
             "SELECT path, hash, size, mtime_ns FROM files WHERE hash IS NOT NULL AND hash != '' AND {filter} ORDER BY path"
@@ -610,6 +636,64 @@ impl Catalog {
                     sig.height as i64,
                     sig.luma
                 ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn load_video_signatures(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<VideoFrameSig>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hash, frame_idx, ts_ms, dhash, width, height, luma
+             FROM video_signatures ORDER BY hash, frame_idx",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                VideoFrameSig {
+                    frame_idx: r.get(1)?,
+                    ts_ms: r.get(2)?,
+                    sig: crate::signature::Signature {
+                        dhash: r.get::<_, i64>(3)? as u64,
+                        width: r.get(4)?,
+                        height: r.get(5)?,
+                        luma: r.get(6)?,
+                    },
+                },
+            ))
+        })?;
+        let mut out: std::collections::HashMap<String, Vec<VideoFrameSig>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (hash, sig) = row?;
+            out.entry(hash).or_default().push(sig);
+        }
+        Ok(out)
+    }
+
+    pub fn put_video_signatures(&mut self, items: &[(&str, Vec<VideoFrameSig>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut del = tx.prepare("DELETE FROM video_signatures WHERE hash = ?1")?;
+            let mut ins = tx.prepare(
+                "INSERT INTO video_signatures (hash, frame_idx, ts_ms, dhash, width, height, luma)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (hash, frames) in items {
+                del.execute(params![hash])?;
+                for f in frames {
+                    ins.execute(params![
+                        hash,
+                        f.frame_idx,
+                        f.ts_ms,
+                        f.sig.dhash as i64,
+                        f.sig.width,
+                        f.sig.height,
+                        f.sig.luma
+                    ])?;
+                }
             }
         }
         tx.commit()?;

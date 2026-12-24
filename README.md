@@ -64,7 +64,7 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
 
 ## What It Does
 - **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
-- **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification. HEIC/HEIF/AVIF via dynamically loaded system `libheif`.
+- **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification; video near-duplicates (`video`) via cached 256px keyframe dHash + luma confirmation. HEIC/HEIF/AVIF via dynamically loaded system `libheif`; video needs `ffmpeg`/`ffprobe`.
 - **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
 - **Embed:** local ONNX `SigLIP2 SO400M` (`RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX`, Apache-2.0, default) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Research-only models such as MobileCLIP2 (Apple AMLR) require explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`.
 - **Licenses:** default model is cleared for commercial use; dependency inventory and gate live in `THIRD_PARTY_LICENSES.md` / `scripts/check_licenses.py`.

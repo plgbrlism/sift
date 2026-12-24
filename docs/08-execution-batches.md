@@ -127,9 +127,13 @@ and are done.
 - Tuning: `similar_max_bits` raised 10 -> 12 (before: similar miss 2/30, FP 6, precision 86.36%, FPR 0.101%, overall miss 6.45%; after: miss 0/30, FP 7, precision 85.11%, FPR 0.118%, overall miss 3.23%). `resized` unchanged at 4 bits / 0.5 MAD.
 - **Gate:** passed: false-positive and miss rates published per kind in `docs/09-eval.md`; 51/51 tests green, clippy clean. Limitation: synthetic set, not real photos; video near-dup pending Batch 16.
 
-## Batch 16 — Video Near-Duplicate Kind
-- Keyframe dHash + luma confirmation as a `dedup plan` kind; measured on the eval set.
-- **Gate:** re-encoded video copies caught with published accuracy.
+## Batch 16 — Video Near-Duplicate Kind (done)
+- `dedup` kind `video` added to default kinds: schema v8 `video_signatures` (`hash, frame_idx, ts_ms, dhash, width, height, luma`), cached aspect-preserving 256px keyframe extraction in `video::extract_dedup_frames` (`d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename), signature cache helpers in catalog, `ensure_video_signatures` (parallel, non-fatal errors, stage `video_signature`).
+- Matching `video_confirms`: equal keyframe count, last sampled timestamp within max(5%, 200 ms), aspect within 2%, per-frame dHash Hamming <= 8 (`video_max_bits`), per-frame 64x64 luma MAD <= 4.0 (`video_max_mad`); first-frame dHash candidates via multi-index banding; keeper largest bytes/older mtime/path; confirmation against keeper to block chaining; groups applied (`review_only=false`), keeper content hash.
+- `dedup::plan` now takes `frames_dir`; updated call sites (main, eval, tests). Fixed `candidate_pairs` slice/overflow for thresholds whose slice width divides 64 (needed for threshold 8; added unit test).
+- Eval generator adds 5 negative videos (3 hue-shifted `testsrc2`, `smptehdbars`, `mandelbrot`); eval runs all kinds incl. video.
+- Published in `docs/09-eval.md`: 115-file set, 63 items, 62 positive / 6,493 negative pairs; video truth 2/2 detected (0% miss), predicted video 2 groups / 2 pairs / 2 TP / 0 FP / 100% precision / 0% FPR; overall 62/62 detected (0% miss), 69 predicted pairs (62 TP, 7 FP from similar), precision 89.86%, FPR 0.1078%.
+- **Gate:** passed: re-encoded video copies caught (2/2), 0 video false positives, accuracy published; 54/54 tests green, clippy clean. Limitation: synthetic testsrc2 videos; grayscale signature cannot distinguish color-only edits.
 
 ## Batch 17 — Reversible Cleanup
 - `sift clean`: verified duplicates to OS trash/recycle, crash-safe journal, restore via undo.

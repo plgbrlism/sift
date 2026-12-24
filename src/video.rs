@@ -123,6 +123,61 @@ fn scan_boxes<R: Read + Seek>(
     None
 }
 
+pub const DEDUP_FRAME_WIDTH: u32 = 256;
+
+/// Extract aspect-preserving keyframes for video dedup (cached beside embed frames).
+pub fn extract_dedup_frames(
+    path: &Path,
+    hash: &str,
+    frames_dir: &Path,
+    duration: f64,
+) -> Result<Vec<FrameFile>> {
+    let dir = frames_dir.join(hash);
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("create frame cache {}", dir.display()))?;
+    let positions = frame_positions(duration);
+    let mut out = Vec::with_capacity(positions.len());
+    for (i, pos) in positions.iter().enumerate() {
+        let idx = i as i64;
+        let ts_ms = (duration * pos * 1000.0).round() as i64;
+        let frame_path = dir.join(format!("d-{i}-{DEDUP_FRAME_WIDTH}.jpg"));
+        if !frame_path.exists() || std::fs::metadata(&frame_path)?.len() == 0 {
+            let ts = format!("{:.3}", duration * pos);
+            let vf = format!("scale={DEDUP_FRAME_WIDTH}:-2");
+            let tmp = dir.join(format!(
+                ".d-{i}-{DEDUP_FRAME_WIDTH}.sift-tmp-{}.jpg",
+                std::process::id()
+            ));
+            let output = Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", &ts, "-i"])
+                .arg(path)
+                .args(["-frames:v", "1", "-vf", &vf, "-q:v", "2", "-y"])
+                .arg(&tmp)
+                .output()
+                .with_context(|| "run ffmpeg (is it installed?)")?;
+            if !output.status.success() {
+                let _ = std::fs::remove_file(&tmp);
+                bail!(
+                    "ffmpeg dedup frame {i} failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+            }
+            if !tmp.exists() || std::fs::metadata(&tmp)?.len() == 0 {
+                let _ = std::fs::remove_file(&tmp);
+                bail!("ffmpeg produced no dedup frame for {i}");
+            }
+            crate::fsutil::sync_file(&tmp)?;
+            std::fs::rename(&tmp, &frame_path)?;
+        }
+        out.push(FrameFile {
+            idx,
+            ts_ms,
+            path: frame_path,
+        });
+    }
+    Ok(out)
+}
+
 pub fn mp4_duration(path: &Path) -> Option<f64> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();

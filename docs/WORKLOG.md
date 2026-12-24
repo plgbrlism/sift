@@ -656,3 +656,31 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 16 Video Near-Duplicate Kind: keyframe dHash + luma confirmation in `dedup plan`, measure on eval set.
+
+---
+
+## 2026-12-24 — Batch 16: Video Near-Duplicate Kind
+
+### Achieved
+- Catalog schema v8: `video_signatures(hash, frame_idx, ts_ms, dhash, width, height, luma)`; `VideoFrameSig`, `load_video_signatures`, `put_video_signatures`, `video_rows`.
+- `video::extract_dedup_frames`: aspect-preserving 256px-wide keyframes at 20/50/80% (50% if <3 s), cached as `d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename; uses ffprobe/mp4 fallback via `duration_secs`.
+- `dedup.rs`: new default kind `video`; `ensure_video_signatures` computes/caches keyframe signatures in parallel, errors recorded as `video_signature` (non-fatal); `video_confirms` requires equal frame count, last timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming <= 8, every frame 64x64 luma MAD <= 4.0; `video_groups` candidate-bands first-frame dHash, verifies all frames, keeper = larger bytes/older mtime/path, confirms copies against keeper; groups applied (`review_only=false`).
+- `dedup::plan` takes `frames_dir`; call sites updated (main, eval, tests); CLI `--kinds` defaults now include `video`; main dedup plan uses `<out>/.sift/frames`.
+- Fixed `candidate_pairs` for thresholds where `64.div_ceil(threshold+1)` overflows the last slice (video threshold 8 exposed shift-by-64 panic); slices now clamp width at end. Added threshold-8 unit test.
+- Eval: kinds include `video`; `scripts/make_eval_set.py` now 115 files (added 5 negative videos: hue30/150/240 testsrc2, smptehdbars, mandelbrot) and still 2 positive re-encode pairs.
+- Docs updated: `04` (video kind), `07` (kinds/manifests), `08` (Batch 16 done), `09-eval.md` (115-file results), `roadmap` (video row done, Phase 2 done), README dedup line.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 54/54 pass (new: video_confirms, video_groups, candidate threshold 8).
+- Generator: 115 files, 63 label items; total pairs 6,555, positive 62, negative 6,493.
+- `sift eval --set /tmp/opencode/sift-eval`: video truth 2/2 detected, 0% miss; predicted video 2 groups / 2 pairs / 2 TP / 0 FP / 100% precision / 0% FPR; no negative video grouped. Overall 62/62 detected (0% miss), 69 predicted pairs (62 TP, 7 FP from similar), precision 89.86%, FPR 0.1078%. Applied kinds exact/creation/resized/video 0 FP.
+- `python3 scripts/check_licenses.py --check --offline`: 507/507 allowlisted.
+
+### Decisions
+- `video` kind is applied (not review-only) because re-encoded copies matched with 0 FP; quarantine/organize still never deletes originals.
+- Grayscale-only signature cannot distinguish color-only edits; documented as limitation, revisit if real videos show color-grading false positives.
+- Video keys are cached by content hash; invalidating = delete catalog row/rebuild catalog; frame files are content-addressed and regenerable.
+- Eval set stays synthetic; real labeled videos needed before public release.
+
+### Next
+- Batch 17 Reversible Cleanup: verified duplicates to OS trash/recycle, crash-safe journal, restore via undo.

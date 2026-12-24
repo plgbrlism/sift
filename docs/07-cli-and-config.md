@@ -22,7 +22,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 ## Commands
 ```text
 sift scan <roots...>              Walk roots, record files, compute content hashes
-sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default all); writes manifests/dedup.plan.json, no changes
+sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar,video (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
 sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
 sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
@@ -59,7 +59,7 @@ All `--json` command output uses one top-level object:
 ## Manifests
 Written under `<out>/manifests/`:
 - `scan.json`: `{report, errors}`.
-- `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`.
+- `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`. Kinds: `exact`, `creation`, `resized`, `similar` (review-only), `video`.
 - `dedup.apply.json`: groups, copies, placed/skipped/conflicts, hardlinked/copied, bytes, items, errors.
 - `embed.json`: model, total_media, already_embedded, pending, attempted, embedded, images_embedded, videos_embedded, frames_embedded, failed, batches, elapsed_ms, errors.
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.

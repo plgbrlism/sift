@@ -12,14 +12,14 @@ has a gate: do not start the next one until the gate passes.
 |---|---|---|---|
 | Code audit of every write, copy and undo path | Critical | Done (Batch 13) | Write-path safety table in `02-architecture.md`. Write paths: `fsutil::place_no_replace` (shared by dedup, cluster, organize), durable intent journal, `undo.rs` hash check, atomic manifests, frame cache temp+rename, model cache, catalog. Defects in section 2 were fixed. |
 | Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Done (Batch 13) | 45 tests. Crash intents reconciled, orphan tmp removed, no-overwrite/concurrent/read-only/failed-copy cleanup, replaced/recreated file undo refusal, out/root overlap, scan out exclusion, symlink skip. Real ENOSPC approximated by read-only destination and failed-copy tests. |
-| Measured dedup accuracy on a labeled set | Critical | Done (Batch 15) | `sift eval --set`, synthetic 110-file labeled set, rates in `docs/09-eval.md`: applied kinds 100% precision/recall; similar review-only 85.11% precision, 0.118% FPR; video re-encodes 100% missed until Batch 16. Real-photo labeled set still recommended before public release. |
+| Measured dedup accuracy on a labeled set | Critical | Done (Batches 15–16) | `sift eval --set`, synthetic 115-file set, rates in `docs/09-eval.md`: applied kinds exact/creation/resized/video 100% precision and recall (video 2/2); similar review-only 85.11% precision, 0.1078% FPR; overall 62/62 detected, precision 89.86%, FPR 0.1078%. Real-photo labeled set still recommended before public release. |
 | Actual cleanup: reversible move or recycle | Critical | Partial | Copy/hardlink only. No space is reclaimed. No trash/recycle integration. |
 | License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
 | One-command workflow with sane defaults | High | Missing | Manual command sequence plus a taxonomy TOML. No `sift run`. |
 | Scale benchmarks at 10k, 100k and 1M files | High | Partial | 10k run recorded in WORKLOG: embed 41m40s, peak RSS 8.69 GB. This exceeds the 2 GB memory target. 100k and 1M not measured. |
-| Video near-duplicate detection | High | Partial | Only indirectly through keyframe mean embeddings plus clustering. Not part of `dedup plan`, not measured. |
+| Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
 | Audit report export (CSV or HTML) | Medium | Partial | JSON manifests plus `journal.jsonl`. No CSV/HTML export. Files can be missed by undo when journaling fails. |
 | Network drive and external disk support | Medium | Partial | Scan records per-file errors and batches resume. No offline-root detection, no disconnect tests. |
@@ -99,7 +99,7 @@ models are opt-in and documented.
 Follow-up (Batch 20): benchmark the larger SigLIP2 default for speed/memory and
 consider a smaller commercially licensed default.
 
-### Phase 2: Measured dedup and video near-duplicates (Critical/High) — image eval done in Batch 15
+### Phase 2: Measured dedup and video near-duplicates (Critical/High) — done in Batches 15–16
 
 Goal: published accuracy, not assumed accuracy.
 

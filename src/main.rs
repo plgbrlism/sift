@@ -163,10 +163,11 @@ enum ModelsCommand {
 enum DedupCommand {
     /// compute duplicate groups and write a json plan; no files change
     Plan {
-        /// comma or space separated: exact, creation, resized, similar
+        /// comma or space separated: exact, creation, resized, similar, video
         #[arg(long, value_delimiter = ',', num_args = 1..,
               default_values_t = ["exact".to_string(), "creation".to_string(),
-                                  "resized".to_string(), "similar".to_string()])]
+                                  "resized".to_string(), "similar".to_string(),
+                                  "video".to_string()])]
         kinds: Vec<String>,
     },
     /// copy/hardlink duplicate copies into _quarantine/; originals untouched
@@ -383,7 +384,12 @@ fn run(cli: Cli) -> Result<()> {
             command: DedupCommand::Plan { kinds },
         } => {
             let progress = Progress::new("dedup plan", &out, cli.progress);
-            let plan = dedup::plan(&mut cat, &kinds, &progress)?;
+            let plan = dedup::plan(
+                &mut cat,
+                &kinds,
+                &out.join(".sift").join("frames"),
+                &progress,
+            )?;
             progress.finish();
             let manifest = out.join("manifests").join("dedup.plan.json");
             let body = serde_json::to_string_pretty(&plan)?;

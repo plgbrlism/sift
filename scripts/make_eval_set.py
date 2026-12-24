@@ -171,6 +171,29 @@ def main():
         files = make_video_pair(out / "video", i, hue)
         items.append({"id": f"video-{i:02}", "kind": "video", "files": files})
 
+    # negative videos: hue-shifted copies of the same test pattern (hard) and
+    # structurally different lavfi sources (easy); all singletons.
+    video_neg = out / "video"
+    video_neg.mkdir(parents=True, exist_ok=True)
+    extra = [
+        ("neg_hue30.mp4", "testsrc2=size=640x360:rate=25:duration=2", "hue=h=30"),
+        ("neg_hue150.mp4", "testsrc2=size=640x360:rate=25:duration=2", "hue=h=150"),
+        ("neg_hue240.mp4", "testsrc2=size=640x360:rate=25:duration=2", "hue=h=240"),
+        ("neg_smpte.mp4", "smptehdbars=size=640x360:rate=25:duration=2", None),
+        ("neg_mandel.mp4", "mandelbrot=size=640x360:rate=25", None),
+    ]
+    for i, (name, src, filt) in enumerate(extra):
+        target = video_neg / name
+        cmd = [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", src,
+        ]
+        if filt:
+            cmd += ["-vf", filt]
+        cmd += ["-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", str(target)]
+        subprocess.run(cmd, check=True)
+        items.append({"id": f"neg-video-{i:02}", "kind": "singleton", "files": [f"video/{name}"]})
+
     labels = {"version": 1, "items": items}
     (out / "labels.json").write_text(json.dumps(labels, indent=2) + "\n")
     count = sum(len(it["files"]) for it in items)

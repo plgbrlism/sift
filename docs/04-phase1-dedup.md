@@ -38,6 +38,7 @@ Grouping rules:
   - Different pixel dimensions only. Same-size near pictures never group (burst shots overlap).
   - Keeper: largest resolution, then largest file size.
 - `similar`: review only, never auto-quarantined. dHash Hamming distance `<= 12` (tuned from 10 in Batch 15 eval; see `09-eval.md`).
+- `video`: near-duplicate videos. Cache aspect-preserving 256px-wide keyframes in `<out>/.sift/frames/<hash>/d-<idx>-256.jpg` (ffmpeg; 20/50/80% positions for clips >=3 s, 50% for shorter), store per-frame 64-bit dHash + 64x64 luma in catalog `video_signatures` (schema v8). Pair when frame count matches, sampled timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming `<= 8`, and luma MAD `<= 4.0`; keeper = larger file (then older mtime, path). Eval results in `09-eval.md`. Requires `ffmpeg`/`ffprobe`; errors recorded per file, non-fatal.
 
 Candidate lookup:
 - Multi-index banding over dHash values (the `videre` approach): with threshold `t`, `t + 1` slices of the 64-bit hash; pairs sharing a slice are compared by Hamming distance. No BK-tree dependency.

@@ -449,7 +449,7 @@ mod tests {
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
-        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
         assert_eq!(plan.groups.len(), 1);
         let copy_path = plan.groups[0].copies[0].path.clone();
 
@@ -499,7 +499,7 @@ mod tests {
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
-        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
         let r = apply(&mut cat, &plan, &out, &pg).unwrap();
         assert_eq!(r.placed, 1);
         let entries = cat.journal_entries().unwrap();
@@ -527,7 +527,7 @@ mod tests {
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
-        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
         let r = apply(&mut cat, &plan, &out, &pg).unwrap();
         let dst = r.items[0].dst.clone();
         let hash = blake3::hash(b"same-bytes").to_hex().to_string();

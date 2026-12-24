@@ -4,14 +4,18 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, VideoFrameSig};
 use crate::progress::Progress;
 use crate::signature::{Signature, compute};
+use std::path::Path;
 
 pub const resized_max_bits: u32 = 4;
 pub const resized_max_mad: f32 = 0.5;
 pub const aspect_tolerance: f32 = 0.01;
 pub const similar_max_bits: u32 = 12;
+pub const video_max_bits: u32 = 8;
+pub const video_max_mad: f32 = 4.0;
+pub const video_aspect_tolerance: f32 = 0.02;
 const degenerate_bits: u32 = 6;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -240,13 +244,19 @@ fn candidate_pairs(hashes: &[u64], threshold: u32) -> Vec<(usize, usize)> {
     let slices = threshold + 1;
     let width = 64_u32.div_ceil(slices);
     let mut seen: HashSet<(usize, usize)> = HashSet::new();
-    for s in 0..slices {
-        let shift = s * width;
-        let mask = if shift + width >= 64 {
-            u64::MAX >> shift
+    let mut start = 0u32;
+    for _ in 0..slices {
+        if start >= 64 {
+            break;
+        }
+        let shift = start;
+        let this_width = width.min(64 - start);
+        let mask = if this_width >= 64 {
+            u64::MAX
         } else {
-            (1u64 << width) - 1
+            (1u64 << this_width) - 1
         };
+        start += width;
         let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
         for (i, h) in hashes.iter().enumerate() {
             buckets.entry((h >> shift) & mask).or_default().push(i);
@@ -452,6 +462,170 @@ fn ensure_signatures(
     Ok((sigs, errors))
 }
 
+type VideoSigMap = HashMap<String, Vec<VideoFrameSig>>;
+
+fn ensure_video_signatures(
+    cat: &mut Catalog,
+    rows: &[Row],
+    frames_dir: &Path,
+    progress: &Progress,
+) -> Result<(VideoSigMap, Vec<PlanError>)> {
+    let mut sigs = cat.load_video_signatures()?;
+    let mut by_hash: BTreeMap<String, &str> = BTreeMap::new();
+    for row in rows {
+        if !row.hash.is_empty() && !sigs.contains_key(&row.hash) {
+            by_hash.entry(row.hash.clone()).or_insert(row.path.as_str());
+        }
+    }
+    let missing: Vec<(String, String)> = by_hash
+        .into_iter()
+        .map(|(h, p)| (h, p.to_string()))
+        .collect();
+    let mut errors = Vec::new();
+    if missing.is_empty() {
+        return Ok((sigs, errors));
+    }
+    progress.set_phase("video_signatures", missing.len() as u64, "videos");
+    let computed: Vec<(String, String, Result<Vec<VideoFrameSig>>)> = missing
+        .into_par_iter()
+        .map(|(hash, path)| {
+            let res = (|| -> Result<Vec<VideoFrameSig>> {
+                let p = Path::new(&path);
+                let duration = crate::video::duration_secs(p)?;
+                let files = crate::video::extract_dedup_frames(p, &hash, frames_dir, duration)?;
+                let mut out = Vec::with_capacity(files.len());
+                for f in files {
+                    let sig = compute(&f.path)?;
+                    out.push(VideoFrameSig {
+                        frame_idx: f.idx,
+                        ts_ms: f.ts_ms,
+                        sig,
+                    });
+                }
+                Ok(out)
+            })();
+            progress.inc(1);
+            (hash, path, res)
+        })
+        .collect();
+    let mut good: Vec<(String, Vec<VideoFrameSig>)> = Vec::new();
+    for (hash, path, res) in computed {
+        match res {
+            Ok(frames) => good.push((hash, frames)),
+            Err(e) => errors.push(PlanError {
+                path,
+                stage: "video_signature".into(),
+                error: format!("{e:#}"),
+            }),
+        }
+    }
+    let refs: Vec<(&str, Vec<VideoFrameSig>)> =
+        good.iter().map(|(h, f)| (h.as_str(), f.clone())).collect();
+    cat.put_video_signatures(&refs)?;
+    for (h, f) in good {
+        sigs.insert(h, f);
+    }
+    Ok((sigs, errors))
+}
+
+/// Two videos are near-duplicates when matching keyframes have close dHash,
+/// close luma, compatible aspect and compatible sampled timestamp.
+pub fn video_confirms(a: &[VideoFrameSig], b: &[VideoFrameSig]) -> bool {
+    if a.is_empty() || a.len() != b.len() {
+        return false;
+    }
+    let ta = a.last().map(|f| f.ts_ms).unwrap_or(0) as f64;
+    let tb = b.last().map(|f| f.ts_ms).unwrap_or(0) as f64;
+    if (ta - tb).abs() > (0.05 * ta.max(tb)).max(200.0) {
+        return false;
+    }
+    for (fa, fb) in a.iter().zip(b.iter()) {
+        let ratio = fa.sig.aspect() / fb.sig.aspect();
+        if (ratio - 1.0).abs() > video_aspect_tolerance {
+            return false;
+        }
+        if hamming(fa.sig.dhash, fb.sig.dhash) > video_max_bits {
+            return false;
+        }
+        if crate::signature::signature_mad(&fa.sig.luma, &fb.sig.luma) > video_max_mad {
+            return false;
+        }
+    }
+    true
+}
+
+fn video_groups(
+    rows: &[Row],
+    sigs: &HashMap<String, Vec<VideoFrameSig>>,
+    exact: &[Group],
+) -> Vec<Group> {
+    let canonical = canonical_map(rows, exact);
+    let mut videos: Vec<(&Row, &Vec<VideoFrameSig>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for row in canonical.values() {
+        if row.path.is_empty() || !seen.insert(row.hash.clone()) {
+            continue;
+        }
+        let Some(frames) = sigs.get(&row.hash) else {
+            continue;
+        };
+        if frames.is_empty() || degenerate(frames[0].sig.dhash) {
+            continue;
+        }
+        videos.push((row, frames));
+    }
+    videos.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+    let first_hashes: Vec<u64> = videos.iter().map(|(_, f)| f[0].sig.dhash).collect();
+    let pairs = candidate_pairs(&first_hashes, video_max_bits);
+    let mut parent: Vec<usize> = (0..videos.len()).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for &(a, b) in &pairs {
+        if !video_confirms(videos[a].1, videos[b].1) {
+            continue;
+        }
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        if ra != rb {
+            parent[ra] = rb;
+        }
+    }
+    let mut comps: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..videos.len() {
+        let r = find(&mut parent, i);
+        comps.entry(r).or_default().push(i);
+    }
+    let mut groups = Vec::new();
+    for mut members in comps.into_values() {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by(|&a, &b| keeper_cmp(videos[a].0, videos[b].0));
+        let (keeper_row, keeper_frames) = videos[members[0]];
+        let mut copies = Vec::new();
+        for &m in &members[1..] {
+            if video_confirms(keeper_frames, videos[m].1) {
+                copies.push(file_ref(videos[m].0));
+            }
+        }
+        if copies.is_empty() {
+            continue;
+        }
+        groups.push(Group {
+            kind: "video".into(),
+            hash: keeper_row.hash.clone(),
+            keeper: file_ref(keeper_row),
+            copies,
+            review_only: false,
+        });
+    }
+    groups
+}
+
 fn canonical_map<'a>(rows: &'a [Row], exact_groups: &[Group]) -> HashMap<String, &'a Row> {
     let by_path: HashMap<&str, &Row> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
     let mut keeper_by_hash: HashMap<&str, &str> = HashMap::new();
@@ -471,8 +645,13 @@ fn canonical_map<'a>(rows: &'a [Row], exact_groups: &[Group]) -> HashMap<String,
     out
 }
 
-pub fn plan(cat: &mut Catalog, kinds: &[String], progress: &Progress) -> Result<Plan> {
-    let known = ["exact", "creation", "resized", "similar"];
+pub fn plan(
+    cat: &mut Catalog,
+    kinds: &[String],
+    frames_dir: &Path,
+    progress: &Progress,
+) -> Result<Plan> {
+    let known = ["exact", "creation", "resized", "similar", "video"];
     let mut wanted: Vec<String> = Vec::new();
     for k in kinds {
         if !known.contains(&k.as_str()) {
@@ -492,7 +671,8 @@ pub fn plan(cat: &mut Catalog, kinds: &[String], progress: &Progress) -> Result<
         "exact" => 0,
         "creation" => 1,
         "resized" => 2,
-        _ => 3,
+        "similar" => 3,
+        _ => 4,
     });
 
     let all_rows = cat.dedup_rows()?;
@@ -538,19 +718,30 @@ pub fn plan(cat: &mut Catalog, kinds: &[String], progress: &Progress) -> Result<
     } else {
         Vec::new()
     };
+    let video = if wanted.iter().any(|k| k == "video") {
+        let video_rows = cat.video_rows()?;
+        let (video_sigs, video_errors) =
+            ensure_video_signatures(cat, &video_rows, frames_dir, progress)?;
+        errors.extend(video_errors);
+        video_groups(&video_rows, &video_sigs, &exact)
+    } else {
+        Vec::new()
+    };
 
     let mut groups = Vec::new();
     groups.extend(exact);
     groups.extend(creation);
     groups.extend(resized);
     groups.extend(similar);
+    groups.extend(video);
     // stable deterministic ordering within kinds: kind order then keeper path
     groups.sort_by(|a, b| {
         let rank = |k: &str| match k {
             "exact" => 0,
             "creation" => 1,
             "resized" => 2,
-            _ => 3,
+            "similar" => 3,
+            _ => 4,
         };
         rank(&a.kind)
             .cmp(&rank(&b.kind))
@@ -650,6 +841,18 @@ mod tests {
     }
 
     #[test]
+    fn candidate_search_supports_threshold_eight() {
+        let hashes = [
+            0x0102_0304_0506_0708u64,
+            0x0102_0304_0506_0709u64,
+            0xffff_ffff_ffff_ffff,
+        ];
+        let pairs = candidate_pairs(&hashes, 8);
+        assert!(pairs.contains(&(0, 1)));
+        assert!(!pairs.contains(&(0, 2)));
+    }
+
+    #[test]
     fn candidate_search_finds_close_hash() {
         let hashes = [0b0000u64, 0b0001u64, 0xffff_ffff_ffff_ffffu64];
         let pairs = candidate_pairs(&hashes, 4);
@@ -674,6 +877,71 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].keeper.path, "/big.jpg");
         assert_eq!(groups[0].copies[0].path, "/small.jpg");
+    }
+
+    fn video_sig(dhash: u64, w: u32, h: u32, luma: u8, ts_ms: i64) -> VideoFrameSig {
+        VideoFrameSig {
+            frame_idx: 0,
+            ts_ms,
+            sig: Signature {
+                dhash,
+                width: w,
+                height: h,
+                luma: vec![luma; 64 * 64],
+            },
+        }
+    }
+
+    #[test]
+    fn video_confirms_reencoded_keyframes_and_rejects_changes() {
+        let a = vec![video_sig(0xaa00, 256, 144, 100, 1000)];
+        let b = vec![video_sig(0xaa03, 256, 144, 102, 1000)];
+        assert!(video_confirms(&a, &b));
+        // aspect mismatch
+        assert!(!video_confirms(
+            &a,
+            &[video_sig(0xaa00, 256, 192, 100, 1000)]
+        ));
+        // luma too different
+        assert!(!video_confirms(
+            &a,
+            &[video_sig(0xaa00, 256, 144, 130, 1000)]
+        ));
+        // duration too different
+        assert!(!video_confirms(
+            &a,
+            &[video_sig(0xaa00, 256, 144, 100, 1500)]
+        ));
+        // different keyframe count
+        assert!(!video_confirms(&a, &[]));
+    }
+
+    #[test]
+    fn video_groups_reencoded_pair_and_keeps_larger_file() {
+        let rows = vec![
+            row("/v/orig.mp4", "hv1", 500, 2),
+            row("/v/reenc.mp4", "hv2", 100, 2),
+            row("/v/other.mp4", "hv3", 100, 2),
+        ];
+        let mut sigs: HashMap<String, Vec<VideoFrameSig>> = HashMap::new();
+        sigs.insert(
+            "hv1".into(),
+            vec![video_sig(0xaaaa_aaaa_aaaa_aaaa, 256, 144, 100, 1000)],
+        );
+        sigs.insert(
+            "hv2".into(),
+            vec![video_sig(0xaaaa_aaaa_aaaa_aaab, 256, 144, 101, 1000)],
+        );
+        sigs.insert(
+            "hv3".into(),
+            vec![video_sig(0x5555_5555_5555_5555, 256, 144, 200, 1000)],
+        );
+        let groups = video_groups(&rows, &sigs, &[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].kind, "video");
+        assert_eq!(groups[0].keeper.path, "/v/orig.mp4");
+        assert_eq!(groups[0].copies[0].path, "/v/reenc.mp4");
+        assert!(!groups[0].review_only);
     }
 
     #[test]
