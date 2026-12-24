@@ -22,8 +22,7 @@
 [Phase 2: keyframes + embeddings]
       │   images: direct decode
       │   videos: ffprobe duration + ffmpeg 1-3 frames at 20/50/80%
-      │   SigLIP2 SO400M (ONNX via ort, Apache-2.0) on CPU, local model files only;
-      │   MobileCLIP2 is research-only opt-in (--allow-research-model)
+      │   MobileCLIP2-S2 (ONNX via ort) on CPU, local model files only
       │
       ▼
 catalog: embeddings (f16, 512-dim, L2 normalized)
@@ -130,9 +129,9 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 - `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, clean/undo) and summarizes other manifests.
 
 ## Module Boundaries and Code Reuse
-- Own thin crate, borrowing selected modules from permissive upstreams (see `06-references.md`).
-- Keep `THIRD_PARTY_LICENSES` updated with repo, commit, license, and copied files.
-- Do not copy code from GPL-only `rupphash`. Algorithm reference only.
+- Own thin crate, borrowing selected modules from upstream references (see `06-references.md`).
+- Keep `ACKNOWLEDGEMENTS.md` updated with repo, commit, and copied files when code is reused.
+- `rupphash`: algorithm reference only, no code copied.
 - Primary upstream patterns:
   - `videre`: SQLite library schema, orientation-aware decode, dHash + 64x64 luma signature, dedup kinds/constants, zero-shot margin rule, MP4/MOV box parsing.
   - `RustDupe`: exact hash funnel, hardlink skipping, cache structure.

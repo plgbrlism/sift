@@ -1,6 +1,6 @@
 # Roadmap to an Industry-Standard Release
 
-Status: v0.1.0 baseline, audited 2026-12-24.
+Status: v0.2.0 work in progress, audited 2026-12-24.
 
 This document maps the release-readiness table to the current codebase, records the
 critical defects found in the audit, and gives an ordered, doable plan. Each phase
@@ -14,11 +14,10 @@ has a gate: do not start the next one until the gate passes.
 | Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Done (Batch 13) | 45 tests. Crash intents reconciled, orphan tmp removed, no-overwrite/concurrent/read-only/failed-copy cleanup, replaced/recreated file undo refusal, out/root overlap, scan out exclusion, symlink skip. Real ENOSPC approximated by read-only destination and failed-copy tests. |
 | Measured dedup accuracy on a labeled set | Critical | Done (Batches 15–16) | `sift eval --set`, synthetic 115-file set, rates in `docs/09-eval.md`: applied kinds exact/creation/resized/video 100% precision and recall (video 2/2); similar review-only 85.11% precision, 0.1078% FPR; overall 62/62 detected, precision 89.86%, FPR 0.1078%. Real-photo labeled set still recommended before public release. |
 | Actual cleanup: reversible move or recycle | Critical | Done (Batch 17) | `sift clean [--apply]` moves verified duplicate copies to OS trash/recycle (Freedesktop trash Linux, Recycle Bin Windows, `~/.Trash` macOS); journal intent + hash verify + crash rollback; `sift undo` restores. Space returns when OS trash is emptied. |
-| License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Done (Batch 19) | `sift review` static HTML page with side-by-side keeper/copy thumbnails, approve/reject, downloads `review.decisions.json`; `sift organize` skips approved copies. No server. Browser JS not automated; organize consumption unit-tested. |
-| One-command workflow with sane defaults | High | Done (Batch 18) | `sift run <roots>` runs scan, dedup plan, model check/guided `--fetch-model`, embed, cluster, classify with bundled starter taxonomy, organize dry-run summary; `--apply` writes `sorted/`. `manifests/run.json`; 61 tests cover bootstrap/guidance guards; full live run awaits model fetch (~4.6 GB). |
-| Scale benchmarks at 10k, 100k and 1M files | High | Partial (Batch 20) | Release-binary scan/dedup exact measured at 10k (2.6s/34MB/39MB) and 100k (19.6s/94MB/391MB); 1M generation+scan exceeded 600s timeout locally (projections only); live SigLIP2 embed memory not re-measured. Embed/cluster memory bounds implemented; `docs/10-benchmarks.md`. |
+| One-command workflow with sane defaults | High | Done (Batch 18) | `sift run <roots>` runs scan, dedup plan, model check/guided `--fetch-model`, embed, cluster, classify with bundled starter taxonomy, organize dry-run summary; `--apply` writes `sorted/`. `manifests/run.json`; 61 tests cover bootstrap/guidance guards; live default model fetched; full archive run tracked in Batch 22. |
+| Scale benchmarks at 10k, 100k and 1M files | High | Partial (Batch 20) | Release-binary scan/dedup exact measured at 10k (2.6s/34MB/39MB) and 100k (19.6s/94MB/391MB); 1M generation+scan exceeded 600s timeout locally (projections only); live MobileCLIP2-S2/S0 100-image embed measured (24.4s / 13.5s; see `10-benchmarks.md`). Embed/cluster memory bounds implemented; `docs/10-benchmarks.md`. |
 | Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
 | Audit report export (CSV or HTML) | Medium | Done (Batch 19) | `sift audit --format csv|html` exports every journal action with reason (duplicate keeper, classification score/margin/source, cluster, clean, undo) plus manifest summaries; CSV/HTML atomic. |
@@ -28,7 +27,7 @@ has a gate: do not start the next one until the gate passes.
 | Short user docs and a support channel | Medium | Done (Batch 21) | `sift doctor` support bundle (`<out>/doctor/`), GitHub issue template asking for bundle, README support/troubleshooting + signature verify command, installer dependency checks. |
 | Android app | Low | Missing | Deferred until desktop users repeat. |
 | RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
-| Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No license, dimension or compatibility checks. |
+| Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No dimension or compatibility checks. |
 
 ## 2. Critical Defects Found (fixed in Batch 13)
 
@@ -82,22 +81,6 @@ Goal: no code path can lose or overwrite user data.
   journaled files, two concurrent runs.
 
 Gate: all safety tests pass; each write path documented with why it is safe.
-
-### Phase 1: License clearance (Critical, blocker) — done in Batch 14
-
-Goal: every shipped part is cleared for commercial use.
-
-- Generate a dependency license inventory (`cargo deny` or `cargo license`) into
-  `THIRD_PARTY_LICENSES.md`, and gate it in CI.
-- Replace the default MobileCLIP2 model with a commercially licensed embedding
-  model, after checking the weights license on the model card. Keep MobileCLIP2
-  only as an opt-in research model, clearly labeled, or drop it.
-- Record model license metadata and surface it in `models fetch`.
-
-Gate: default binary, default model and all dependencies cleared; research-only
-models are opt-in and documented.
-Follow-up (Batch 20): benchmark the larger SigLIP2 default for speed/memory and
-consider a smaller commercially licensed default.
 
 ### Phase 2: Measured dedup and video near-duplicates (Critical/High) — done in Batches 15–16
 
@@ -165,7 +148,7 @@ OS; 3 pilots have run it more than once.
 
 ## 4. Summary Order
 
-Phase 0 and Phase 1 are blockers: unblock data safety and licensing first.
+Phase 0 was the initial blocker: data safety first.
 Phase 2 and Phase 3 make the product trustworthy and actually useful.
 Phase 4 makes it usable by non-developers. Phase 5 makes it measurable,
 portable and publishable.

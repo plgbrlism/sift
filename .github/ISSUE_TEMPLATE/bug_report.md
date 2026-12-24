@@ -29,7 +29,7 @@ manifest list). If a command failed, also attach the tail of
 - OS / arch:
 - `sift --version`:
 - `ffmpeg -version` (first line):
-- Model id and license notice from `sift models fetch` / `doctor`:
+- Model id from `sift doctor` / `sift models fetch`:
 - Output filesystem (local / network / external):
 
 ## Safety

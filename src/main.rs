@@ -65,10 +65,6 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = ProgressMode::Auto)]
     progress: ProgressMode,
 
-    /// allow models whose weights are research-only (e.g. MobileCLIP2, Apple AMLR)
-    #[arg(long, global = true, env = "SIFT_ALLOW_RESEARCH_MODEL")]
-    allow_research_model: bool,
-
     #[command(subcommand)]
     command: Command,
 }
@@ -600,14 +596,13 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
                 println!(
-                    "  model {}: {} [{}]",
+                    "  model {}: {}",
                     r.model,
                     if r.model_installed {
                         "installed"
                     } else {
                         "not downloaded"
-                    },
-                    r.model_license
+                    }
                 );
                 for root in &r.roots {
                     println!(
@@ -658,7 +653,6 @@ fn run(cli: Cli) -> Result<()> {
                     model,
                     model_dir: model_base.clone(),
                     taxonomy,
-                    allow_research_model: cli.allow_research_model,
                     fetch_model,
                     apply,
                 },
@@ -753,18 +747,13 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let progress = Progress::new("models fetch", &out, cli.progress);
-            let report = models::fetch(&model_base, &model, cli.allow_research_model, &progress)?;
+            let report = models::fetch(&model_base, &model, &progress)?;
             progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
             emit(cli.json, &env, |r| {
-                let use_note = match r.commercial_use {
-                    Some(true) => "commercial use OK",
-                    Some(false) => "research only",
-                    None => "license unknown",
-                };
                 println!(
-                    "{}: {} files in {} ({} fetched, {} existing, {} bytes) license {} [{}]",
-                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes, r.license, use_note
+                    "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
+                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
                 );
             })?;
         }
@@ -788,7 +777,6 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = classify::ClassifyOptions {
                 taxonomy,
                 model,
@@ -840,7 +828,6 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = organize::OrganizeOptions {
                 taxonomy,
                 model,
@@ -918,7 +905,6 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = cluster::ClusterOptions {
                 model,
                 k,
@@ -965,7 +951,6 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = embed::EmbedOptions {
                 model,
                 model_dir: model_base,

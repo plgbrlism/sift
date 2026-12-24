@@ -41,10 +41,6 @@ jobs:
         with:
           key: native-crt-md-v1
 
-      - name: license check
-        if: runner.os == 'Linux'
-        run: python3 scripts/check_licenses.py --check
-
       # ort-sys (ONNX Runtime) pulls openssl-sys on Linux
       - name: install Linux build deps
         if: runner.os == 'Linux'

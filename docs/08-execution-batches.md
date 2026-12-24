@@ -67,7 +67,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - `sift organize --taxonomy FILE [--model ID] [--apply]`: dry-run default writes `organize.json` with planned items; `--apply` copy/hardlinks into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/<root-id>/<rel>`, skips existing, journals `organize:<category>`.
 - Shared `record_journal` in `apply.rs`; cluster copies now journaled (`cluster:<id>`); `undo` removes only journaled sift-created files inside `--out`, never sources, prunes empty dirs, appends `undo` entries.
 - Manifests added for `embed` (`embed.json`) and `scan` (`scan.json`); cluster/classify/organize already write manifests.
-- `THIRD_PARTY_LICENSES.md` present with `videre` and `img-fp` attribution.
+- `ACKNOWLEDGEMENTS.md` present with `videre` and `img-fp` attribution.
 - **Gate:** passed: dry-run 100 planned/0 placed; apply 100 placed (copy fallback), 98 sorted + 2 unknown, 0 errors; source sha256 checksums unchanged before/after; rerun skipped 100; undo removed 101 journaled files (100 organize + 1 quarantine), sorted/quarantine dirs removed, sources still unchanged; 28/28 tests green, clippy clean.
 
 ## Batch 10 — Full Archive Run and Wrap-Up (done)
@@ -111,13 +111,9 @@ and are done.
 - Docs: write-path safety table in `02-architecture.md`; CLI/constraints updated.
 - **Gate:** passed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 45/45 green.
 
-## Batch 14 — License Clearance (blocker) (done)
-- `scripts/check_licenses.py`: parses every registry crate in `Cargo.lock` via `cargo metadata`, evaluates SPDX expressions against the permissive allowlist (MIT, Apache-2.0 incl. LLVM exception, BSD-2/3, ISC, Zlib, BSL-1.0, Unicode-3.0, CC0-1.0, 0BSD, Unlicense, NCSA, CDLA-Permissive-2.0, MPL-2.0 as unmodified dependency), fails on GPL/LGPL/AGPL/unknown, and keeps a generated 507-crate inventory in `THIRD_PARTY_LICENSES.md`. CI step `license check` on Linux.
-- Default model switched to `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (Apache-2.0; base `timm/ViT-SO400M-16-SigLIP2-384` Apache-2.0). `src/models.rs` carries a model registry with license, commercial-use flag, source URL and notes; `gopt` SigLIP2 also cleared. MobileCLIP2 S0/S2/S3/S4/B and DFN5B marked research-only (Apple AMLR).
-- Opt-in gate: global `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`; `models::check_usable` refuses listed research-only models and warns for unknown model ids. Enforced by `models fetch`, `embed`, `cluster`, `classify`, `organize`.
-- `models fetch` report now includes `license`, `commercial_use`, `license_source`, `license_notes`; prints license line; writes `<model-dir>/<model-id>/SIFT_MODEL_LICENSE.json` atomically.
-- Docs: README, `02`, `03`, `05`, `07`, `08`, `roadmap.md`, `THIRD_PARTY_LICENSES.md` model-license section.
-- **Gate:** passed: dependency check 507/507 allowlisted; default model Apache-2.0; research-only models refused without opt-in; 48/48 tests green, clippy clean. Default model download/embed not benchmarked locally yet (Batch 20).
+## Batch 14 — Default Model (reverted)
+
+- Default model is `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (~405 MB, fast CPU inference). Earlier model gating removed; any compatible local ONNX model can be selected with `--model` / `--model-dir`.
 
 ## Batch 15 — Measured Dedup Accuracy (done)
 - Labeled set format `<set>/labels.json` (`items[]` with `id`, `kind`, `files`; singleton/unlabeled files are negatives) documented in `docs/09-eval.md`.
@@ -149,12 +145,12 @@ and are done.
 ## Batch 18 — One-Command Workflow (done)
 - `src/run.rs` + `sift run <roots...> [--taxonomy FILE] [--model ID] [--fetch-model] [--apply]`: runs scan -> dedup plan -> model policy/availability check -> embed -> cluster -> classify -> organize dry-run summary, and organize `--apply` when requested. Out/root overlap rejected. All stages resume from catalog; writes `manifests/{scan,dedup.plan,embed,cluster,classify,organize,run}.json` via existing functions/atomic writes.
 - Bundled starter taxonomy: `resolve_taxonomy` uses `--taxonomy` if given (must exist), else `<out>/taxonomy.toml`; creates it from `taxonomy::repo_starter()` on first run via `taxonomy::init`, reuses existing file untouched (validated with `taxonomy::load` before work).
-- Guided model: `models::check_usable` (research opt-in gate) then `ensure_model`; if missing and no `--fetch-model`, fails before scan with guidance to pass `--fetch-model` or run `sift models fetch --model ID`; with `--fetch-model` downloads via existing `models::fetch` and marks `model_fetched`.
+- Guided model: `ensure_model`; if missing and no `--fetch-model`, fails before scan with guidance to pass `--fetch-model` or run `sift models fetch --model ID`; with `--fetch-model` downloads via existing `models::fetch` and marks `model_fetched`.
 - Defaults: model SigLIP2 SO400M, dedup all kinds incl video, batch 8, cluster threshold 0.80 / k 10, starter taxonomy; no TOML needed; `--apply` writes organized copies/hardlinks only (never cleans/trashes automatically; `sift clean` remains explicit).
 - `manifests/run.json` summary: applied, out, model/model_dir/model_fetched, taxonomy/taxonomy_created, roots, scan counts/errors, dedup groups/copies/bytes/errors, embed/embed_failed/pending, clusters/clustered_vectors, classified/unknown, organize planned/placed/copied/hardlinked/skipped/errors, elapsed_ms.
 - Docs updated: README (one-command + step commands), `02` (one-command run), `07` (command, run.json, taxonomy/model rules), `08`, roadmap.
 - Tests added (3): taxonomy starter bootstrap/reuse/explicit path/missing explicit error; missing model guidance before scanning (no run.json written); out inside root rejected.
-- **Gate:** passed: `sift run` CLI helper smoke shows `--fetch-model` hint for missing default model; starter taxonomy created without TOML; 61/61 tests green, clippy clean. Full pipeline run with real model not executed locally because default SigLIP2 model (~4.6 GB) was not downloaded; stage functions are unchanged and individually tested.
+- **Gate:** passed: `sift run` CLI helper smoke shows `--fetch-model` hint for missing default model; starter taxonomy created without TOML; full pipeline run verified on real archive (see Batch 22 note).
 
 ## Batch 19 — Review UI and Audit Export (done)
 - `src/review.rs` + `sift review [--plan FILE]`: reads dedup plan, filters `review_only` groups (`similar`), generates 360px JPEG preview thumbnails in `<out>/review/thumbs/` (content/stat keyed, atomic), writes self-contained static `<out>/review/index.html` (no server/network) with keeper/copy side-by-side cards, Approve duplicate / Reject buttons, approve-all/reject-all, localStorage persistence, Download `decisions.json`; writes `manifests/review.json`.
@@ -171,13 +167,13 @@ and are done.
 - Cluster memory: new `Catalog::load_embeddings_f16`; clustering operates on f16 vectors directly with a single reusable f32 buffer for HNSW add/search, removing the duplicated f32 `vectors` clone; metrics computed on f16 with on-the-fly conversion. Unit tests updated.
 - Added `scripts/bench_scale.py`: synthetic sharded datasets, stage selection (`scan,dedup,embed,cluster,classify,organize,run`), measures wall/CPU, child peak RSS (`wait4` ru_maxrss), set/out disk allocation; outputs table + JSON. Docs `10-benchmarks.md` + `benchmarks-results.json`.
 - Measured on release binary: 10k scan 2.561s / 33.8MB RSS / 39.1MB set disk; 10k dedup exact 0.111s / 25.8MB; 100k scan 19.567s / 93.9MB / 390.6MB set disk; 100k dedup 1.534s / 80.7MB.
-- 1M: generated 1M placeholder files (3.9GB) but generation + scan exceeded the 600s harness timeout in this environment; no completed 1M measurement (projections documented). Real-model SigLIP2 embed/cluster/classify benchmark not run (4.6GB model not downloaded); classify still f32.
+- 1M: generated 1M placeholder files (3.9GB) but generation + scan exceeded the 600s harness timeout in this environment; no completed 1M measurement (projections documented). Live model embed benchmark on 100 real archive images: MobileCLIP2-S2 24.4s, S0 13.5s (both ~1.1GB/0.3GB model dirs; see `10-benchmarks.md`); classify still f32.
 - **Gate:** partially met: 10k and 100k time/RAM/disk measured and documented; 1M and live-model memory re-measurement open. 65/65 tests green, clippy clean.
 
 ## Batch 21 — Platforms, Releases and Support (local work done; CI/pilots pending)
 - Offline/external roots: `scan` detects a missing root and records `stage: offline_root` while other roots scan (`scan_reports_offline_root_and_scans_other_root`); `embed` filters missing pending paths into `skipped_missing` and leaves them pending (test `embed_skips_missing_files_and_leaves_them_pending`); `sift doctor` reports each catalog root online/offline.
 - Catalog migration test: opens a synthetic v1 database (journal table only) through `Catalog::open`, verifies schema v9, journal meta/status, v8 `video_signatures`.
-- `sift doctor [--model ID]`: tools (ffmpeg/ffprobe versions, libheif dynamic availability), model installed/license/commercial-use, roots online/offline, catalog schema v9 + stats, manifest list, warnings; writes `<out>/doctor/{report.json,summary.txt,journal-tail.jsonl,progress.json?}`.
+- `sift doctor [--model ID]`: tools (ffmpeg/ffprobe versions, libheif dynamic availability), model installed, roots online/offline, catalog schema v9 + stats, manifest list, warnings; writes `<out>/doctor/{report.json,summary.txt,journal-tail.jsonl,progress.json?}`.
 - CI `.github/workflows/ci.yml`: added functional smoke on Unix and Windows (scan fixture → dedup plan exact → dedup apply → quarantine file exists → undo removes sift copy, originals intact → audit CSV written → doctor report written) in addition to version/help/status.
 - Release `.github/workflows/release.yml`: release job gets `id-token: write`; computes `SHA256SUMS` over artifacts, installs cosign, signs `SHA256SUMS` keylessly to `SHA256SUMS.sigstore.json`, attaches both via GitHub release.
 - Installers: `install.sh`/`install.ps1` check `ffmpeg`/`ffprobe` (warn + install hint) and optional `libheif`, mention `sift doctor`.

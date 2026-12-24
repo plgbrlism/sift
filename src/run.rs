@@ -55,7 +55,6 @@ pub struct RunOptions {
     pub model: String,
     pub model_dir: PathBuf,
     pub taxonomy: Option<PathBuf>,
-    pub allow_research_model: bool,
     pub fetch_model: bool,
     pub apply: bool,
 }
@@ -85,22 +84,16 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         bail!("run needs at least one scan root");
     }
     fsutil::ensure_out_outside_roots(&opts.out, &opts.roots)?;
-    models::check_usable(&opts.model, opts.allow_research_model)?;
 
     let mut model_fetched = false;
     if let Err(check) = models::ensure_model(&opts.model_dir, &opts.model) {
         if !opts.fetch_model {
             bail!(
-                "{check:#}\nre-run with --fetch-model to download it now (default SigLIP2 SO400M is ~4.6 GB), or run `sift models fetch --model {}` first",
+                "{check:#}\nre-run with --fetch-model to download it now (default MobileCLIP2-S2 is ~405 MB), or run `sift models fetch --model {}` first",
                 opts.model
             );
         }
-        models::fetch(
-            &opts.model_dir,
-            &opts.model,
-            opts.allow_research_model,
-            progress,
-        )?;
+        models::fetch(&opts.model_dir, &opts.model, progress)?;
         model_fetched = true;
     }
 
@@ -310,7 +303,6 @@ mod tests {
             model: models::default_model.to_string(),
             model_dir: dir.join("models"),
             taxonomy: None,
-            allow_research_model: false,
             fetch_model: false,
             apply: false,
         };
@@ -336,7 +328,6 @@ mod tests {
             model: models::default_model.to_string(),
             model_dir: dir.join("models"),
             taxonomy: None,
-            allow_research_model: false,
             fetch_model: false,
             apply: false,
         };

@@ -6,7 +6,6 @@ authors = ["sift contributors"]
 description = "Local zero-token photo and video sorter: dedup, embed, cluster, classify, organize"
 repository = "https://github.com/plgbrlism/sift"
 readme = "README.md"
-license = "Apache-2.0"
 categories = ["command-line-utilities", "multimedia::images"]
 keywords = ["cli", "photos", "dedup", "embeddings", "hnsw"]
 exclude = ["source/**", ".github/**", "dist/**"]

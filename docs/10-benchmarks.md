@@ -38,6 +38,9 @@ python3 scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup \
   embedding inference, or near-duplicate signatures.
 - To include model stages pass `--stages scan,dedup,embed,cluster,classify,organize`
   or `--stages run` with a downloaded model and real media.
+- Benchmarking default vs faster research models on 100 real archive images
+  (`embed --model ...`): MobileCLIP2-S2 24.373s (0.244s/image), MobileCLIP2-S0
+  13.494s (0.135s/image, ~1.8x faster but lower quality).
 - Results saved: `docs/benchmarks-results.json` (10k/100k rows below).
 
 ## Measured Results
@@ -72,10 +75,19 @@ on a filesystem optimized for many small files (or larger timeout / more
 sharded directories), and add real-media embed/cluster/classify rows once the
 default SigLIP2 model (~4.6 GB) is downloaded.
 
+## Live Model Measurements (Batch 20 follow-up)
+
+- Fetched `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (404,816,488 bytes) and
+  `RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX` (305,503,819 bytes).
+- 100-image sample from real archive (`google-photos-backup`, release binary,
+  default batch 4, 1024px cap): S2 24.373s / 100 embedded / 0 failed;
+  S0 13.494s / 100 embedded / 0 failed. Default remains S2 for quality; S0 is
+  available via `--model RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`.
+
 ## Earlier Full-Pipeline Measurements (pre-Batch-20, historical)
 
-From Batch 10 (real 10,136-file / 38 GB archive, old MobileCLIP2 default):
+From Batch 10 (real 10,136-file / 38 GB archive, MobileCLIP2-S2 default):
 scan 1m32s; dedup plan 6m45s; embed 41m40s wall with **peak RSS 8.69 GB**;
-cluster 4.6 s; classify 1.7 s; organize 1.37 s. The 8.69 GB embed peak is what
-Batch 20 memory bounds target; it has not been re-measured because the new
-default model was not downloaded locally.
+cluster 4.6 s; classify 1.7 s; organize 1.37 s. Batch 20 added memory bounds
+(decode cap, batch 4, f16 cluster); a fresh full-archive run is in progress for
+updated numbers.

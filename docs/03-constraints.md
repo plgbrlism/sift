@@ -23,7 +23,7 @@
 
 ## Engineering Constraints
 - **Zero network in normal runs:** Model download happens only through an explicit `sift models fetch` command. After that, no network requests.
-- **CPU-first inference:** Default model is `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (SigLIP2 SO400M, Apache-2.0, ~4.6 GB download) via `open_clip_inference`; this is the commercially cleared default. MobileCLIP2 (`apple-amlr`, research-only) remains available only with explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`. Size/latency tradeoff for the new default is a Batch 20 benchmark item.
+- **CPU-first inference:** Default model is `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (MobileCLIP2-S2, ~405 MB) via `open_clip_inference`; MobileCLIP2-S0 is the lighter/faster option, S3 the heavier option via `--model`.
 - **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Embed decode is bounded (default `--batch-size 4`, 2 decode workers, decoded images capped at 1024px on the long side before batching, video frames at model size), ONNX Runtime memory pattern disabled, and clustering holds embeddings once in f16 without copying. Measure with `scripts/bench_scale.py`; results in `10-benchmarks.md`.
 - **Resumability:** Every long command resumes from the catalog. Re-running skips unchanged files by size + mtime and cached content hashes.
 - **Determinism:** Same inputs produce same JSON ordering (sorted by path or group key).
@@ -36,13 +36,6 @@
 - Quarantine mirrors relative paths under `_quarantine/<kind>/<root-id>/`.
 - Apply writes a durable intent journal (`synchronous=FULL`) before placing; clean writes intent before the trash move; undo only removes/restores files whose content still matches the journaled hash and never overwrites an occupied destination.
 - Output root must not overlap any scan root.
-
-## Licensing
-- Project license: Apache-2.0.
-- Dependencies: permissive allowlist gated by `scripts/check_licenses.py` in CI; inventory in `THIRD_PARTY_LICENSES.md`. Default model Apache-2.0; Apple AMLR MobileCLIP2 weights are research-only opt-in.
-- Permissive upstream code (MIT, Apache-2.0) may be copied with attribution.
-- `rupphash` is GPL-3.0-only AND Apache-2.0: algorithm reference only, no code copied.
-- Maintain `THIRD_PARTY_LICENSES` with repo, commit, license, and copied file list.
 
 ## Interface
 - Headless CLI and JSON output only. No TUI, no web dashboard.

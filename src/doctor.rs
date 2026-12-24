@@ -36,8 +36,6 @@ pub struct DoctorReport {
     pub model: String,
     pub model_dir: String,
     pub model_installed: bool,
-    pub model_license: String,
-    pub model_commercial_use: Option<bool>,
     pub tools: Vec<ToolCheck>,
     pub roots: Vec<RootCheck>,
     pub stats: crate::catalog::Stats,
@@ -97,11 +95,6 @@ pub fn diagnose(
 
     let dir = models::model_dir(model_dir_base, model);
     let installed = open_clip_inference::model_manager::verify_model_dir(&dir).is_ok();
-    let info = models::info(model);
-    let model_license = info
-        .map(|m| m.license.to_string())
-        .unwrap_or_else(|| "unknown".into());
-    let model_commercial_use = info.map(|m| m.commercial_use);
 
     let mut warnings = Vec::new();
     let mut roots = Vec::new();
@@ -138,11 +131,6 @@ pub fn diagnose(
             dir.display()
         ));
     }
-    if matches!(model_commercial_use, Some(false)) {
-        warnings.push(format!(
-            "model {model} is {model_license} (research only; do not use commercially)"
-        ));
-    }
 
     let manifest_names = [
         "scan.json",
@@ -175,8 +163,6 @@ pub fn diagnose(
         model: model.into(),
         model_dir: dir.to_string_lossy().into_owned(),
         model_installed: installed,
-        model_license,
-        model_commercial_use,
         tools,
         roots,
         stats,
@@ -198,7 +184,7 @@ pub fn diagnose(
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nout: {}\ncatalog: {} (schema v{})\nmodel: {} [{}]\n  dir: {} installed: {}\n",
+        "sift {} ({}/{})\nout: {}\ncatalog: {} (schema v{})\nmodel: {}\n  dir: {} installed: {}\n",
         r.version,
         r.os,
         r.arch,
@@ -206,7 +192,6 @@ fn summary_text(r: &DoctorReport) -> String {
         r.catalog,
         r.catalog_schema,
         r.model,
-        r.model_license,
         r.model_dir,
         r.model_installed
     ));

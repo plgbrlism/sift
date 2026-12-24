@@ -51,7 +51,7 @@ One command runs the whole workflow with the bundled starter taxonomy (no TOML n
 ```bash
 sift run ~/Pictures/archive                 # scan, dedup plan, embed, cluster, classify, organize dry-run summary
 sift run ~/Pictures/archive --apply         # also write sorted/ copies/hardlinks
-sift run ~/Pictures/archive --fetch-model --apply   # download default model first (~4.6 GB) if missing
+sift run ~/Pictures/archive --fetch-model --apply   # download default model first (~405 MB) if missing
 sift run ~/Pictures/archive --taxonomy ~/taxonomy.toml   # use your own taxonomy
 ```
 
@@ -63,7 +63,7 @@ sift dedup plan
 sift dedup apply
 sift clean                         # dry-run: verified duplicate copies to trash
 sift clean --apply                 # move them to OS trash/recycle
-sift models fetch                  # one-time download (SigLIP2 SO400M, ~4.6 GB, Apache-2.0); no network after this
+sift models fetch                  # one-time download (MobileCLIP2-S2, ~405 MB); no network after this
 sift embed
 sift cluster
 sift taxonomy init --file ~/taxonomy.toml
@@ -75,10 +75,10 @@ sift audit --format html                           # CSV or HTML audit report (j
 sift undo                                          # remove sift-created copies; restore cleaned files
 ```
 
-Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`, `--allow-research-model`.
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`.
 
 ## Support and Troubleshooting
-Run `sift doctor` to check tools (`ffmpeg`, `ffprobe`, `libheif`), model availability/license, roots (online/offline), catalog schema and manifests. It writes a support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, last journal lines, progress snapshot). Attach that bundle to a GitHub issue using the bug report template. Installers check for `ffmpeg`/`ffprobe` (required for video) and `libheif` (optional for HEIC/HEIF/AVIF).
+Run `sift doctor` to check tools (`ffmpeg`, `ffprobe`, `libheif`), model availability, roots (online/offline), catalog schema and manifests. It writes a support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, last journal lines, progress snapshot). Attach that bundle to a GitHub issue using the bug report template. Installers check for `ffmpeg`/`ffprobe` (required for video) and `libheif` (optional for HEIC/HEIF/AVIF).
 
 External/network drives: if a scan root is offline it is reported with stage `offline_root` while other roots continue; `embed` skips files missing from offline roots and leaves them pending, so a later run resumes after reconnecting. `sift doctor` lists offline roots. Release checksums are signed keylessly with Sigstore (`SHA256SUMS` + `SHA256SUMS.sigstore.json`); verify with `cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp 'https://github.com/plgbrlism/sift/.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
 
@@ -87,8 +87,7 @@ External/network drives: if a scan root is offline it is reported with stage `of
 - **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification; video near-duplicates (`video`) via cached 256px keyframe dHash + luma confirmation. HEIC/HEIF/AVIF via dynamically loaded system `libheif`; video needs `ffmpeg`/`ffprobe`.
 - **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
 - **Clean:** dry-run by default; `--apply` re-verifies catalog and content hashes, requires keeper intact, then moves applied duplicate copies to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS). Journaled intent first; crash rollback; `sift undo` restores.
-- **Embed:** local ONNX `SigLIP2 SO400M` (`RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX`, Apache-2.0, default) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Bounded memory: default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern off. Research-only models such as MobileCLIP2 (Apple AMLR) require explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`.
-- **Licenses:** default model is cleared for commercial use; dependency inventory and gate live in `THIRD_PARTY_LICENSES.md` / `scripts/check_licenses.py`.
+- **Embed:** local ONNX `MobileCLIP2-S2` (`RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`, default; S0 optional faster, S3 optional larger) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Bounded memory: default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern off.
 - **Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
 - **Classify:** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max.
 - **Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies and review-approved similar copies (reads `manifests/review.decisions.json` if present); journaled.
@@ -120,10 +119,10 @@ Legacy archives with models at `<out>/.sift/models` keep using that location; ne
 - Cross-platform design (Linux, macOS arm64, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
 
 ## Docs
-Scope, architecture, constraints, phase details, CLI/config, references, and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `THIRD_PARTY_LICENSES.md`.
+Scope, architecture, constraints, phase details, CLI/config, references, and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `ACKNOWLEDGEMENTS.md`.
 
 ## Upstream Inspiration & Base Repos
-Selected permissive code adapted with attribution:
+Selected upstream code adapted with attribution:
 - [`aegea-dev/videre`](https://github.com/aegea-dev/videre) — Apache-2.0: decode/dHash/luma signature, dedup constants, Takeout creation names.
 - [`Danielnara24/img-fp`](https://github.com/Danielnara24/img-fp) — MIT/Apache-2.0: dynamic `libheif` loader.
-- Reference: `MasuRii/RustDupe`, `LowLevelLogic/synology-dedup-photos`, `qarmin/czkawka`, `RuurdBijlsma/open-clip-inference-rs`, `Danielnara24/vid-fp`, `viyh/hoshihash`, `Anush008/fastembed-rs`, `Safari77/rupphash` (algorithm reference only, GPL not copied).
+- Reference: `MasuRii/RustDupe`, `LowLevelLogic/synology-dedup-photos`, `qarmin/czkawka`, `RuurdBijlsma/open-clip-inference-rs`, `Danielnara24/vid-fp`, `viyh/hoshihash`, `Anush008/fastembed-rs`, `Safari77/rupphash` (algorithm reference only).

@@ -7,10 +7,10 @@ This directory defines the scope, constraints, and technical direction for **sif
 ## Reading Order
 1. `01-scope.md` — Problem statement, goals, in/out of scope, success criteria.
 2. `02-architecture.md` — Pipeline, catalog, output layout, code reuse.
-3. `03-constraints.md` — Hardware, scale, safety, licensing, platform constraints.
+3. `03-constraints.md` — Hardware, scale, safety, platform constraints.
 4. `04-phase1-dedup.md` — Exact and perceptual deduplication.
 5. `05-phase2-semantic.md` — Keyframes, local embeddings, indexing, clustering, taxonomy classification.
-6. `06-references.md` — Upstream repositories, licenses, and reuse boundaries.
+6. `06-references.md` — Upstream repositories and reuse boundaries.
 7. `07-cli-and-config.md` — CLI contract, JSON output, taxonomy config.
 8. `08-execution-batches.md` — Batch-by-batch implementation and verification plan.
 9. `WORKLOG.md` — Running record of completed work and decisions.
