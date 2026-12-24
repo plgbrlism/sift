@@ -73,11 +73,16 @@ Config comes from a user-provided TOML file (`--taxonomy`). No hard-coded catego
 Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`; it is not embedded in the binary.
 
 ## 7. Organize / Output
-- `sift organize` copies or hardlinks unique media into:
-  - `sorted/<category>/<relative path>` for accepted classifications.
-  - `_review/unknown/...` for low-confidence items.
-- Originals stay untouched. A journal allows undoing created entries.
-- Default behavior is copy/hardlink; move requires an explicit later flag.
+- `sift organize --taxonomy <FILE> [--model ID] [--apply]`:
+  - Default is dry-run: computes items and writes `manifests/organize.json` (`applied: false`), creates no files, no journal entries.
+  - `--apply` copies/hardlinks classified media into:
+    - `sorted/<output>/<root-id>/<relative path>` for accepted categories (`output` from taxonomy, default category name).
+    - `_review/unknown/<root-id>/<relative path>` for `unknown`.
+  - Existing destinations are skipped (`skipped_exists`); originals stay untouched; hardlink first, atomic copy fallback.
+  - Every placed file is journaled (`organize:<category>`) in catalog `journal` and `manifests/journal.jsonl`.
+  - Manifest `manifests/organize.json` includes `applied`, counts, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`), errors.
+- `sift undo` removes only files sift created (journaled `quarantine:*`, `organize:*`, `cluster:*` entries), verifying each path is inside `--out` and not the original source; removes empty parent dirs; appends `undo` journal entries. Originals are never touched.
+- `embed`, `cluster`, `classify`, `organize`, `scan` write their manifests under `<out>/manifests/`.
 
 ## CLI Sketch
 ```bash

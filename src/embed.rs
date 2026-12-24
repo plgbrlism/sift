@@ -38,8 +38,21 @@ pub struct EmbedOptions {
     pub model: String,
     pub model_dir: PathBuf,
     pub frames_dir: PathBuf,
+    pub out: PathBuf,
     pub limit: Option<usize>,
     pub batch_size: usize,
+}
+
+fn write_manifest(out: &Path, report: &EmbedReport) -> Result<()> {
+    let manifest = out.join("manifests").join("embed.json");
+    if let Some(parent) = manifest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &manifest,
+        format!("{}\n", serde_json::to_string_pretty(report)?),
+    )?;
+    Ok(())
 }
 
 struct FrameImage {
@@ -199,6 +212,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
     };
     if selected.is_empty() {
         report.elapsed_ms = start.elapsed().as_millis();
+        write_manifest(&opts.out, &report)?;
         return Ok(report);
     }
 
@@ -297,6 +311,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
         report.batches += 1;
     }
     report.elapsed_ms = start.elapsed().as_millis();
+    write_manifest(&opts.out, &report)?;
     Ok(report)
 }
 

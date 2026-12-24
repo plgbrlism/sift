@@ -113,11 +113,38 @@ fn append_jsonl(path: &Path, line: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_journal(
+    cat: &mut Catalog,
+    out: &Path,
+    op: &str,
+    kind: &str,
+    src: &str,
+    dst: &str,
+    hash: &str,
+    status: &str,
+) -> Result<()> {
+    let journal_path = out.join("manifests").join("journal.jsonl");
+    cat.append_journal(op, src, dst, Some(hash), status)?;
+    append_jsonl(
+        &journal_path,
+        &JournalLine {
+            ts: now_secs(),
+            op: op.to_string(),
+            kind,
+            src,
+            dst,
+            hash,
+            status,
+        },
+    )?;
+    Ok(())
+}
+
 pub fn apply(cat: &mut Catalog, plan: &Plan, out: &Path) -> Result<ApplyReport> {
     let roots = cat.roots()?;
     let manifest_dir = out.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
-    let journal_path = manifest_dir.join("journal.jsonl");
 
     let mut report = ApplyReport::default();
     for group in &plan.groups {
@@ -201,18 +228,15 @@ pub fn apply(cat: &mut Catalog, plan: &Plan, out: &Path) -> Result<ApplyReport> 
                     report.placed += 1;
                     report.bytes += copy.size;
                     let op = format!("quarantine:{}", group.kind);
-                    cat.append_journal(&op, &copy.path, &dst_str, Some(&group.hash), "ok")?;
-                    append_jsonl(
-                        &journal_path,
-                        &JournalLine {
-                            ts: now_secs(),
-                            op,
-                            kind: &group.kind,
-                            src: &copy.path,
-                            dst: &dst_str,
-                            hash: &group.hash,
-                            status: "ok",
-                        },
+                    record_journal(
+                        cat,
+                        out,
+                        &op,
+                        &group.kind,
+                        &copy.path,
+                        &dst_str,
+                        &group.hash,
+                        "ok",
                     )?;
                     report.items.push(Item {
                         kind: group.kind.clone(),

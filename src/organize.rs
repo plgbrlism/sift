@@ -1,0 +1,208 @@
+use anyhow::{Context, Result, bail};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use crate::apply::{locate, place, record_journal};
+use crate::catalog::Catalog;
+use crate::taxonomy;
+
+#[derive(Debug, Serialize)]
+pub struct OrganizeError {
+    pub path: String,
+    pub stage: String,
+    pub error: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrganizeItem {
+    pub hash: String,
+    pub category: String,
+    pub output: String,
+    pub src: String,
+    pub dst: String,
+    pub action: String,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrganizeReport {
+    pub taxonomy: String,
+    pub taxonomy_hash: String,
+    pub model: String,
+    pub applied: bool,
+    pub classified_hashes: usize,
+    pub unknown_hashes: usize,
+    pub planned_files: usize,
+    pub placed: usize,
+    pub copied: usize,
+    pub hardlinked: usize,
+    pub skipped: usize,
+    pub errors: Vec<OrganizeError>,
+    pub items: Vec<OrganizeItem>,
+    pub elapsed_ms: u128,
+}
+
+pub struct OrganizeOptions {
+    pub taxonomy: PathBuf,
+    pub model: String,
+    pub out: PathBuf,
+    pub apply: bool,
+}
+
+pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeReport> {
+    let start = Instant::now();
+    let tax = taxonomy::load(&opts.taxonomy)?;
+    let classifications = cat.load_classifications(&tax.hash, &opts.model)?;
+    if classifications.is_empty() {
+        bail!(
+            "no classifications for taxonomy {} and model {}; run `sift classify --taxonomy {}` first",
+            opts.taxonomy.display(),
+            opts.model,
+            opts.taxonomy.display()
+        );
+    }
+    let paths = cat.paths_by_hash()?;
+    let roots = cat.roots()?;
+    let mut report = OrganizeReport {
+        taxonomy: opts.taxonomy.to_string_lossy().into_owned(),
+        taxonomy_hash: tax.hash.clone(),
+        model: opts.model.clone(),
+        applied: opts.apply,
+        classified_hashes: classifications.len(),
+        unknown_hashes: 0,
+        planned_files: 0,
+        placed: 0,
+        copied: 0,
+        hardlinked: 0,
+        skipped: 0,
+        errors: Vec::new(),
+        items: Vec::new(),
+        elapsed_ms: 0,
+    };
+
+    for (hash, category, _score, _margin, _source) in &classifications {
+        let is_unknown = category == "unknown";
+        let (output, dest_base) = if is_unknown {
+            report.unknown_hashes += 1;
+            (
+                "unknown".to_string(),
+                opts.out.join("_review").join("unknown"),
+            )
+        } else {
+            let Some(cat_cfg) = tax.categories.iter().find(|c| &c.name == category) else {
+                report.errors.push(OrganizeError {
+                    path: hash.clone(),
+                    stage: "category".into(),
+                    error: format!("category {category:?} not found in taxonomy"),
+                });
+                continue;
+            };
+            (
+                cat_cfg.output.clone(),
+                opts.out.join("sorted").join(&cat_cfg.output),
+            )
+        };
+        let Some(hash_paths) = paths.get(hash) else {
+            report.errors.push(OrganizeError {
+                path: hash.clone(),
+                stage: "paths".into(),
+                error: "no file paths for hash".into(),
+            });
+            continue;
+        };
+        for src_path in hash_paths {
+            report.planned_files += 1;
+            let src = Path::new(src_path);
+            let Some((root_id, rel)) = locate(&roots, src_path) else {
+                report.errors.push(OrganizeError {
+                    path: src_path.clone(),
+                    stage: "root".into(),
+                    error: "no scan root matches this path".into(),
+                });
+                continue;
+            };
+            let dst = dest_base.join(root_id).join(&rel);
+            let dst_str = dst.to_string_lossy().into_owned();
+            if !src.exists() {
+                report.errors.push(OrganizeError {
+                    path: src_path.clone(),
+                    stage: "missing".into(),
+                    error: "source file not found".into(),
+                });
+                continue;
+            }
+            if dst.exists() {
+                report.skipped += 1;
+                report.items.push(OrganizeItem {
+                    hash: hash.clone(),
+                    category: category.clone(),
+                    output: output.clone(),
+                    src: src_path.clone(),
+                    dst: dst_str,
+                    action: "skipped".into(),
+                    status: "skipped_exists".into(),
+                });
+                continue;
+            }
+            if !opts.apply {
+                report.items.push(OrganizeItem {
+                    hash: hash.clone(),
+                    category: category.clone(),
+                    output: output.clone(),
+                    src: src_path.clone(),
+                    dst: dst_str,
+                    action: "planned".into(),
+                    status: "planned".into(),
+                });
+                continue;
+            }
+            match place(src, &dst) {
+                Ok(action) => {
+                    if action == "hardlinked" {
+                        report.hardlinked += 1;
+                    } else {
+                        report.copied += 1;
+                    }
+                    report.placed += 1;
+                    record_journal(
+                        cat,
+                        &opts.out,
+                        &format!("organize:{category}"),
+                        category,
+                        src_path,
+                        &dst_str,
+                        hash,
+                        "ok",
+                    )?;
+                    report.items.push(OrganizeItem {
+                        hash: hash.clone(),
+                        category: category.clone(),
+                        output: output.clone(),
+                        src: src_path.clone(),
+                        dst: dst_str,
+                        action: action.into(),
+                        status: "placed".into(),
+                    });
+                }
+                Err(e) => report.errors.push(OrganizeError {
+                    path: src_path.clone(),
+                    stage: "place".into(),
+                    error: format!("{e:#}"),
+                }),
+            }
+        }
+    }
+
+    report.elapsed_ms = start.elapsed().as_millis();
+    let manifest = opts.out.join("manifests").join("organize.json");
+    if let Some(parent) = manifest.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    fs::write(
+        &manifest,
+        format!("{}\n", serde_json::to_string_pretty(&report)?),
+    )?;
+    Ok(report)
+}

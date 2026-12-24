@@ -63,12 +63,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Schema v6 adds `text_embeddings`, `prototype_embeddings`; catalog helpers for embeddings/frames/text/prototype/classifications.
 - **Gate:** passed: starter taxonomy (6 categories, 12 prompts) classified 100 S2 images in 1.34 s, 0 errors, 2 unknown; rerun 0.007 s, pending 0, already 100, counts/items preserved. Examples+blended taxonomy (2 example images, 3 categories) classified 100 in 0.49 s, prototype cache reused across categories. Video frame-max path covered by unit test. 27/27 tests green, clippy clean.
 
-## Batch 9 — Organize, Journal, Undo, and Reports
-- `sift organize`: copy/hardlink into `sorted/<category>/` and `_review/unknown/`.
-- Manifests for embed/cluster/classify/organize; journal for every created entry.
-- Undo command that removes only entries created by sift (no originals touched).
-- `THIRD_PARTY_LICENSES` and attribution.
-- **Gate:** dry-run then apply on subset; verify source roots untouched byte-for-byte.
+## Batch 9 — Organize, Journal, Undo, and Reports (done)
+- `sift organize --taxonomy FILE [--model ID] [--apply]`: dry-run default writes `organize.json` with planned items; `--apply` copy/hardlinks into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/<root-id>/<rel>`, skips existing, journals `organize:<category>`.
+- Shared `record_journal` in `apply.rs`; cluster copies now journaled (`cluster:<id>`); `undo` removes only journaled sift-created files inside `--out`, never sources, prunes empty dirs, appends `undo` entries.
+- Manifests added for `embed` (`embed.json`) and `scan` (`scan.json`); cluster/classify/organize already write manifests.
+- `THIRD_PARTY_LICENSES.md` present with `videre` and `img-fp` attribution.
+- **Gate:** passed: dry-run 100 planned/0 placed; apply 100 placed (copy fallback), 98 sorted + 2 unknown, 0 errors; source sha256 checksums unchanged before/after; rerun skipped 100; undo removed 101 journaled files (100 organize + 1 quarantine), sorted/quarantine dirs removed, sources still unchanged; 28/28 tests green, clippy clean.
 
 ## Batch 10 — Full Archive Run and Wrap-Up
 - Run full pipeline on the local archive with checkpoints.

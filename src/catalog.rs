@@ -6,6 +6,14 @@ use crate::media::Kind;
 
 pub type ClassificationRow = (String, String, f32, f32, String);
 
+#[derive(Debug, Clone)]
+pub struct JournalEntry {
+    pub op: String,
+    pub src: String,
+    pub dst: String,
+    pub hash: String,
+}
+
 pub struct Catalog {
     conn: Connection,
 }
@@ -260,6 +268,26 @@ impl Catalog {
             params![op, src, dst, hash, status],
         )?;
         Ok(())
+    }
+
+    pub fn journal_entries(&self) -> Result<Vec<JournalEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
+             FROM journal WHERE status = 'ok' ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(JournalEntry {
+                op: r.get(0)?,
+                src: r.get(1)?,
+                dst: r.get(2)?,
+                hash: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn cached_files(&self) -> Result<std::collections::HashMap<String, CachedFile>> {

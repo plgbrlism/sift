@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
-use crate::apply::{locate, place};
+use crate::apply::{locate, place, record_journal};
 use crate::catalog::Catalog;
 
 #[derive(Debug, Serialize)]
@@ -296,9 +296,25 @@ pub fn cluster(cat: &mut Catalog, opts: &ClusterOptions) -> Result<ClusterReport
                     report.skipped += 1;
                     continue;
                 }
+                let dst_str = dst.to_string_lossy().into_owned();
                 match place(src, &dst) {
-                    Ok("hardlinked") => report.hardlinked += 1,
-                    Ok(_) => report.copied += 1,
+                    Ok(action) => {
+                        if action == "hardlinked" {
+                            report.hardlinked += 1;
+                        } else {
+                            report.copied += 1;
+                        }
+                        record_journal(
+                            cat,
+                            &opts.out,
+                            &format!("cluster:{id}"),
+                            "cluster",
+                            src_path,
+                            &dst_str,
+                            &m.hash,
+                            "ok",
+                        )?;
+                    }
                     Err(e) => report.errors.push(ClusterError {
                         path: src_path.clone(),
                         stage: "place".into(),

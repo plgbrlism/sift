@@ -19,7 +19,8 @@ sift models fetch [--model ID]    Download/verify model files into local model d
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
-sift organize                      Copy/hardlink classified media into sorted/
+sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
+sift undo                          Remove sift-created files from journal (quarantine/organize/cluster), never originals
 sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
 sift status                        Show catalog counts and pending work
 ```

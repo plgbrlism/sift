@@ -416,3 +416,46 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 8, then Batch 9: organize output into `sorted/<category>/` + `_review/unknown/`, journal/undo, attribution, final reports.
+
+---
+
+## 2026-12-24 — Batch 9: Organize, Journal, Undo, and Reports
+
+### Achieved
+- `src/apply.rs`: extracted shared `record_journal(cat, out, op, kind, src, dst, hash, status)` writing both catalog `journal` and `manifests/journal.jsonl`; apply uses it. `locate`/`place` already shared.
+- `src/cluster.rs`: every newly placed cluster copy now journaled (`cluster:<id>`, kind `cluster`, member hash).
+- `src/organize.rs`:
+  - `sift organize --taxonomy FILE [--model ID] [--apply]`; dry-run default writes `manifests/organize.json` (`applied: false`) with planned items, no files/journal.
+  - `--apply`: copies/hardlinks classified media to `sorted/<output>/<root-id>/<rel>` and `_review/unknown/<root-id>/<rel>`; skips existing; journals `organize:<category>`; manifest includes counts/items/errors.
+  - Unknown category count, category lookup from taxonomy, missing root/source/category errors non-fatal.
+- `src/undo.rs`:
+  - Reads catalog journal entries with status ok and ops `quarantine:*`, `organize:*`, `cluster:*` (newest first).
+  - Resolves dst, refuses paths outside canonical `--out`, refuses non-files and paths equal to source, removes file, prunes empty parent dirs up to out root, appends `undo` journal entries.
+  - Report `removed`, `skipped`, `errors`, `elapsed_ms`.
+- Catalog: `journal_entries()` returning `JournalEntry { op, src, dst, hash }`.
+- Manifests: `embed` now writes `manifests/embed.json` (including early no-pending return); `scan` writes `manifests/scan.json` with report+errors. Cluster/classify/organize already write manifests.
+- CLI: `organize` and `undo` commands; embed options carry `out`.
+- Tests: undo removes only sift-created copies, leaves originals, second undo skips; total 28 tests.
+- `THIRD_PARTY_LICENSES.md` verified present (`videre` Apache-2.0, `img-fp` MIT/Apache-2.0).
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 28/28 pass.
+- Gate on gate catalog (100 classified S2 images, starter taxonomy):
+  - Dry-run: `applied: false`, 100 classified hashes (2 unknown), 100 planned files, 0 placed, 0 errors.
+  - Source checksums: 100 unique source paths hashed with sha256 before apply.
+  - Apply: 100 placed (100 copied cross-device, 0 hardlinked), 0 skipped, 0 errors; 98 files under `sorted/`, 2 under `_review/unknown/`; journal `organize:*` rows = 100.
+  - `sha256sum -c` all 100 source files OK after apply.
+  - Rerun apply: 0 placed, 100 skipped, 0 errors.
+  - Undo: removed 101 journaled files (100 organize + 1 quarantine), 0 skipped, 0 errors; `sorted/` and `_quarantine/` removed; source checksums still OK; journal has 101 `undo` rows.
+  - Note: 40 cluster copies created in Batch 7 were before cluster journaling existed, so undo left them; new cluster runs journal copies.
+- `embed --limit 0` wrote `manifests/embed.json`; manifests directory contains classify/cluster/dedup.apply/dedup.plan/embed/journal/organize.
+
+### Decisions
+- Organize is dry-run by default; `--apply` required to write files/journal.
+- Output mirrors `<root-id>/<rel>` under category/unknown to avoid cross-root collisions.
+- Undo only removes journaled sift-created files inside `--out`; never deletes originals; empty dirs pruned.
+- Cluster journaling added now; old unjournaled cluster outputs are not undoable.
+- Scan manifest wraps `{report, errors}`; other manifests hold their report directly.
+
+### Next
+- Commit Batch 9, then Batch 10: full archive run with checkpoints, timings, failure counts, final docs/CLI help, sign-off.

@@ -7,9 +7,11 @@ mod embed;
 mod heif;
 mod media;
 mod models;
+mod organize;
 mod scan;
 mod signature;
 mod taxonomy;
+mod undo;
 mod video;
 
 use anyhow::{Context, Result};
@@ -87,6 +89,18 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
+    /// copy/hardlink classified media into sorted/<category>/ and _review/unknown/
+    Organize {
+        #[arg(long)]
+        taxonomy: PathBuf,
+        #[arg(long)]
+        model: Option<String>,
+        /// actually create files and journal entries; default is dry-run plan
+        #[arg(long)]
+        apply: bool,
+    },
+    /// remove files created by sift (journaled quarantine/organize/cluster copies)
+    Undo,
     /// build HNSW index and mutual-neighbor visual clusters
     Cluster {
         #[arg(long)]
@@ -203,6 +217,20 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Scan { roots } => {
             let (report, errors) = scan(&mut cat, &roots, cli.jobs)?;
+            let manifest = cli.out.join("manifests").join("scan.json");
+            if let Some(parent) = manifest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(
+                &manifest,
+                format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "report": &report,
+                        "errors": &errors
+                    }))?
+                ),
+            )?;
             let env = Envelope::new("scan", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -343,6 +371,70 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        Command::Organize {
+            taxonomy,
+            model,
+            apply,
+        } => {
+            let opts = organize::OrganizeOptions {
+                taxonomy,
+                model: model.unwrap_or_else(|| models::default_model.to_string()),
+                out: cli.out.clone(),
+                apply,
+            };
+            let report = organize::organize(&mut cat, &opts)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("organize", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{}: {} classified hashes ({} unknown), {} files planned, {} placed ({} copied, {} hardlinked), {} skipped, {} errors{}",
+                    r.model,
+                    r.classified_hashes,
+                    r.unknown_hashes,
+                    r.planned_files,
+                    r.placed,
+                    r.copied,
+                    r.hardlinked,
+                    r.skipped,
+                    r.errors.len(),
+                    if r.applied {
+                        ""
+                    } else {
+                        " [dry-run; pass --apply]"
+                    }
+                );
+            })?;
+        }
+        Command::Undo => {
+            let report = undo::undo(&mut cat, &cli.out)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("undo", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "removed {} sift-created files, {} skipped, {} errors in {} ms",
+                    r.removed,
+                    r.skipped,
+                    r.errors.len(),
+                    r.elapsed_ms
+                );
+            })?;
+        }
         Command::Cluster {
             model,
             threshold,
@@ -389,6 +481,7 @@ fn run(cli: Cli) -> Result<()> {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 model_dir: model_base,
                 frames_dir: cli.out.join(".sift").join("frames"),
+                out: cli.out.clone(),
                 limit,
                 batch_size,
             };
