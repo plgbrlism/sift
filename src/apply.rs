@@ -1,15 +1,19 @@
 #![allow(non_upper_case_globals)]
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
+use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
+
+static OP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize, Default)]
 pub struct ApplyError {
@@ -44,7 +48,8 @@ pub struct ApplyReport {
 #[derive(Serialize)]
 struct JournalLine<'a> {
     ts: u64,
-    op: String,
+    op_id: &'a str,
+    op: &'a str,
     kind: &'a str,
     src: &'a str,
     dst: &'a str,
@@ -67,26 +72,18 @@ pub(crate) fn locate<'a>(roots: &'a [(String, String)], src: &str) -> Option<(&'
     best.map(|(_, id, rel)| (id, rel))
 }
 
+/// Place copy/hardlink without ever replacing an existing destination.
 pub(crate) fn place(src: &Path, dst: &Path) -> Result<&'static str> {
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    fsutil::place_no_replace(src, dst)
+}
+
+pub(crate) fn resolve_journal_path(raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() {
+        p
+    } else {
+        std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p)
     }
-    if fs::hard_link(src, dst).is_ok() {
-        return Ok("hardlinked");
-    }
-    let file_name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = dst.with_file_name(format!(".{file_name}.sift-tmp-{}", std::process::id()));
-    let copy_res =
-        fs::copy(src, &tmp).with_context(|| format!("copy {} -> {}", src.display(), tmp.display()));
-    if let Err(e) = copy_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = fs::rename(&tmp, dst) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e).with_context(|| format!("rename to {}", dst.display()));
-    }
-    Ok("copied")
 }
 
 fn same_content(a: &Path, b: &Path) -> Result<bool> {
@@ -114,10 +111,35 @@ fn append_jsonl(path: &Path, line: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+fn new_op_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = OP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{nanos}-{seq}", std::process::id())
+}
+
+/// Durable intent row written and committed before any file is placed.
+pub(crate) fn journal_start(
+    cat: &mut Catalog,
+    op: &str,
+    src: &str,
+    dst: &str,
+    hash: &str,
+) -> Result<(i64, String)> {
+    let op_id = new_op_id();
+    let id = cat.insert_journal(&op_id, op, src, dst, hash, "intent")?;
+    Ok((id, op_id))
+}
+
+/// Mark the intent row ok/failed and append the audit line.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn record_journal(
+pub(crate) fn journal_finish(
     cat: &mut Catalog,
     out: &Path,
+    id: i64,
+    op_id: &str,
     op: &str,
     kind: &str,
     src: &str,
@@ -125,13 +147,14 @@ pub(crate) fn record_journal(
     hash: &str,
     status: &str,
 ) -> Result<()> {
+    cat.set_journal_status(id, status)?;
     let journal_path = out.join("manifests").join("journal.jsonl");
-    cat.append_journal(op, src, dst, Some(hash), status)?;
     append_jsonl(
         &journal_path,
         &JournalLine {
             ts: now_secs(),
-            op: op.to_string(),
+            op_id,
+            op,
             kind,
             src,
             dst,
@@ -140,6 +163,61 @@ pub(crate) fn record_journal(
         },
     )?;
     Ok(())
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ReconcileReport {
+    pub adopted: usize,
+    pub failed: usize,
+    pub tmp_removed: usize,
+    pub errors: Vec<String>,
+}
+
+/// Startup recovery: settle journal intents left by a crash and remove orphan
+/// temp files. Never deletes user files.
+pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
+    let mut report = ReconcileReport::default();
+    let out_canon = fsutil::resolve_existing(out);
+    for entry in cat.journal_intents()? {
+        if entry.dst.is_empty() {
+            cat.set_journal_status(entry.id, "failed")?;
+            report.failed += 1;
+            continue;
+        }
+        let resolved = resolve_journal_path(&entry.dst);
+        let canon = fsutil::resolve_existing(&resolved);
+        let mut ok = resolved.is_file() && canon.starts_with(&out_canon);
+        if ok && !entry.hash.is_empty() {
+            ok = hash_file(&resolved)
+                .map(|h| h == entry.hash)
+                .unwrap_or(false);
+        }
+        if ok {
+            cat.set_journal_status(entry.id, "ok")?;
+            report.adopted += 1;
+        } else {
+            cat.set_journal_status(entry.id, "failed")?;
+            report.failed += 1;
+        }
+    }
+    if out.is_dir() {
+        for item in walkdir::WalkDir::new(out).follow_links(false) {
+            let Ok(e) = item else {
+                continue;
+            };
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy();
+            if fsutil::is_tmp_name(&name) {
+                match fs::remove_file(e.path()) {
+                    Ok(()) => report.tmp_removed += 1,
+                    Err(err) => report.errors.push(format!("{}: {err}", e.path().display())),
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 pub fn apply(
@@ -232,6 +310,29 @@ pub fn apply(
                 continue;
             }
 
+            let content_hash = match hash_file(src) {
+                Ok(h) => h,
+                Err(e) => {
+                    report.errors.push(ApplyError {
+                        path: copy.path.clone(),
+                        stage: "hash".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
+            let op = format!("quarantine:{}", group.kind);
+            let (jid, op_id) = match journal_start(cat, &op, &copy.path, &dst_str, &content_hash) {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(ApplyError {
+                        path: copy.path.clone(),
+                        stage: "journal_intent".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
             match place(src, &dst) {
                 Ok(action) => {
                     if action == "hardlinked" {
@@ -241,17 +342,24 @@ pub fn apply(
                     }
                     report.placed += 1;
                     report.bytes += copy.size;
-                    let op = format!("quarantine:{}", group.kind);
-                    record_journal(
+                    if let Err(e) = journal_finish(
                         cat,
                         out,
+                        jid,
+                        &op_id,
                         &op,
                         &group.kind,
                         &copy.path,
                         &dst_str,
-                        &group.hash,
+                        &content_hash,
                         "ok",
-                    )?;
+                    ) {
+                        report.errors.push(ApplyError {
+                            path: copy.path.clone(),
+                            stage: "journal_finish".into(),
+                            error: format!("{e:#}"),
+                        });
+                    }
                     report.items.push(Item {
                         kind: group.kind.clone(),
                         src: copy.path.clone(),
@@ -261,20 +369,50 @@ pub fn apply(
                     });
                 }
                 Err(e) => {
+                    let _ = journal_finish(
+                        cat,
+                        out,
+                        jid,
+                        &op_id,
+                        &op,
+                        &group.kind,
+                        &copy.path,
+                        &dst_str,
+                        &content_hash,
+                        "failed",
+                    );
+                    let msg = format!("{e:#}");
+                    let conflict = msg.contains("destination exists");
+                    if conflict {
+                        report.conflicts += 1;
+                    }
                     report.errors.push(ApplyError {
                         path: copy.path.clone(),
-                        stage: "place".into(),
-                        error: format!("{e:#}"),
+                        stage: if conflict {
+                            "conflict".into()
+                        } else {
+                            "place".into()
+                        },
+                        error: msg,
                     });
+                    if conflict {
+                        report.items.push(Item {
+                            kind: group.kind.clone(),
+                            src: copy.path.clone(),
+                            dst: dst_str,
+                            action: "conflict".into(),
+                            status: "error".into(),
+                        });
+                    }
                 }
             }
         }
     }
 
     let manifest = manifest_dir.join("dedup.apply.json");
-    fs::write(
+    fsutil::atomic_write(
         &manifest,
-        format!("{}\n", serde_json::to_string_pretty(&report)?),
+        format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
 }
@@ -345,6 +483,121 @@ mod tests {
         assert_eq!(fs::read(&placed.dst).unwrap(), b"different");
         assert_eq!(fs::read(&copy_path).unwrap(), b"same-bytes");
 
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn journal_records_op_id_and_content_hash() {
+        let dir = tmpdir("journalhash");
+        let root = dir.join("root");
+        let out = dir.join("out");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.jpg"), b"same-bytes").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(root.join("b.jpg"), b"same-bytes").unwrap();
+        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let r = apply(&mut cat, &plan, &out, &pg).unwrap();
+        assert_eq!(r.placed, 1);
+        let entries = cat.journal_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].hash,
+            blake3::hash(b"same-bytes").to_hex().to_string()
+        );
+        assert!(!entries[0].op_id.is_empty());
+        let journal = fs::read_to_string(out.join("manifests").join("journal.jsonl")).unwrap();
+        assert!(journal.contains("\"op_id\""));
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reconcile_adopts_crashed_intent_and_removes_tmp() {
+        let dir = tmpdir("reconcile");
+        let root = dir.join("root");
+        let out = dir.join("out");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.jpg"), b"same-bytes").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(root.join("b.jpg"), b"same-bytes").unwrap();
+        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let r = apply(&mut cat, &plan, &out, &pg).unwrap();
+        let dst = r.items[0].dst.clone();
+        let hash = blake3::hash(b"same-bytes").to_hex().to_string();
+
+        // Simulate crash after place but before journal_finish: revert row to intent.
+        let id = cat.journal_entries().unwrap()[0].id;
+        cat.set_journal_status(id, "intent").unwrap();
+        assert!(cat.journal_entries().unwrap().is_empty());
+
+        // Orphan temp files from a killed copy.
+        fs::create_dir_all(out.join("sorted")).unwrap();
+        let tmp1 = out.join("sorted").join(".sift-tmp-999-0");
+        let tmp2 = out.join("_quarantine").join(".x.sift-tmp-999");
+        fs::write(&tmp1, b"partial").unwrap();
+        fs::write(&tmp2, b"partial").unwrap();
+        let keep = out.join("sorted").join("keep.jpg");
+        fs::write(&keep, b"keep").unwrap();
+
+        let rep = reconcile(&mut cat, &out).unwrap();
+        assert_eq!(rep.adopted, 1);
+        assert_eq!(rep.tmp_removed, 2);
+        assert!(!tmp1.exists() && !tmp2.exists());
+        assert!(keep.exists());
+        let entries = cat.journal_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].hash, hash);
+        assert_eq!(entries[0].dst, dst);
+        assert!(Path::new(&dst).exists());
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reconcile_marks_intent_failed_when_file_missing_or_changed() {
+        let dir = tmpdir("reconcilefail");
+        let out = dir.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let good = out.join("sorted").join("good.jpg");
+        fs::create_dir_all(good.parent().unwrap()).unwrap();
+        fs::write(&good, b"new-user-data").unwrap();
+        let missing = out.join("sorted").join("missing.jpg");
+        let idle = out.join("sorted").join("idle.jpg");
+        fs::write(&idle, b"x").unwrap();
+        let h = blake3::hash(b"original").to_hex().to_string();
+        cat.insert_journal(
+            "op1",
+            "organize:x",
+            "",
+            &good.to_string_lossy(),
+            &h,
+            "intent",
+        )
+        .unwrap();
+        cat.insert_journal(
+            "op2",
+            "organize:x",
+            "",
+            &missing.to_string_lossy(),
+            &h,
+            "intent",
+        )
+        .unwrap();
+        let rep = reconcile(&mut cat, &out).unwrap();
+        assert_eq!(rep.adopted, 0);
+        assert_eq!(rep.failed, 2);
+        assert!(cat.journal_entries().unwrap().is_empty());
+        assert!(cat.journal_intents().unwrap().is_empty());
+        assert_eq!(fs::read(&good).unwrap(), b"new-user-data");
+        assert!(idle.exists());
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }

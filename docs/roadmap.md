@@ -10,8 +10,8 @@ has a gate: do not start the next one until the gate passes.
 
 | Need | Priority | State | Evidence |
 |---|---|---|---|
-| Code audit of every write, copy and undo path | Critical | Partial, defects found | Writes: `apply::place` (shared by dedup, cluster, organize), journal (`apply.rs`), `undo.rs`, manifests, frame cache, model cache, catalog. Defects in section 2. |
-| Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Missing | 31 unit tests, none cover these cases. |
+| Code audit of every write, copy and undo path | Critical | Done (Batch 13) | Write-path safety table in `02-architecture.md`. Write paths: `fsutil::place_no_replace` (shared by dedup, cluster, organize), durable intent journal, `undo.rs` hash check, atomic manifests, frame cache temp+rename, model cache, catalog. Defects in section 2 were fixed. |
+| Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Done (Batch 13) | 45 tests. Crash intents reconciled, orphan tmp removed, no-overwrite/concurrent/read-only/failed-copy cleanup, replaced/recreated file undo refusal, out/root overlap, scan out exclusion, symlink skip. Real ENOSPC approximated by read-only destination and failed-copy tests. |
 | Measured dedup accuracy on a labeled set | Critical | Missing | No labeled set, no eval command. Threshold constants adapted from videre. |
 | Actual cleanup: reversible move or recycle | Critical | Partial | Copy/hardlink only. No space is reclaimed. No trash/recycle integration. |
 | License check for code, models and dependencies | Critical | Blocked | Default model MobileCLIP2 is under the Apple Machine Learning Research Model license (`apple-amlr`), research use only, not commercial. Dependencies not audited. |
@@ -30,7 +30,7 @@ has a gate: do not start the next one until the gate passes.
 | RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
 | Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No license, dimension or compatibility checks. |
 
-## 2. Critical Defects Found
+## 2. Critical Defects Found (fixed in Batch 13)
 
 Each must be fixed before any release that touches user files.
 
@@ -63,7 +63,7 @@ commands default to dry-run.
 
 ## 3. Roadmap
 
-### Phase 0: Safety hardening (Critical, blocker)
+### Phase 0: Safety hardening (Critical, blocker) — done in Batch 13
 
 Goal: no code path can lose or overwrite user data.
 

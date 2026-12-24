@@ -150,23 +150,27 @@ pub fn extract_frames(
             let vf = format!(
                 "scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size}"
             );
+            let tmp = dir.join(format!(".{i}-{size}.sift-tmp-{}.jpg", std::process::id()));
             let output = Command::new("ffmpeg")
                 .args(["-v", "error", "-ss", &ts, "-i"])
                 .arg(path)
                 .args(["-frames:v", "1", "-vf", &vf, "-q:v", "2", "-y"])
-                .arg(&frame_path)
+                .arg(&tmp)
                 .output()
                 .with_context(|| "run ffmpeg (is it installed?)")?;
             if !output.status.success() {
-                let _ = std::fs::remove_file(&frame_path);
+                let _ = std::fs::remove_file(&tmp);
                 bail!(
                     "ffmpeg frame {i} failed: {}",
                     String::from_utf8_lossy(&output.stderr).trim()
                 );
             }
-            if !frame_path.exists() || std::fs::metadata(&frame_path)?.len() == 0 {
+            if !tmp.exists() || std::fs::metadata(&tmp)?.len() == 0 {
+                let _ = std::fs::remove_file(&tmp);
                 bail!("ffmpeg produced no frame for {i}");
             }
+            crate::fsutil::sync_file(&tmp)?;
+            std::fs::rename(&tmp, &frame_path)?;
         }
         out.push(FrameFile {
             idx,

@@ -99,13 +99,16 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 
 Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blockers.
 
-## Batch 13 — Safety Hardening (blocker)
-- Undo verifies journaled hash before removal; journal entries carry an operation id.
-- `place()` never replaces: hardlink first; copy fallback = temp + fsync + atomic no-replace link + parent fsync.
-- Durable intent journal (`synchronous=FULL`), startup reconciler for intent rows and orphan temp files; atomic manifest writes.
-- Reject `--out` inside a scan root; exclude output dir during walks.
-- Tests: crash at each step, ENOSPC, name/case clash, symlink/hardlink source, out-inside-root, user-replaced journaled file, concurrent runs.
-- **Gate:** all safety tests pass; every write path documented as safe.
+## Batch 13 — Safety Hardening (blocker) (done)
+- Undo verifies journaled blake3 content hash before removal; journal entries carry `op_id`; schema v7 adds `journal.op_id`; catalog `synchronous=FULL`, 10s busy timeout.
+- `fsutil::place_no_replace` replaces old `apply::place`: hardlink first; copy fallback = synced temp + fsync + atomic no-replace link (or create-new copy only if hardlinks unsupported) + parent fsync. Existing dst never overwritten; conflict reported.
+- Intent journal: `journal_start` writes/commits `intent` before place; `journal_finish` sets `ok`/`failed` and appends the JSONL audit line with content hash + `op_id`.
+- Startup `apply::reconcile`: settles crash-left intents (adopts only inside `--out` with matching hash, else `failed`), removes orphan `.sift-tmp-*` temp files.
+- All manifests + progress write via `fsutil::atomic_write` (temp + fsync + rename + parent fsync); video frame cache writes hidden temp, verifies, fsyncs, renames.
+- `--out` overlapping a scan root rejected for scan and write commands; scan filters output tree even if nested.
+- Tests added: no-overwrite, concurrent place single winner, failed copy cleanup, read-only destination, out overlap rejection, crashed-intent reconcile + tmp cleanup, missing/changed intent, journal content hash/op_id, undo replaced/recreated file, scan out exclusion, symlink skip.
+- Docs: write-path safety table in `02-architecture.md`; CLI/constraints updated.
+- **Gate:** passed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 45/45 green.
 
 ## Batch 14 — License Clearance (blocker)
 - Dependency license inventory in `THIRD_PARTY_LICENSES.md`, gated in CI.

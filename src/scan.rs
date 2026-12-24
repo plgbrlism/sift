@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 use crate::catalog::{Catalog, NewFile};
+use crate::fsutil;
 use crate::media::{self, Kind};
 use crate::progress::Progress;
 
@@ -41,12 +42,26 @@ struct Entry {
     identity: Option<String>,
 }
 
-fn walk_roots(roots: &[PathBuf]) -> (Vec<Entry>, usize, Vec<ScanError>) {
+fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<ScanError>) {
     let mut entries = Vec::new();
     let mut skipped = 0usize;
     let mut errors = Vec::new();
+    let out_canon = out.map(fsutil::resolve_existing);
     for root in roots {
-        for item in WalkDir::new(root).follow_links(false) {
+        let scan_root = root
+            .canonicalize()
+            .unwrap_or_else(|_| fsutil::resolve_existing(root));
+        let out_filter = out_canon.clone();
+        let iter: Box<dyn Iterator<Item = walkdir::Result<walkdir::DirEntry>>> = match out_filter {
+            Some(oc) => Box::new(
+                WalkDir::new(&scan_root)
+                    .follow_links(false)
+                    .into_iter()
+                    .filter_entry(move |e| !e.path().starts_with(&oc)),
+            ),
+            None => Box::new(WalkDir::new(&scan_root).follow_links(false).into_iter()),
+        };
+        for item in iter {
             let entry = match item {
                 Ok(e) => e,
                 Err(e) => {
@@ -143,15 +158,37 @@ pub fn hash_file(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+#[cfg(test)]
 pub fn scan(
     cat: &mut Catalog,
     roots: &[PathBuf],
+    jobs: Option<usize>,
+    progress: &Progress,
+) -> Result<(ScanReport, Vec<ScanError>)> {
+    scan_impl(cat, roots, None, jobs, progress)
+}
+
+/// Scan while skipping the output directory, even if it sits under a root.
+pub fn scan_with_out(
+    cat: &mut Catalog,
+    roots: &[PathBuf],
+    out: &Path,
+    jobs: Option<usize>,
+    progress: &Progress,
+) -> Result<(ScanReport, Vec<ScanError>)> {
+    scan_impl(cat, roots, Some(out), jobs, progress)
+}
+
+fn scan_impl(
+    cat: &mut Catalog,
+    roots: &[PathBuf],
+    out: Option<&Path>,
     _jobs: Option<usize>,
     progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
     cat.add_roots(roots)?;
     progress.set_phase("walk", 0, "files");
-    let (entries, skipped, mut errors) = walk_roots(roots);
+    let (entries, skipped, mut errors) = walk_roots(roots, out);
     let cached = cat.cached_files()?;
     let mut report = ScanReport {
         roots: roots.iter().map(|r| r.display().to_string()).collect(),
@@ -290,6 +327,43 @@ mod tests {
             std::env::temp_dir().join(format!("sift-test-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn scan_with_out_skips_output_tree() {
+        let dir = tmpdir("scanout");
+        let root = dir.join("root");
+        let out = root.join("sift-archive");
+        std::fs::create_dir_all(out.join("sorted")).unwrap();
+        std::fs::create_dir_all(out.join("_quarantine")).unwrap();
+        std::fs::write(root.join("a.jpg"), b"a").unwrap();
+        std::fs::write(out.join("sorted").join("a.jpg"), b"a").unwrap();
+        std::fs::write(out.join("_quarantine").join("a.jpg"), b"a").unwrap();
+        let mut cat = Catalog::open(&dir.join("cat.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        let (r, errs) =
+            scan_with_out(&mut cat, std::slice::from_ref(&root), &out, None, &pg).unwrap();
+        assert!(errs.is_empty());
+        assert_eq!(r.files_found, 1);
+        assert_eq!(r.images, 1);
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_skips_symlinks() {
+        let dir = tmpdir("scansymlink");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"real").unwrap();
+        std::os::unix::fs::symlink(root.join("a.jpg"), root.join("link.jpg")).unwrap();
+        let mut cat = Catalog::open(&dir.join("cat.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        let (r, _) = scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        assert_eq!(r.files_found, 1);
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
-use crate::apply::{locate, place, record_journal};
+use crate::apply::{journal_finish, journal_start, locate, place};
 use crate::catalog::Catalog;
 use crate::progress::Progress;
 
@@ -348,6 +348,18 @@ pub fn cluster(
                     continue;
                 }
                 let dst_str = dst.to_string_lossy().into_owned();
+                let op = format!("cluster:{id}");
+                let (jid, op_id) = match journal_start(cat, &op, src_path, &dst_str, &m.hash) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        report.errors.push(ClusterError {
+                            path: src_path.clone(),
+                            stage: "journal_intent".into(),
+                            error: format!("{e:#}"),
+                        });
+                        continue;
+                    }
+                };
                 match place(src, &dst) {
                     Ok(action) => {
                         if action == "hardlinked" {
@@ -355,22 +367,28 @@ pub fn cluster(
                         } else {
                             report.copied += 1;
                         }
-                        record_journal(
-                            cat,
-                            &opts.out,
-                            &format!("cluster:{id}"),
-                            "cluster",
-                            src_path,
-                            &dst_str,
-                            &m.hash,
-                            "ok",
-                        )?;
+                        if let Err(e) = journal_finish(
+                            cat, &opts.out, jid, &op_id, &op, "cluster", src_path, &dst_str,
+                            &m.hash, "ok",
+                        ) {
+                            report.errors.push(ClusterError {
+                                path: src_path.clone(),
+                                stage: "journal_finish".into(),
+                                error: format!("{e:#}"),
+                            });
+                        }
                     }
-                    Err(e) => report.errors.push(ClusterError {
-                        path: src_path.clone(),
-                        stage: "place".into(),
-                        error: format!("{e:#}"),
-                    }),
+                    Err(e) => {
+                        let _ = journal_finish(
+                            cat, &opts.out, jid, &op_id, &op, "cluster", src_path, &dst_str,
+                            &m.hash, "failed",
+                        );
+                        report.errors.push(ClusterError {
+                            path: src_path.clone(),
+                            stage: "place".into(),
+                            error: format!("{e:#}"),
+                        });
+                    }
                 }
             }
         }
@@ -388,13 +406,10 @@ pub fn cluster(
     report.singletons = report.vectors - report.clustered_vectors;
 
     let manifest = opts.out.join("manifests").join("cluster.json");
-    if let Some(parent) = manifest.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-    }
     report.elapsed_ms = start.elapsed().as_millis();
-    fs::write(
+    crate::fsutil::atomic_write(
         &manifest,
-        format!("{}\n", serde_json::to_string_pretty(&report)?),
+        format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
 }

@@ -4,6 +4,7 @@ mod classify;
 mod cluster;
 mod dedup;
 mod embed;
+mod fsutil;
 mod heif;
 mod media;
 mod models;
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::catalog::{Catalog, default_catalog_path};
 use crate::dedup::Plan;
 use crate::progress::{Progress, ProgressMode};
-use crate::scan::{ScanError, scan};
+use crate::scan::{ScanError, scan_with_out};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -250,17 +251,28 @@ fn run(cli: Cli) -> Result<()> {
         }
     };
     let mut cat = Catalog::open(&catalog_path)?;
+    match apply::reconcile(&mut cat, &out) {
+        Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
+            eprintln!(
+                "reconcile: {} journal intents adopted, {} failed, {} temp files removed",
+                r.adopted, r.failed, r.tmp_removed
+            );
+            for e in &r.errors {
+                eprintln!("reconcile error: {e}");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("warning: reconcile failed: {e:#}"),
+    }
 
     match cli.command {
         Command::Scan { roots } => {
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let progress = Progress::new("scan", &out, cli.progress);
-            let (report, errors) = scan(&mut cat, &roots, cli.jobs, &progress)?;
+            let (report, errors) = scan_with_out(&mut cat, &roots, &out, cli.jobs, &progress)?;
             progress.finish();
             let manifest = out.join("manifests").join("scan.json");
-            if let Some(parent) = manifest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(
+            fsutil::atomic_write(
                 &manifest,
                 format!(
                     "{}\n",
@@ -268,7 +280,8 @@ fn run(cli: Cli) -> Result<()> {
                         "report": &report,
                         "errors": &errors
                     }))?
-                ),
+                )
+                .as_bytes(),
             )?;
             let env = Envelope::new("scan", report, errors);
             emit(cli.json, &env, |r| {
@@ -362,11 +375,8 @@ fn run(cli: Cli) -> Result<()> {
             let plan = dedup::plan(&mut cat, &kinds, &progress)?;
             progress.finish();
             let manifest = out.join("manifests").join("dedup.plan.json");
-            if let Some(parent) = manifest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
             let body = serde_json::to_string_pretty(&plan)?;
-            std::fs::write(&manifest, format!("{body}\n"))?;
+            fsutil::atomic_write(&manifest, format!("{body}\n").as_bytes())?;
             let env = Envelope::new("dedup plan", plan, Vec::new());
             emit(cli.json, &env, |p| {
                 println!(
@@ -382,6 +392,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Apply { plan },
         } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
             let text = std::fs::read_to_string(&plan_path)
                 .with_context(|| format!("read plan {}", plan_path.display()))?;
@@ -435,6 +451,12 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Classify { taxonomy, model } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let opts = classify::ClassifyOptions {
                 taxonomy,
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
@@ -479,6 +501,12 @@ fn run(cli: Cli) -> Result<()> {
             model,
             apply,
         } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let opts = organize::OrganizeOptions {
                 taxonomy,
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
@@ -548,6 +576,12 @@ fn run(cli: Cli) -> Result<()> {
             threshold,
             k,
         } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let opts = cluster::ClusterOptions {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 k,
@@ -587,6 +621,12 @@ fn run(cli: Cli) -> Result<()> {
             limit,
             batch_size,
         } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
             let opts = embed::EmbedOptions {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 model_dir: model_base,

@@ -36,6 +36,7 @@ sift status                        Show catalog counts, embeddings/frames/pendin
 ## Behavior Contract
 - Plan/classify commands never modify media files.
 - Apply/organize copy or hardlink only; never delete or move originals by default.
+- `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
 - Long commands are resumable; re-run skips cached work.
 - JSON payloads are deterministic (sorted keys/order where applicable).
@@ -62,7 +63,9 @@ Written under `<out>/manifests/`:
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
-- `journal.jsonl`: append-only per created/removed file (`ts`, `op`, `kind`, `src`, `dst`, `hash`, `status`).
+- `journal.jsonl`: append-only per created/removed file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `status`). `hash` is the blake3 content hash of the copy; `op_id` groups one journaled operation.
+- All manifest writes are atomic (temp + fsync + rename).
+- On startup, `reconcile` settles `intent` journal rows left by a crash and removes orphan `.sift-tmp-*` files under `<out>`; nothing else is deleted.
 
 ## Taxonomy File (`taxonomy.toml`)
 User-supplied, not stored in the repository by default.

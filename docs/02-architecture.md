@@ -45,7 +45,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `classifications`: taxonomy_hash, model_id, hash, category, score, margin, source, classified_at
   - `text_embeddings`: model_id, text_hash, dim, dtype, vector (prompt cache)
   - `prototype_embeddings`: model_id, cache_key, dim, dtype, vector (example centroid cache)
-  - `journal`: id, ts, op, src, dst, hash, status
+  - `journal`: id, op_id, ts, op, src, dst, hash, status (`intent`/`ok`/`failed`); `op_id` groups one operation; `hash` is the blake3 content hash of the sift-created copy; catalog uses WAL with `synchronous=FULL`
   - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
@@ -77,10 +77,34 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 ```
 
 ## Safety Rules
-- No permanent deletion.
-- Copy/hardlink first; originals untouched.
-- `apply` commands write an append-only journal and support an explicit undo.
-- Dry-run is the default for plan/classify commands. Apply commands require an explicit flag or manifest path.
+- No permanent deletion. Apply commands copy/hardlink; originals untouched.
+- `--out` must not overlap a scan root (either direction); scan also filters the
+  output tree if it sits under a root.
+- Place never replaces an existing destination: hardlink first; copy fallback
+  writes a synced temp, fsyncs, then links into place without overwrite.
+- Durable intent journal: intent row committed (`synchronous=FULL`) before any
+  file is placed, status set to `ok`/`failed` after. Startup reconciler adopts
+  completed intents and marks failed ones; orphan temp files are removed.
+- `sift undo` removes only journaled sift-created files inside `--out` and only
+  when the file content still matches the journaled blake3 hash. A file changed
+  or recreated by the user is refused.
+- Manifests are written atomically (temp + fsync + rename + parent fsync).
+- Dry-run is the default for plan/classify commands. Apply commands require an
+  explicit flag or manifest path.
+
+## Write Paths and Crash Safety
+
+| Path | Writer | Guarantee |
+|---|---|---|
+| `<out>/_quarantine/...`, `sorted/...`, `_review/...` | `fsutil::place_no_replace` via dedup apply / cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; parent fsync; existing destination never overwritten; orphan temp cleaned by reconciler |
+| `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
+| `<out>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
+| `<out>/manifests/journal.jsonl` | `apply::journal_finish` | Audit line appended after committed journal status; SQLite journal is the source of truth |
+| `<out>/.sift/progress.json` | `progress::write_state` | Best-effort atomic temp + rename; throttle; removed on exit; stale file signals crash |
+| `<out>/.sift/frames/...` | `video::extract_frames` | Regenerable cache; ffmpeg writes hidden `.sift-tmp-<pid>.jpg`, fsync, rename; failure removes temp |
+| Model cache `<model-dir>/...` | `models::fetch` | Regenerable cache; temp + rename; verified model dir |
+| User taxonomy file | `taxonomy::init` | Writes only with `--force` when the file exists |
+| File removal | `undo` | Canonical path inside `--out`, not the source, content hash matches journal, intent journal row before unlink, empty parent dirs pruned only inside `--out` |
 
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from permissive upstreams (see `06-references.md`).

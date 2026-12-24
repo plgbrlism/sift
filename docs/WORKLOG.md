@@ -572,3 +572,31 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Push commit; CI matrix verifies Windows/macOS builds; optional memory-bound follow-up remains.
+
+---
+
+## 2026-12-24 — Batch 13: Safety Hardening
+
+### Achieved
+- Added `src/fsutil.rs`: `resolve_existing`, `sync_file`/`sync_dir`, `tmp_path` (`.sift-tmp-<pid>-<seq>`), `is_tmp_name`, `atomic_write`, `copy_to_new_tmp`, `copy_create_new`, `place_no_replace`, `ensure_out_outside_roots`.
+- `apply::place` now uses `fsutil::place_no_replace`: hardlink first; copy fallback writes synced temp, fsyncs, links into place without overwrite; if hardlinks are unsupported, falls back to exclusive `create_new` copy; failures remove temp/partial dst. Parent dir fsynced.
+- Schema v7 adds `journal.op_id`; catalog uses `synchronous=FULL` and 10s busy timeout. New catalog helpers: `insert_journal`, `set_journal_status`, `journal_intents`; `journal_entries` returns id/op_id/op/src/dst/hash for `status='ok'`.
+- Durable intent journal: `apply::journal_start` commits an `intent` row before placement; `apply::journal_finish` sets `ok`/`failed` and appends the JSONL line (`op_id`, content hash, status). Applied in `apply`, `organize`, `cluster`, and `undo`; sources' real blake3 content hash is journaled instead of dedup group hash.
+- Startup `apply::reconcile` called in `main` after catalog open: adopts in-output intents whose file still matches the journaled hash, marks missing/changed intents `failed`, removes orphan `.sift-tmp-*` files under `--out`.
+- `undo` verifies the journaled blake3 hash before every removal; replaced or recreated files return `stage: modified` and stay on disk; journaled intent before unlink.
+- All manifests (`scan`, `dedup.plan`, `dedup.apply`, `embed`, `cluster`, `classify`, `organize`) written with `atomic_write` (temp + fsync + rename + parent fsync). Video frame cache writes hidden temp, fsyncs, renames.
+- `--out` inside/overlapping a scan root rejected for `scan`, `dedup apply`, `embed`, `cluster`, `classify`, `organize`; `scan` also filters the output directory from walks (`scan_with_out`).
+- Docs: write-path safety table in `docs/02-architecture.md`; safety rules in `03-constraints.md`; journal fields/behavior in `07-cli-and-config.md`; batch recorded in `08-execution-batches.md`.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 45/45 pass.
+- New tests: atomic write, no-overwrite placement, concurrent placement single winner, failed copy temp/dst cleanup, read-only destination failure cleanup, out/root overlap rejection, crashed-intent adoption + orphan temp cleanup, missing/changed intent failure, journal content hash + op_id, undo replaced file, undo recreated file at old path, scan out-tree exclusion, symlink skip; existing hardlink cache and conflict tests still pass.
+
+### Decisions
+- SQLite journal is the source of truth; `journal.jsonl` is an audit sink appended after status commit.
+- Undo refuses hardlinked copies if content changed (e.g. user edited a linked copy), even though unlinking would be safe; conservative hash check wins.
+- Full-disk ENOSPC was approximated by read-only destination and failed-copy cleanup tests, not real ENOSPC injection.
+- Model cache writes remain best-effort temp+rename since they are regenerable; not user data.
+
+### Next
+- Batch 14 License Clearance (blocker): dependency license inventory, commercial default model, model license metadata/gate.

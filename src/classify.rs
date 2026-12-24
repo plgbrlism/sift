@@ -453,12 +453,9 @@ pub fn classify(
     };
     report.elapsed_ms = start.elapsed().as_millis();
     let manifest = opts.out.join("manifests").join("classify.json");
-    if let Some(parent) = manifest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(
+    crate::fsutil::atomic_write(
         &manifest,
-        format!("{}\n", serde_json::to_string_pretty(&report)?),
+        format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
 }

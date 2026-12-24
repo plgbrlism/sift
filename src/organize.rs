@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::apply::{locate, place, record_journal};
+use crate::apply::{journal_finish, journal_start, locate, place};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
 use crate::progress::Progress;
@@ -196,6 +196,18 @@ pub fn organize(
                 });
                 continue;
             }
+            let op = format!("organize:{category}");
+            let (jid, op_id) = match journal_start(cat, &op, src_path, &dst_str, hash) {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(OrganizeError {
+                        path: src_path.clone(),
+                        stage: "journal_intent".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
             match place(src, &dst) {
                 Ok(action) => {
                     if action == "hardlinked" {
@@ -204,16 +216,15 @@ pub fn organize(
                         report.copied += 1;
                     }
                     report.placed += 1;
-                    record_journal(
-                        cat,
-                        &opts.out,
-                        &format!("organize:{category}"),
-                        category,
-                        src_path,
-                        &dst_str,
-                        hash,
-                        "ok",
-                    )?;
+                    if let Err(e) = journal_finish(
+                        cat, &opts.out, jid, &op_id, &op, category, src_path, &dst_str, hash, "ok",
+                    ) {
+                        report.errors.push(OrganizeError {
+                            path: src_path.clone(),
+                            stage: "journal_finish".into(),
+                            error: format!("{e:#}"),
+                        });
+                    }
                     report.items.push(OrganizeItem {
                         hash: hash.clone(),
                         category: category.clone(),
@@ -224,23 +235,26 @@ pub fn organize(
                         status: "placed".into(),
                     });
                 }
-                Err(e) => report.errors.push(OrganizeError {
-                    path: src_path.clone(),
-                    stage: "place".into(),
-                    error: format!("{e:#}"),
-                }),
+                Err(e) => {
+                    let _ = journal_finish(
+                        cat, &opts.out, jid, &op_id, &op, category, src_path, &dst_str, hash,
+                        "failed",
+                    );
+                    report.errors.push(OrganizeError {
+                        path: src_path.clone(),
+                        stage: "place".into(),
+                        error: format!("{e:#}"),
+                    });
+                }
             }
         }
     }
 
     report.elapsed_ms = start.elapsed().as_millis();
     let manifest = opts.out.join("manifests").join("organize.json");
-    if let Some(parent) = manifest.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-    }
-    fs::write(
+    crate::fsutil::atomic_write(
         &manifest,
-        format!("{}\n", serde_json::to_string_pretty(&report)?),
+        format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
 }

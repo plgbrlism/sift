@@ -46,12 +46,9 @@ pub struct EmbedOptions {
 
 fn write_manifest(out: &Path, report: &EmbedReport) -> Result<()> {
     let manifest = out.join("manifests").join("embed.json");
-    if let Some(parent) = manifest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(
+    crate::fsutil::atomic_write(
         &manifest,
-        format!("{}\n", serde_json::to_string_pretty(report)?),
+        format!("{}\n", serde_json::to_string_pretty(report)?).as_bytes(),
     )?;
     Ok(())
 }

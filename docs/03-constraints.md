@@ -33,7 +33,8 @@
 - No permanent `unlink`/`remove_file` calls during normal execution.
 - Copy/hardlink first. Originals untouched unless the user runs an explicit move command later.
 - Quarantine mirrors relative paths under `_quarantine/<kind>/<root-id>/`.
-- Apply writes to a journal; undo only removes files created by sift.
+- Apply writes a durable intent journal (`synchronous=FULL`) before placing; undo only removes files created by sift whose content still matches the journaled hash.
+- Output root must not overlap any scan root.
 
 ## Licensing
 - Project license: Apache-2.0.

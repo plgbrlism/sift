@@ -14,3 +14,4 @@ This directory defines the scope, constraints, and technical direction for **sif
 7. `07-cli-and-config.md` — CLI contract, JSON output, taxonomy config.
 8. `08-execution-batches.md` — Batch-by-batch implementation and verification plan.
 9. `WORKLOG.md` — Running record of completed work and decisions.
+10. `roadmap.md` — Release-readiness audit, defects, and phased roadmap to industry standard.

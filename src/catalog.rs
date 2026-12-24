@@ -8,6 +8,9 @@ pub type ClassificationRow = (String, String, f32, f32, String);
 
 #[derive(Debug, Clone)]
 pub struct JournalEntry {
+    pub id: i64,
+    #[allow(dead_code)]
+    pub op_id: String,
     pub op: String,
     pub src: String,
     pub dst: String,
@@ -71,8 +74,9 @@ impl Catalog {
         }
         let conn =
             Connection::open(path).with_context(|| format!("open catalog {}", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
         let cat = Self { conn };
         cat.migrate()?;
         Ok(cat)
@@ -245,6 +249,12 @@ impl Catalog {
                 )?;
             }
         }
+        if version < 7 {
+            self.conn.execute_batch(
+                "ALTER TABLE journal ADD COLUMN op_id TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version = 7;",
+            )?;
+        }
         Ok(())
     }
 
@@ -275,32 +285,65 @@ impl Catalog {
         Ok(out)
     }
 
-    pub fn append_journal(
+    pub fn insert_journal(
         &mut self,
+        op_id: &str,
         op: &str,
         src: &str,
         dst: &str,
-        hash: Option<&str>,
+        hash: &str,
         status: &str,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO journal (op, src, dst, hash, status) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![op, src, dst, hash, status],
+            "INSERT INTO journal (op_id, op, src, dst, hash, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![op_id, op, src, dst, hash, status],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_journal_status(&mut self, id: i64, status: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE journal SET status = ?1 WHERE id = ?2",
+            params![status, id],
         )?;
         Ok(())
     }
 
     pub fn journal_entries(&self) -> Result<Vec<JournalEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
              FROM journal WHERE status = 'ok' ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(JournalEntry {
-                op: r.get(0)?,
-                src: r.get(1)?,
-                dst: r.get(2)?,
-                hash: r.get(3)?,
+                id: r.get(0)?,
+                op_id: r.get(1)?,
+                op: r.get(2)?,
+                src: r.get(3)?,
+                dst: r.get(4)?,
+                hash: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn journal_intents(&self) -> Result<Vec<JournalEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
+             FROM journal WHERE status = 'intent' ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(JournalEntry {
+                id: r.get(0)?,
+                op_id: r.get(1)?,
+                op: r.get(2)?,
+                src: r.get(3)?,
+                dst: r.get(4)?,
+                hash: r.get(5)?,
             })
         })?;
         let mut out = Vec::new();
