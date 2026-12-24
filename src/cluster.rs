@@ -57,12 +57,25 @@ pub struct ClusterOptions {
     pub out: PathBuf,
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+type F16Vec = Vec<half::f16>;
+
+fn dot_f16(a: &[half::f16], b: &[half::f16]) -> f32 {
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| x.to_f32() * y.to_f32())
+        .sum()
+}
+
+fn dot_f16_f32(a: &[half::f16], b: &[f32]) -> f32 {
+    a.iter().zip(b.iter()).map(|(x, y)| x.to_f32() * y).sum()
+}
+
+fn to_f32(v: &[half::f16]) -> Vec<f32> {
+    v.iter().map(|x| x.to_f32()).collect()
 }
 
 fn find_components(
-    items: &[(String, Vec<f32>)],
+    items: &[(String, F16Vec)],
     k: usize,
     threshold: f32,
     index_path: Option<&Path>,
@@ -90,9 +103,13 @@ fn find_components(
         .reserve(n)
         .map_err(|e| anyhow!("reserve hnsw index: {e}"))?;
     progress.set_phase("index", n as u64, "vectors");
+    let mut fbuf: Vec<f32> = vec![0.0; dim];
     for (i, (_, vec)) in items.iter().enumerate() {
+        for (dst, src) in fbuf.iter_mut().zip(vec.iter()) {
+            *dst = src.to_f32();
+        }
         index
-            .add(i as u64, vec.as_slice())
+            .add(i as u64, fbuf.as_slice())
             .map_err(|e| anyhow!("hnsw add {i}: {e}"))?;
         progress.inc(1);
     }
@@ -109,8 +126,11 @@ fn find_components(
     let mut knn: Vec<HashSet<usize>> = vec![HashSet::new(); n];
     progress.set_phase("search", n as u64, "vectors");
     for (i, (_, vec)) in items.iter().enumerate() {
+        for (dst, src) in fbuf.iter_mut().zip(vec.iter()) {
+            *dst = src.to_f32();
+        }
         let matches = index
-            .search(vec.as_slice(), (k + 1).min(n))
+            .search(fbuf.as_slice(), (k + 1).min(n))
             .map_err(|e| anyhow!("hnsw search {i}: {e}"))?;
         let mut added = 0usize;
         for key in matches.keys {
@@ -118,7 +138,7 @@ fn find_components(
             if j == i || j >= n {
                 continue;
             }
-            if dot(vec, &items[j].1) >= threshold {
+            if dot_f16(vec, &items[j].1) >= threshold {
                 knn[i].insert(j);
                 added += 1;
                 if added >= k {
@@ -152,7 +172,7 @@ fn find_components(
         }
         visited[seed] = true;
         let mut members = vec![seed];
-        let mut sum = items[seed].1.clone();
+        let mut sum = to_f32(&items[seed].1);
         let mut centroid = normalize(&sum);
         let mut queue = std::collections::VecDeque::from([seed]);
         while let Some(u) = queue.pop_front() {
@@ -160,8 +180,8 @@ fn find_components(
                 if visited[j] {
                     continue;
                 }
-                if dot(&items[j].1, &items[seed].1) < threshold
-                    || dot(&items[j].1, &centroid) < threshold
+                if dot_f16(&items[j].1, &items[seed].1) < threshold
+                    || dot_f16_f32(&items[j].1, &centroid) < threshold
                 {
                     continue;
                 }
@@ -171,7 +191,7 @@ fn find_components(
                 visited[j] = true;
                 members.push(j);
                 for (s, x) in sum.iter_mut().zip(items[j].1.iter()) {
-                    *s += *x;
+                    *s += x.to_f32();
                 }
                 centroid = normalize(&sum);
                 queue.push_back(j);
@@ -214,7 +234,7 @@ pub fn cluster(
         anyhow::bail!("--threshold must be between -1 and 1");
     }
     let start = Instant::now();
-    let items = cat.load_embeddings(&opts.model)?;
+    let items = cat.load_embeddings_f16(&opts.model)?;
     if items.is_empty() {
         anyhow::bail!(
             "no embeddings for model {}; run `sift embed` first",
@@ -246,11 +266,6 @@ pub fn cluster(
         .map(|&i| paths.get(&items[i].0).map_or(0, |p| p.len() as u64))
         .sum();
     progress.set_phase("copy", total_paths, "files");
-
-    let mut vectors = vec![Vec::new(); items.len()];
-    for (i, (_, v)) in items.iter().enumerate() {
-        vectors[i] = v.clone();
-    }
 
     let mut report = ClusterReport {
         model: opts.model.clone(),
@@ -287,7 +302,7 @@ pub fn cluster(
                 if i == j {
                     continue;
                 }
-                let c = dot(&vectors[i], &vectors[j]);
+                let c = dot_f16(&items[i].1, &items[j].1);
                 sum += c;
                 if i < j {
                     pair_sum += c as f64;
@@ -418,9 +433,9 @@ pub fn cluster(
 mod tests {
     use super::*;
 
-    fn norm(v: &[f32]) -> Vec<f32> {
+    fn norm(v: &[f32]) -> Vec<half::f16> {
         let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        v.iter().map(|x| x / n).collect()
+        v.iter().map(|x| half::f16::from_f32(x / n)).collect()
     }
 
     #[test]

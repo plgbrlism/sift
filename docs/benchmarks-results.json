@@ -1,0 +1,50 @@
+[
+  {
+    "files": 10000,
+    "stage": "scan",
+    "wall_seconds": 2.561,
+    "cpu_seconds": 3.843,
+    "max_rss_mb": 33.8,
+    "set_disk_mb_apparent": 0.1,
+    "set_disk_mb_allocated": 39.1,
+    "out_disk_mb_allocated": 4.0,
+    "exit": 0,
+    "note": ""
+  },
+  {
+    "files": 10000,
+    "stage": "dedup",
+    "wall_seconds": 0.111,
+    "cpu_seconds": 0.051,
+    "max_rss_mb": 25.8,
+    "set_disk_mb_apparent": 0.1,
+    "set_disk_mb_allocated": 39.1,
+    "out_disk_mb_allocated": 4.0,
+    "exit": 0,
+    "note": ""
+  },
+  {
+    "files": 100000,
+    "stage": "scan",
+    "wall_seconds": 19.567,
+    "cpu_seconds": 27.593,
+    "max_rss_mb": 93.9,
+    "set_disk_mb_apparent": 1.5,
+    "set_disk_mb_allocated": 390.6,
+    "out_disk_mb_allocated": 39.7,
+    "exit": 0,
+    "note": ""
+  },
+  {
+    "files": 100000,
+    "stage": "dedup",
+    "wall_seconds": 1.534,
+    "cpu_seconds": 0.537,
+    "max_rss_mb": 80.7,
+    "set_disk_mb_apparent": 1.5,
+    "set_disk_mb_allocated": 390.6,
+    "out_disk_mb_allocated": 39.7,
+    "exit": 0,
+    "note": ""
+  }
+]

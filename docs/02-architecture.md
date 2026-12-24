@@ -41,6 +41,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 ## Catalog
 - Single SQLite database (WAL mode), default `<out>/.sift/catalog.sqlite`, overridable with `--catalog`.
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
+- Embedding decode is memory-bounded (default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern disabled); clustering uses f16 vectors directly without cloning to f32. See `10-benchmarks.md`.
 - Tables:
   - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, first_seen, last_seen
   - `signatures`: hash, dhash (u64), width, height, luma (64x64 blob)

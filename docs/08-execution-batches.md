@@ -166,10 +166,13 @@ and are done.
 - Tests added (3): approved decisions validation (approve/reject/stale/bad), review HTML + thumbnails, audit CSV/HTML reasons and summaries.
 - **Gate:** passed: review smoke on 3 review-only groups generated HTML + 9 thumbnails (0 unavailable), audit smoke wrote CSV/HTML with manifest summaries; 64/64 tests green, clippy clean. Decisions→organize consumption tested at unit level only (no model/classification fixture); browser UI interactions not automated (static HTML/JS inspected).
 
-## Batch 20 — Memory Bounds and Scale Benchmarks
-- Streaming embed batches, decode concurrency caps, ORT tuning; target < 2 GB RSS.
-- Benchmark scripts at 10k, 100k, 1M.
-- **Gate:** time, RAM and disk documented per scale.
+## Batch 20 — Memory Bounds and Scale Benchmarks (partial)
+- Embed memory bounds: default `--batch-size` 8 -> 4 (CLI and `run`); decode runs on a 2-thread rayon pool; decoded images downscaled to <=1024px longest side (`EMBED_MAX_SIDE`) before batching; ORT builder `with_memory_pattern(false)` for vision/text embedders.
+- Cluster memory: new `Catalog::load_embeddings_f16`; clustering operates on f16 vectors directly with a single reusable f32 buffer for HNSW add/search, removing the duplicated f32 `vectors` clone; metrics computed on f16 with on-the-fly conversion. Unit tests updated.
+- Added `scripts/bench_scale.py`: synthetic sharded datasets, stage selection (`scan,dedup,embed,cluster,classify,organize,run`), measures wall/CPU, child peak RSS (`wait4` ru_maxrss), set/out disk allocation; outputs table + JSON. Docs `10-benchmarks.md` + `benchmarks-results.json`.
+- Measured on release binary: 10k scan 2.561s / 33.8MB RSS / 39.1MB set disk; 10k dedup exact 0.111s / 25.8MB; 100k scan 19.567s / 93.9MB / 390.6MB set disk; 100k dedup 1.534s / 80.7MB.
+- 1M: generated 1M placeholder files (3.9GB) but generation + scan exceeded the 600s harness timeout in this environment; no completed 1M measurement (projections documented). Real-model SigLIP2 embed/cluster/classify benchmark not run (4.6GB model not downloaded); classify still f32.
+- **Gate:** partially met: 10k and 100k time/RAM/disk measured and documented; 1M and live-model memory re-measurement open. 65/65 tests green, clippy clean.
 
 ## Batch 21 — Platforms, Releases and Support
 - External/network drive detection and resume tests.

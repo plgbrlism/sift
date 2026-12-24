@@ -28,7 +28,7 @@ sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; de
 sift clean [--plan <FILE>] [--apply]  Dry-run list verified duplicates; --apply moves them to OS trash/recycle; undo restores
 sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
 sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
-sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
+sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch; default batch-size 4
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/

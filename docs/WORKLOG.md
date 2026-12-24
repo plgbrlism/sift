@@ -776,3 +776,30 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Next
 - Batch 20 Memory Bounds and Scale Benchmarks: streaming embed batch memory cap, decode concurrency/ORT tuning, 10k/100k/1M benchmark scripts.
 
+---
+
+## 2026-12-24 — Batch 20: Memory Bounds and Scale Benchmarks (partial)
+
+### Achieved
+- `src/embed.rs`: `EMBED_MAX_SIDE = 1024`; `bound_image` downscales decoded images over 1024px longest side before batching; decode pool limited to `DECODE_THREADS = 2`; `VisionEmbedder` built with `.with_memory_pattern(false)` in both `embed` and `embed_files`; default `--batch-size` 8 -> 4 in CLI and `run`.
+- `Catalog::load_embeddings_f16` + cluster rewrite to f16 vectors: HNSW add/search fills one reusable f32 buffer, dot products compute from f16 on the fly, removed the cloned f32 `vectors` array; test helpers updated. `MODEL`/`delete` no longer need full f32 duplicate in memory.
+- Added `scripts/bench_scale.py`: synthetic sharded dataset generator (256 dirs), configurable sizes/stages (`scan,dedup,embed,cluster,classify,organize,run`), child CPU/wall time and peak RSS via `os.wait4`, set/out disk allocation, markdown + JSON output, cleanup/keep flags.
+- Added `docs/10-benchmarks.md`, `docs/benchmarks-results.json`, index/doc updates.
+- Tests: added `bound_image_caps_large_side_and_preserves_aspect`; existing cluster tests pass with f16 storage.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 65/65 pass.
+- Release binary benchmark (i5-8250U, 16GB, Linux):
+  - 10k: scan 2.561s wall / 3.843s CPU / 33.8MB RSS / 39.1MB set disk / 4.0MB out; dedup exact 0.111s / 25.8MB.
+  - 100k: scan 19.567s / 27.593s CPU / 93.9MB RSS / 390.6MB set disk / 39.7MB out; dedup exact 1.534s / 80.7MB.
+  - 1M: generated 1,000,000 placeholder files (3.9GB allocated), but generation + scan exceeded the 600s harness timeout; no completed 1M row. Cleanup of the 1M set was started (background rm on many files).
+- Real-model re-measurement not run: default SigLIP2 (~4.6GB) model still not downloaded; classify remains f32.
+
+### Decisions
+- Memory cap downscales decoded images to 1024px (well above model input 256-384) instead of changing model preprocessing; documented as a preprocessing-affecting bound for huge images, default SigLIP2 caches not yet produced/published.
+- Keep benchmark harness separate from CI; synthetic scan/exact-plan rows measure catalog and walk scaling, not model inference.
+- 1M gate left open/partial: 1M dataset creation and scan need a faster filesystem (or tmpfs) / longer timeout; report projections explicitly marked as not measured.
+
+### Next
+- Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
+

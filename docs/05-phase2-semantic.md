@@ -15,7 +15,8 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 ## 2. Local Embeddings
 - Implementation: `open_clip_inference` 0.5 (`ort` ONNX Runtime), `VisionEmbedder` + `TextEmbedder`.
 - Default model: `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (SigLIP2 SO400M, Apache-2.0, ~4.6 GB download; commercial use cleared). MobileCLIP2-S2/S3 (`apple-amlr`, research-only) are opt-in via `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`. Model dir is the platform cache `sift/models/<model-id>` by default, overridable with `--model-dir` (legacy `<out>/.sift/models` fallback).
-- Benchmark on target laptop (i5-8250U, 100 images, batch 8):
+- Embedding memory bounds (Batch 20): default `--batch-size 4` (was 8), decode pool 2 workers, `bound_image` downscales decoded images to <=1024px longest side (still well above model input); ORT built with `with_memory_pattern(false)`; cluster loads catalog f16 vectors directly and computes dot products without a second f32 copy.
+- Benchmark on target laptop (i5-8250U, 100 images, batch 8; historical pre-Batch-20 numbers):
   - S2: 24.1 s (0.24 s/image), 405 MB model dir.
   - S3: 35.1 s (0.35 s/image), 1.0 GB model dir.
   - The S2/S3 benchmark above used the earlier MobileCLIP2 default. After the Batch 14 license swap the default is SigLIP2 SO400M; its speed and memory profile is scheduled for Benchmark Batch 20. MobileCLIP2 remains explicit research-only opt-in via `--model RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX --allow-research-model`.

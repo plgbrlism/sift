@@ -853,6 +853,30 @@ impl Catalog {
         Ok(n)
     }
 
+    pub fn load_embeddings_f16(&self, model_id: &str) -> Result<Vec<(String, Vec<half::f16>)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT hash, vector FROM embeddings WHERE model_id = ?1 ORDER BY hash")?;
+        let rows = stmt.query_map([model_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (hash, bytes) = row?;
+            if bytes.len() % 2 != 0 {
+                anyhow::bail!("embedding {} has odd f16 byte length {}", hash, bytes.len());
+            }
+            let vec: Vec<half::f16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| half::f16::from_le_bytes(*c))
+                .collect();
+            out.push((hash, vec));
+        }
+        Ok(out)
+    }
+
     pub fn load_embeddings(&self, model_id: &str) -> Result<Vec<(String, Vec<f32>)>> {
         let mut stmt = self
             .conn

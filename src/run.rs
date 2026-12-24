@@ -141,7 +141,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
             frames_dir: frames_dir.clone(),
             out: opts.out.clone(),
             limit: None,
-            batch_size: 8,
+            batch_size: 4,
         },
         progress,
     )

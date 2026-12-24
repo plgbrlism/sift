@@ -24,7 +24,7 @@
 ## Engineering Constraints
 - **Zero network in normal runs:** Model download happens only through an explicit `sift models fetch` command. After that, no network requests.
 - **CPU-first inference:** Default model is `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` (SigLIP2 SO400M, Apache-2.0, ~4.6 GB download) via `open_clip_inference`; this is the commercially cleared default. MobileCLIP2 (`apple-amlr`, research-only) remains available only with explicit `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL=1`. Size/latency tradeoff for the new default is a Batch 20 benchmark item.
-- **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Process images in small batches and checkpoint the catalog.
+- **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Embed decode is bounded (default `--batch-size 4`, 2 decode workers, decoded images capped at 1024px on the long side before batching, video frames at model size), ONNX Runtime memory pattern disabled, and clustering holds embeddings once in f16 without copying. Measure with `scripts/bench_scale.py`; results in `10-benchmarks.md`.
 - **Resumability:** Every long command resumes from the catalog. Re-running skips unchanged files by size + mtime and cached content hashes.
 - **Determinism:** Same inputs produce same JSON ordering (sorted by path or group key).
 

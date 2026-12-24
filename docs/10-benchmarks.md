@@ -1,0 +1,81 @@
+# Scale Benchmarks and Memory Bounds
+
+## Memory Bounds (Batch 20)
+
+- **Embed decode**: default `--batch-size` lowered 8 -> 4; decode runs on a
+  2-thread rayon pool instead of all workers; decoded images are downscaled to
+  <= 1024px on the longest side before batching (`EMBED_MAX_SIDE`, still well
+  above the model input size of 256-384). Video frames are already extracted at
+  model size. This bounds held decoded pixels to a few MB per image instead of
+  depending on source photo size.
+- **ONNX Runtime**: `VisionEmbedder`/`Embedder` built with
+  `with_memory_pattern(false)` to avoid pre-allocating the memory-pattern arena
+  for the worst-case batch.
+- **Cluster**: loads f16 vectors directly from the catalog
+  (`Catalog::load_embeddings_f16`) and computes dHash/HNSW inputs with one
+  reusable f32 buffer; removed the extra full f32 vector clone. Memory is
+  roughly half the previous f32 + clone footprint.
+- **Catalog**: scan/dedup rows stream through SQLite; embeddings stay on disk
+  unless a stage loads them.
+- Not yet converted to f16: `classify` still loads embeddings as f32 for
+  prototype scoring; 1M-file classify memory is not yet bounded.
+
+## Benchmark Harness
+
+`scripts/bench_scale.py` generates synthetic sets at target counts, runs sift
+stages, and records wall time, CPU time, child peak RSS (`ru_maxrss`) and disk
+use (st_blocks allocated):
+
+```bash
+cargo build --release
+python3 scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup \
+  --workdir target/bench --json bench-results.json
+```
+
+- Synthetic files are tiny unique placeholder `.jpg` files (unique bytes) in
+  256 shard directories; scan hashes them, `dedup plan --kinds exact` groups by
+  hash. This measures catalog/scan/exact-plan scaling, **not** image decode,
+  embedding inference, or near-duplicate signatures.
+- To include model stages pass `--stages scan,dedup,embed,cluster,classify,organize`
+  or `--stages run` with a downloaded model and real media.
+- Results saved: `docs/benchmarks-results.json` (10k/100k rows below).
+
+## Measured Results
+
+Machine: Dell Latitude 5490 (i5-8250U 4c/8t, 16 GB RAM, Linux), release binary,
+warm page cache not controlled. Wall clock includes process startup.
+
+| Files | Stage | Wall s | CPU s | Peak RSS MB | Set disk MB (alloc) | Out disk MB (alloc) |
+|---:|---|---:|---:|---:|---:|---:|
+| 10,000 | scan | 2.561 | 3.843 | 33.8 | 39.1 | 4.0 |
+| 10,000 | dedup plan exact | 0.111 | 0.051 | 25.8 | 39.1 | 4.0 |
+| 100,000 | scan | 19.567 | 27.593 | 93.9 | 390.6 | 39.7 |
+| 100,000 | dedup plan exact | 1.534 | 0.537 | 80.7 | 390.6 | 39.7 |
+
+Observations: scan scales linearly (~20 s per 100k tiny files) and RSS stays
+under 100 MB at 100k. Disk on this filesystem is dominated by 4 KiB block
+allocation per tiny file (39 MB per 10k files; 390 MB per 100k).
+
+## 1M Files
+
+1M was **not completed** in this environment: generating 1M files allocated
+3.9 GB and took about 5 minutes; the scan had not finished when the 600 s
+harness timeout expired (directory walk/canonicalize/metadata per file plus
+cleanup dominated). Linear projection from 100k (not a measurement):
+
+- scan: ~196 s wall, ~0.9 GB RSS projected (unknown superlinear SQLite effect)
+- dedup exact: ~15 s, ~0.8 GB RSS projected
+- disk: ~3.9 GB set + ~400 MB catalog/output (mostly one 4 KiB block/file)
+
+The 1M gate is **open**: rerun `scripts/bench_scale.py --sizes 1m --stages scan,dedup`
+on a filesystem optimized for many small files (or larger timeout / more
+sharded directories), and add real-media embed/cluster/classify rows once the
+default SigLIP2 model (~4.6 GB) is downloaded.
+
+## Earlier Full-Pipeline Measurements (pre-Batch-20, historical)
+
+From Batch 10 (real 10,136-file / 38 GB archive, old MobileCLIP2 default):
+scan 1m32s; dedup plan 6m45s; embed 41m40s wall with **peak RSS 8.69 GB**;
+cluster 4.6 s; classify 1.7 s; organize 1.37 s. The 8.69 GB embed peak is what
+Batch 20 memory bounds target; it has not been re-measured because the new
+default model was not downloaded locally.

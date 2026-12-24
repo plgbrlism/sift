@@ -11,6 +11,24 @@ use crate::progress::Progress;
 use crate::signature::load_image;
 use crate::video::{duration_secs, extract_frames};
 
+/// Decoded images are downscaled to at most this many pixels on a side before
+/// batching; still above the model input size (256-384) but bounds memory for
+/// huge photos/panoramas.
+pub const EMBED_MAX_SIDE: u32 = 1024;
+const DECODE_THREADS: usize = 2;
+
+fn bound_image(img: image::DynamicImage) -> image::DynamicImage {
+    if img.width() > EMBED_MAX_SIDE || img.height() > EMBED_MAX_SIDE {
+        img.resize(
+            EMBED_MAX_SIDE,
+            EMBED_MAX_SIDE,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        img
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct EmbedError {
     pub path: String,
@@ -88,6 +106,7 @@ pub fn embed_files(
     }
     let dir = ensure_model(model_base, model_id)?;
     let embedder = VisionEmbedder::from_local_dir(&dir)
+        .with_memory_pattern(false)
         .build()
         .map_err(|e| anyhow!("load vision model {}: {e}", dir.display()))?;
     let model_size = embedder.config.model_cfg.vision_cfg.image_size;
@@ -171,7 +190,7 @@ fn decode_item(
         }
         Ok(frames)
     } else {
-        let img = load_image(Path::new(path))?;
+        let img = bound_image(load_image(Path::new(path))?);
         Ok(vec![FrameImage {
             idx: 0,
             ts_ms: 0,
@@ -216,25 +235,36 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
 
     let dir = ensure_model(&opts.model_dir, &opts.model)?;
     let embedder = VisionEmbedder::from_local_dir(&dir)
+        .with_memory_pattern(false)
         .build()
         .map_err(|e| anyhow!("load vision model {}: {e}", dir.display()))?;
     let model_size = embedder.config.model_cfg.vision_cfg.image_size;
+    let decode_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(DECODE_THREADS)
+        .build()
+        .ok();
     progress.set_phase("embed", selected.len() as u64, "media");
 
     for chunk in selected.chunks(opts.batch_size) {
         let frames_before = report.frames_embedded;
         let failed_before = report.failed;
-        let decoded: Vec<(String, String, String, Result<Vec<FrameImage>>)> = chunk
-            .par_iter()
-            .map(|(hash, path, kind)| {
-                (
-                    hash.clone(),
-                    path.clone(),
-                    kind.clone(),
-                    decode_item(hash, path, kind, &opts.frames_dir, model_size),
-                )
-            })
-            .collect();
+        let decode_chunk = || {
+            chunk
+                .par_iter()
+                .map(|(hash, path, kind)| {
+                    (
+                        hash.clone(),
+                        path.clone(),
+                        kind.clone(),
+                        decode_item(hash, path, kind, &opts.frames_dir, model_size),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let decoded: Vec<(String, String, String, Result<Vec<FrameImage>>)> = match &decode_pool {
+            Some(pool) => pool.install(decode_chunk),
+            None => decode_chunk(),
+        };
 
         let mut slots: Vec<ItemSlot> = Vec::with_capacity(decoded.len());
         let mut images: Vec<image::DynamicImage> = Vec::new();
@@ -339,6 +369,19 @@ mod tests {
             std::env::temp_dir().join(format!("sift-embed-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn bound_image_caps_large_side_and_preserves_aspect() {
+        let big = image::DynamicImage::ImageRgb8(image::RgbImage::new(2400, 1200));
+        let bounded = super::bound_image(big);
+        assert!(bounded.width() <= super::EMBED_MAX_SIDE);
+        assert!(bounded.height() <= super::EMBED_MAX_SIDE);
+        assert_eq!(bounded.width(), 1024);
+        assert_eq!(bounded.height(), 512);
+        let small = image::DynamicImage::ImageRgb8(image::RgbImage::new(300, 200));
+        let same = super::bound_image(small);
+        assert_eq!((same.width(), same.height()), (300, 200));
     }
 
     #[test]
