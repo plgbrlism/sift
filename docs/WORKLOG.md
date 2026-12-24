@@ -629,3 +629,30 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 15 Measured Dedup Accuracy: labeled set, `sift eval`, published false-positive/miss rates.
+
+---
+
+## 2026-12-24 — Batch 15: Measured Dedup Accuracy
+
+### Achieved
+- Added `src/eval.rs` + `sift eval --set <DIR>`: reads `<set>/labels.json` (`items[]`: `id`, `kind`, `files`; singleton/unlabeled files are negatives), validates files exist inside set, scans in a temporary catalog (no pollution of archive catalog), runs full dedup plan, computes pair-level metrics per truth kind (positive/detected/missed/miss rate) and per predicted kind (groups/pairs/TP/FP/precision/false-positive rate), plus examples, overall metrics, and writes `<out>/manifests/eval.json` atomically. JSON envelope supported.
+- Added `scripts/make_eval_set.py`: deterministic synthetic labeled set (110 files, 58 items) covering exact copies, Takeout creation edits, resized images, similar (recompress + screenshot chrome), burst hard negatives (half different resolution), and video re-encode pairs. Requires Pillow + ffmpeg/libx264.
+- Published `docs/09-eval.md` with format, set composition, commands, results, tuning notes, JSON fields, limitations.
+- Tuned `dedup::similar_max_bits` from 10 to 12 based on measurements; `resized` constants unchanged.
+- Docs updated: `00-index`, `04` (similar <=12), `07` (eval command/manifest), `08` (Batch 15 done), `roadmap` (eval row + Phase 2 progress), `WORKLOG`.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 51/51 pass (3 new eval tests: scoring exact, miss report, bad labels rejected).
+- `python3 scripts/make_eval_set.py --out /tmp/sift-eval`: 110 files / 58 items, 7.7 s.
+- `sift eval --set /tmp/sift-eval` after tuning: 62 positive pairs, 5,933 negative pairs; applied kinds exact/creation/resized 10/10 detected, 0 FP, 100% precision; similar 30/30 detected, 47 pairs, 40 TP, 7 FP (burst negatives; review-only), precision 85.11%, FP rate 0.118%; video 2/2 missed (100%, pending Batch 16); overall detected 60/62 (miss 3.23%), 67 predicted pairs, precision 89.55%, FP rate 0.118%.
+- Before tuning (`similar_max_bits=10`): similar missed 2/30 (one screenshot variant), 44 pairs 38 TP 6 FP, precision 86.36%, FPR 0.101%; overall miss 6.45%. After 12: similar miss 0/30, FP 7; accepted because similar is review-only.
+- `python3 scripts/check_licenses.py --check --offline`: 507/507 allowlisted (unchanged).
+
+### Decisions
+- Evaluation counts any predicted dedup kind as detection for truth miss rate; precision/FPR attributed to predicted kind; `similar` TP includes creation pairs it also catches.
+- Labels treat items as equivalence classes and unlabeled/singleton files as negatives; strict validation (missing/duplicate/outside-set/unsupported labeled files fail).
+- Synthetic set is committed as a generator only (no binary fixtures); real-photo labeled set is still recommended before public release.
+- Video re-encodes included as expected misses now; Batch 16 adds video kind and re-measures.
+
+### Next
+- Batch 16 Video Near-Duplicate Kind: keyframe dHash + luma confirmation in `dedup plan`, measure on eval set.

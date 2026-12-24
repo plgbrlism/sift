@@ -119,11 +119,13 @@ and are done.
 - Docs: README, `02`, `03`, `05`, `07`, `08`, `roadmap.md`, `THIRD_PARTY_LICENSES.md` model-license section.
 - **Gate:** passed: dependency check 507/507 allowlisted; default model Apache-2.0; research-only models refused without opt-in; 48/48 tests green, clippy clean. Default model download/embed not benchmarked locally yet (Batch 20).
 
-## Batch 15 — Measured Dedup Accuracy
-- Labeled set: exact, resized, re-encoded, screenshots, Takeout edits, bursts/negatives, video re-encodes.
-- `sift eval --set DIR`: false positives, misses, per-kind metrics.
-- Tune thresholds from measurements.
-- **Gate:** published false-positive and miss rates per kind.
+## Batch 15 — Measured Dedup Accuracy (done)
+- Labeled set format `<set>/labels.json` (`items[]` with `id`, `kind`, `files`; singleton/unlabeled files are negatives) documented in `docs/09-eval.md`.
+- `src/eval.rs` + `sift eval --set DIR`: scans set in a temp catalog, runs full dedup plan (`exact,creation,resized,similar`), computes pair-level truth/per-kind miss rates, predicted per-kind precision + false-positive rate, examples, writes `<out>/manifests/eval.json`, JSON envelope via global `--json`.
+- `scripts/make_eval_set.py`: deterministic synthetic 110-file set (10 each exact/creation/resized/similar items, 16 burst negatives, 2 video re-encode pairs); requires Pillow + ffmpeg.
+- Published results in `docs/09-eval.md`: applied kinds exact/creation/resized 10/10 detected, 0 FP, precision 100%; similar 30/30 detected after tuning, 40 TP / 7 FP, precision 85.11%, FP rate 0.118% (review-only, burst negatives); video 2/2 missed (100%) until Batch 16; overall detected 60/62 (miss 3.23%), predicted pairs 67, precision 89.55%, FP rate 0.118%.
+- Tuning: `similar_max_bits` raised 10 -> 12 (before: similar miss 2/30, FP 6, precision 86.36%, FPR 0.101%, overall miss 6.45%; after: miss 0/30, FP 7, precision 85.11%, FPR 0.118%, overall miss 3.23%). `resized` unchanged at 4 bits / 0.5 MAD.
+- **Gate:** passed: false-positive and miss rates published per kind in `docs/09-eval.md`; 51/51 tests green, clippy clean. Limitation: synthetic set, not real photos; video near-dup pending Batch 16.
 
 ## Batch 16 — Video Near-Duplicate Kind
 - Keyframe dHash + luma confirmation as a `dedup plan` kind; measured on the eval set.

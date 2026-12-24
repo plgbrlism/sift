@@ -37,7 +37,7 @@ Grouping rules:
   - 64x64 luma mean absolute difference `<= 0.5`
   - Different pixel dimensions only. Same-size near pictures never group (burst shots overlap).
   - Keeper: largest resolution, then largest file size.
-- `similar`: review only, never auto-quarantined. dHash Hamming distance `<= 10`.
+- `similar`: review only, never auto-quarantined. dHash Hamming distance `<= 12` (tuned from 10 in Batch 15 eval; see `09-eval.md`).
 
 Candidate lookup:
 - Multi-index banding over dHash values (the `videre` approach): with threshold `t`, `t + 1` slices of the 64-bit hash; pairs sharing a slice are compared by Hamming distance. No BK-tree dependency.

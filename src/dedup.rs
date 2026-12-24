@@ -11,7 +11,7 @@ use crate::signature::{Signature, compute};
 pub const resized_max_bits: u32 = 4;
 pub const resized_max_mad: f32 = 0.5;
 pub const aspect_tolerance: f32 = 0.01;
-pub const similar_max_bits: u32 = 10;
+pub const similar_max_bits: u32 = 12;
 const degenerate_bits: u32 = 6;
 
 #[derive(Debug, Serialize, Deserialize)]

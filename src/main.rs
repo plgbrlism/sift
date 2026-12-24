@@ -4,6 +4,7 @@ mod classify;
 mod cluster;
 mod dedup;
 mod embed;
+mod eval;
 mod fsutil;
 mod heif;
 mod media;
@@ -79,6 +80,12 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         command: DedupCommand,
+    },
+    /// measure dedup false-positive and miss rates against a labeled set
+    Eval {
+        /// directory with media files and labels.json
+        #[arg(long)]
+        set: PathBuf,
     },
     /// model files management (network only on fetch)
     Models {
@@ -424,6 +431,68 @@ fn run(cli: Cli) -> Result<()> {
                 println!(
                     "{} groups: {} placed ({} hardlinked, {} copied), {} skipped, {} conflicts, {} bytes",
                     r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                );
+            })?;
+        }
+        Command::Eval { set } => {
+            fsutil::ensure_out_outside_roots(&out, std::slice::from_ref(&set))?;
+            let progress = Progress::new("eval", &out, cli.progress);
+            let report = eval::evaluate(&set, &progress)?;
+            progress.finish();
+            let manifest = out.join("manifests").join("eval.json");
+            fsutil::atomic_write(
+                &manifest,
+                format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
+            )?;
+            let env = Envelope::new("eval", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "eval {}: {} files, {} truth items, {} positive pairs, {} negative pairs, {} unlabeled, {} plan errors",
+                    r.set,
+                    r.files,
+                    r.truth_items,
+                    r.positive_pairs,
+                    r.negative_pairs,
+                    r.unlabeled_files,
+                    r.plan_errors
+                );
+                for t in &r.truth {
+                    println!(
+                        "  truth {:>9}: {:>5} pairs, {:>5} missed ({:.2}%)",
+                        t.kind,
+                        t.positive_pairs,
+                        t.missed_pairs,
+                        t.miss_rate * 100.0
+                    );
+                }
+                for p in &r.predicted {
+                    let prec = p
+                        .precision
+                        .map(|v| format!("{:.2}%", v * 100.0))
+                        .unwrap_or_else(|| "n/a".into());
+                    println!(
+                        "  pred  {:>9}: {:>5} groups, {:>5} pairs, {:>5} TP, {:>5} FP, precision {}, fp rate {:.5}%",
+                        p.kind,
+                        p.groups,
+                        p.predicted_pairs,
+                        p.true_positive_pairs,
+                        p.false_positive_pairs,
+                        prec,
+                        p.false_positive_rate * 100.0
+                    );
+                }
+                println!(
+                    "  overall: detected {}/{} (miss {:.2}%), predicted pairs {} (TP {}, FP {}), precision {}, fp rate {:.5}%",
+                    r.detected_pairs,
+                    r.positive_pairs,
+                    r.miss_rate * 100.0,
+                    r.predicted_pairs,
+                    r.true_positive_pairs,
+                    r.false_positive_pairs,
+                    r.precision
+                        .map(|v| format!("{:.2}%", v * 100.0))
+                        .unwrap_or_else(|| "n/a".into()),
+                    r.false_positive_rate * 100.0
                 );
             })?;
         }

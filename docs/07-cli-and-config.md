@@ -24,6 +24,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 sift scan <roots...>              Walk roots, record files, compute content hashes
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
+sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
 sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
@@ -64,6 +65,7 @@ Written under `<out>/manifests/`:
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
+- `eval.json`: eval report (see `09-eval.md`).
 - `journal.jsonl`: append-only per created/removed file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `status`). `hash` is the blake3 content hash of the copy; `op_id` groups one journaled operation.
 - All manifest writes are atomic (temp + fsync + rename).
 - On startup, `reconcile` settles `intent` journal rows left by a crash and removes orphan `.sift-tmp-*` files under `<out>`; nothing else is deleted.
