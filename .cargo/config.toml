@@ -1,5 +1,6 @@
-# esaxx-rs (via tokenizers) hardcodes /MT, while usearch's cxx build uses /MD
-# by default; MSVC LNK2038 rejects mixing them. Build the whole Windows MSVC
-# target with the static CRT so every native dependency and Rust std agree.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+# esaxx-rs (via tokenizers) hardcodes /MT, while usearch/cxx and the prebuilt
+# ort-sys libraries use /MD. Force /MD last for C/C++ builds targeting
+# x86_64-pc-windows-msvc so every native object and Rust std agree.
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "/MD"
+CXXFLAGS_x86_64_pc_windows_msvc = "/MD"

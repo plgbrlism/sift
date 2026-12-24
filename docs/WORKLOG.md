@@ -893,3 +893,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config only affects Windows MSVC target).
 - `python3 scripts/check_licenses.py --check --offline`: 508/508.
 - Windows link verification requires CI (local cross-compile unavailable).
+
+
+---
+
+## 2026-12-24 — Windows CI link fix v2: force /MD instead of static CRT
+
+### Achieved
+- Static CRT (`+crt-static`) fixed esaxx `/MT` vs cxx `/MD` but exposed mismatches against prebuilt `ort-sys` objects built `/MD`; reverted it.
+- `.cargo/config.toml` now sets target-specific environment `CFLAGS_x86_64_pc_windows_msvc = "/MD"` and `CXXFLAGS_x86_64_pc_windows_msvc = "/MD"`. cc-rs reads these target env vars after build-script flags (`envflags` are appended last), so esaxx's hardcoded `/MT` is overridden by `/MD` at compile time, matching usearch/cxx, ort-sys and Rust std dynamic CRT. Other targets ignore the Windows-specific variable names.
+- CI rust-cache key bumped (`native-crt-md-v1`) so Windows rebuilds native objects cleanly.
+- README/docs updated with `cargo install` note (`set CXXFLAGS=/MD`).
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config affects Windows MSVC only).
+- `python3 scripts/check_licenses.py --check --offline`: 508/508.
+- Windows link verification requires next CI push.

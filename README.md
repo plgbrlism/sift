@@ -20,7 +20,7 @@ Download the archive for your platform from the project releases page, extract i
 ```sh
 cargo install sift-media     # installs the `sift` binary
 ```
-The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are `sift`. Building from crates.io compiles native dependencies and downloads ONNX Runtime binaries, so a C++ toolchain and network are needed at build time. Windows MSVC builds use the static C runtime (`.cargo/config.toml`) because `esaxx-rs` and `usearch`/`cxx` otherwise disagree on `/MT` vs `/MD`.
+The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are `sift`. Building from crates.io compiles native dependencies and downloads ONNX Runtime binaries, so a C++ toolchain and network are needed at build time. Windows MSVC builds force `/MD` via `.cargo/config.toml` (`CXXFLAGS_x86_64_pc_windows_msvc`) because `esaxx-rs` otherwise hardcodes `/MT` while `usearch`/`cxx` and the prebuilt `ort-sys` libraries use `/MD`. For `cargo install` outside this repo set `set CXXFLAGS=/MD` (and `CFLAGS=/MD` if needed) before building on Windows.
 
 ### From source
 Unix (Linux/macOS):
