@@ -65,6 +65,61 @@ fn normalize(mut v: Vec<f32>) -> Vec<f32> {
     v
 }
 
+/// Embed arbitrary image/video files (used for taxonomy prototype examples).
+pub fn embed_files(
+    model_id: &str,
+    model_base: &Path,
+    frames_dir: &Path,
+    paths: &[PathBuf],
+) -> Result<Vec<Vec<f32>>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = ensure_model(model_base, model_id)?;
+    let embedder = VisionEmbedder::from_local_dir(&dir)
+        .build()
+        .map_err(|e| anyhow!("load vision model {}: {e}", dir.display()))?;
+    let model_size = embedder.config.model_cfg.vision_cfg.image_size;
+    let mut out = Vec::with_capacity(paths.len());
+    for chunk in paths.chunks(8) {
+        let mut images = Vec::new();
+        let mut owners: Vec<usize> = Vec::new();
+        for (item_idx, path) in chunk.iter().enumerate() {
+            let (_, kind) = crate::media::classify_path(path)
+                .ok_or_else(|| anyhow!("unsupported example media {}", path.display()))?;
+            let kind_str = kind.as_str();
+            let hash = if kind_str == "video" {
+                crate::scan::hash_file(path).with_context(|| format!("hash {}", path.display()))?
+            } else {
+                String::new()
+            };
+            let pstr = path.to_string_lossy().into_owned();
+            let frames = decode_item(&hash, &pstr, kind_str, frames_dir, model_size)
+                .with_context(|| format!("decode example {}", path.display()))?;
+            for f in frames {
+                images.push(f.img);
+                owners.push(item_idx);
+            }
+        }
+        let arr = embedder
+            .embed_images(&images)
+            .map_err(|e| anyhow!("embed examples: {e}"))?;
+        let mut per: Vec<Vec<(i64, i64, Vec<f32>)>> = vec![Vec::new(); chunk.len()];
+        for (i, &item_idx) in owners.iter().enumerate() {
+            let row = arr.row(i);
+            let vec = normalize(row.iter().copied().collect());
+            per[item_idx].push((0, 0, vec));
+        }
+        for frames in per {
+            if frames.is_empty() {
+                anyhow::bail!("example produced no embedding");
+            }
+            out.push(mean_vector(&frames));
+        }
+    }
+    Ok(out)
+}
+
 fn mean_vector(frames: &[(i64, i64, Vec<f32>)]) -> Vec<f32> {
     let Some((_, _, first)) = frames.first() else {
         return Vec::new();

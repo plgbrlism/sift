@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::media::Kind;
 
+pub type ClassificationRow = (String, String, f32, f32, String);
+
 pub struct Catalog {
     conn: Connection,
 }
@@ -117,7 +119,25 @@ impl Catalog {
                     vector    BLOB NOT NULL,
                     PRIMARY KEY (model_id, hash, frame_idx)
                 );
-                PRAGMA user_version = 5;",
+                CREATE TABLE IF NOT EXISTS text_embeddings (
+                    model_id  TEXT NOT NULL,
+                    text_hash TEXT NOT NULL,
+                    dim       INTEGER NOT NULL,
+                    dtype     TEXT NOT NULL DEFAULT 'f16',
+                    vector    BLOB NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (model_id, text_hash)
+                );
+                CREATE TABLE IF NOT EXISTS prototype_embeddings (
+                    model_id  TEXT NOT NULL,
+                    cache_key TEXT NOT NULL,
+                    dim       INTEGER NOT NULL,
+                    dtype     TEXT NOT NULL DEFAULT 'f16',
+                    vector    BLOB NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (model_id, cache_key)
+                );
+                PRAGMA user_version = 6;",
             )?;
         } else {
             if version < 2 {
@@ -171,6 +191,29 @@ impl Catalog {
                         PRIMARY KEY (model_id, hash, frame_idx)
                      );
                      PRAGMA user_version = 5;",
+                )?;
+            }
+            if version < 6 {
+                self.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS text_embeddings (
+                        model_id  TEXT NOT NULL,
+                        text_hash TEXT NOT NULL,
+                        dim       INTEGER NOT NULL,
+                        dtype     TEXT NOT NULL DEFAULT 'f16',
+                        vector    BLOB NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                        PRIMARY KEY (model_id, text_hash)
+                     );
+                     CREATE TABLE IF NOT EXISTS prototype_embeddings (
+                        model_id  TEXT NOT NULL,
+                        cache_key TEXT NOT NULL,
+                        dim       INTEGER NOT NULL,
+                        dtype     TEXT NOT NULL DEFAULT 'f16',
+                        vector    BLOB NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                        PRIMARY KEY (model_id, cache_key)
+                     );
+                     PRAGMA user_version = 6;",
                 )?;
             }
         }
@@ -491,18 +534,177 @@ impl Catalog {
         let mut out = Vec::new();
         for row in rows {
             let (hash, bytes) = row?;
-            if bytes.len() % 2 != 0 {
-                anyhow::bail!("embedding for {hash} has odd byte length {}", bytes.len());
-            }
-            let vec: Vec<f32> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| half::f16::from_le_bytes(*b).to_f32())
-                .collect();
-            out.push((hash, vec));
+            out.push((hash, decode_f16(&bytes)?));
         }
         Ok(out)
+    }
+
+    pub fn get_embedding(&self, model_id: &str, hash: &str) -> Result<Option<Vec<f32>>> {
+        use rusqlite::OptionalExtension;
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT vector FROM embeddings WHERE model_id = ?1 AND hash = ?2",
+                params![model_id, hash],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match bytes {
+            Some(b) => Ok(Some(decode_f16(&b)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn load_frame_embeddings(
+        &self,
+        model_id: &str,
+    ) -> Result<std::collections::HashMap<String, Vec<Vec<f32>>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hash, vector FROM frame_embeddings WHERE model_id = ?1 ORDER BY hash, frame_idx",
+        )?;
+        let rows = stmt.query_map([model_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut map: std::collections::HashMap<String, Vec<Vec<f32>>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (hash, bytes) = row?;
+            map.entry(hash).or_default().push(decode_f16(&bytes)?);
+        }
+        Ok(map)
+    }
+
+    pub fn load_text_embeddings(
+        &self,
+        model_id: &str,
+    ) -> Result<std::collections::HashMap<String, Vec<f32>>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT text_hash, vector FROM text_embeddings WHERE model_id = ?1")?;
+        let rows = stmt.query_map([model_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (k, bytes) = row?;
+            map.insert(k, decode_f16(&bytes)?);
+        }
+        Ok(map)
+    }
+
+    pub fn put_text_embeddings(
+        &mut self,
+        model_id: &str,
+        items: &[(String, Vec<f32>)],
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO text_embeddings (model_id, text_hash, dim, dtype, vector)
+                 VALUES (?1, ?2, ?3, 'f16', ?4)",
+            )?;
+            for (text_hash, vec) in items {
+                stmt.execute(params![
+                    model_id,
+                    text_hash,
+                    vec.len() as i64,
+                    encode_f16(vec)
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_prototype(&self, model_id: &str, cache_key: &str) -> Result<Option<Vec<f32>>> {
+        use rusqlite::OptionalExtension;
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT vector FROM prototype_embeddings WHERE model_id = ?1 AND cache_key = ?2",
+                params![model_id, cache_key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match bytes {
+            Some(b) => Ok(Some(decode_f16(&b)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn put_prototype(&mut self, model_id: &str, cache_key: &str, vec: &[f32]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO prototype_embeddings (model_id, cache_key, dim, dtype, vector)
+             VALUES (?1, ?2, ?3, 'f16', ?4)",
+            params![model_id, cache_key, vec.len() as i64, encode_f16(vec)],
+        )?;
+        Ok(())
+    }
+
+    pub fn pending_classifications(
+        &self,
+        taxonomy_hash: &str,
+        model_id: &str,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.hash FROM embeddings e
+             WHERE e.model_id = ?1
+               AND NOT EXISTS (
+                 SELECT 1 FROM classifications c
+                 WHERE c.taxonomy_hash = ?2 AND c.model_id = ?1 AND c.hash = e.hash
+               )
+             ORDER BY e.hash",
+        )?;
+        let rows = stmt.query_map(params![model_id, taxonomy_hash], |r| r.get(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn put_classifications(
+        &mut self,
+        taxonomy_hash: &str,
+        model_id: &str,
+        items: &[ClassificationRow],
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO classifications
+                    (taxonomy_hash, model_id, hash, category, score, margin, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (hash, cat, score, margin, source) in items {
+                stmt.execute(params![
+                    taxonomy_hash,
+                    model_id,
+                    hash,
+                    cat,
+                    score,
+                    margin,
+                    source
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn classification_count(&self, taxonomy_hash: &str, model_id: &str) -> Result<i64> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM classifications WHERE taxonomy_hash = ?1 AND model_id = ?2",
+            params![taxonomy_hash, model_id],
+            |r| r.get(0),
+        )?;
+        Ok(n)
     }
 
     pub fn paths_by_hash(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
@@ -557,7 +759,25 @@ impl Catalog {
         Ok(len.unwrap_or(-1))
     }
 
-    #[cfg(test)]
+    pub fn load_classifications(
+        &self,
+        taxonomy_hash: &str,
+        model_id: &str,
+    ) -> Result<Vec<ClassificationRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hash, category, score, margin, source FROM classifications
+             WHERE taxonomy_hash = ?1 AND model_id = ?2 ORDER BY hash",
+        )?;
+        let rows = stmt.query_map(params![taxonomy_hash, model_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn file_hash(&self, path: &str) -> Result<Option<String>> {
         use rusqlite::OptionalExtension;
         Ok(self
@@ -571,6 +791,24 @@ impl Catalog {
 
 pub fn default_catalog_path(out: &Path) -> PathBuf {
     out.join(".sift").join("catalog.sqlite")
+}
+
+fn encode_f16(vec: &[f32]) -> Vec<u8> {
+    vec.iter()
+        .flat_map(|v| half::f16::from_f32(*v).to_le_bytes())
+        .collect()
+}
+
+fn decode_f16(bytes: &[u8]) -> Result<Vec<f32>> {
+    if !bytes.len().is_multiple_of(2) {
+        anyhow::bail!("embedding has odd byte length {}", bytes.len());
+    }
+    Ok(bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| half::f16::from_le_bytes(*b).to_f32())
+        .collect())
 }
 
 fn root_id(root: &Path) -> String {

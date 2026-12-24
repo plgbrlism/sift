@@ -1,5 +1,6 @@
 mod apply;
 mod catalog;
+mod classify;
 mod cluster;
 mod dedup;
 mod embed;
@@ -8,6 +9,7 @@ mod media;
 mod models;
 mod scan;
 mod signature;
+mod taxonomy;
 mod video;
 
 use anyhow::{Context, Result};
@@ -73,6 +75,18 @@ enum Command {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    /// taxonomy config helpers
+    Taxonomy {
+        #[command(subcommand)]
+        command: TaxonomyCommand,
+    },
+    /// classify embedded media against a taxonomy using prompts/examples
+    Classify {
+        #[arg(long)]
+        taxonomy: PathBuf,
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// build HNSW index and mutual-neighbor visual clusters
     Cluster {
         #[arg(long)]
@@ -93,6 +107,17 @@ enum Command {
         limit: Option<usize>,
         #[arg(long, default_value_t = 8)]
         batch_size: usize,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TaxonomyCommand {
+    /// write a starter taxonomy.toml
+    Init {
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -265,6 +290,56 @@ fn run(cli: Cli) -> Result<()> {
                 println!(
                     "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
                     r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
+                );
+            })?;
+        }
+        Command::Taxonomy {
+            command: TaxonomyCommand::Init { file, force },
+        } => {
+            let path = file.unwrap_or_else(|| PathBuf::from("taxonomy.toml"));
+            let written = taxonomy::init(&path, force)?;
+            let bytes = std::fs::metadata(&written)?.len();
+            let data = serde_json::json!({"path": written.to_string_lossy(), "bytes": bytes});
+            let env = Envelope::new("taxonomy init", data, Vec::new());
+            emit(cli.json, &env, |_| {
+                println!("wrote starter taxonomy {}", written.display());
+            })?;
+        }
+        Command::Classify { taxonomy, model } => {
+            let opts = classify::ClassifyOptions {
+                taxonomy,
+                model: model.unwrap_or_else(|| models::default_model.to_string()),
+                model_dir: model_base,
+                frames_dir: cli.out.join(".sift").join("frames"),
+                out: cli.out.clone(),
+            };
+            let report = classify::classify(&mut cat, &opts)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("classify", report, errors);
+            emit(cli.json, &env, |r| {
+                let accepted: usize = r
+                    .counts
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "unknown")
+                    .map(|(_, v)| *v)
+                    .sum();
+                println!(
+                    "{}: {} classified ({} pending, {} already), {} accepted, {} unknown, {} ms",
+                    r.model,
+                    r.classified,
+                    r.pending,
+                    r.already_classified,
+                    accepted,
+                    r.unknown,
+                    r.elapsed_ms
                 );
             })?;
         }

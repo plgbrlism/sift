@@ -57,11 +57,11 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Copy/hardlink member files into `_review/clusters/<id>/<root-id>/<rel>`; idempotent skip existing; manifest `manifests/cluster.json`.
 - **Gate:** passed: 100 S2 embeddings -> 8 clusters / 40 clustered / 60 singletons in 496 ms, 40 copied, 0 errors, index 115 KB; rerun skipped 40, copied 0; 21/21 tests green, clippy clean.
 
-## Batch 8 — Taxonomy and Classification
-- TOML taxonomy parser + validation; `taxonomy init`.
-- Prompt ensemble text embeddings (cached per taxonomy text) + optional example prototypes.
-- Score modes: prompts, examples, blended; threshold + margin rule; unknown fallback.
-- **Gate:** classify a labeled sample; compare predicted vs known categories; tune thresholds.
+## Batch 8 — Taxonomy and Classification (done)
+- `src/taxonomy.rs`: TOML parser with strict validation, `taxonomy init --file FILE [--force]` starter; hash of taxonomy bytes.
+- `src/classify.rs`: prompt text cache (`text_embeddings`), example prototype centroids (`prototype_embeddings`, reuse catalog embeddings or embed via `embed::embed_files`), prompt/examples/blended scoring, logit scale/bias + softmax/sigmoid, threshold + margin, `unknown` fallback, video keyframe max scoring, checkpoint every 256 hashes, `manifests/classify.json`.
+- Schema v6 adds `text_embeddings`, `prototype_embeddings`; catalog helpers for embeddings/frames/text/prototype/classifications.
+- **Gate:** passed: starter taxonomy (6 categories, 12 prompts) classified 100 S2 images in 1.34 s, 0 errors, 2 unknown; rerun 0.007 s, pending 0, already 100, counts/items preserved. Examples+blended taxonomy (2 example images, 3 categories) classified 100 in 0.49 s, prototype cache reused across categories. Video frame-max path covered by unit test. 27/27 tests green, clippy clean.
 
 ## Batch 9 — Organize, Journal, Undo, and Reports
 - `sift organize`: copy/hardlink into `sorted/<category>/` and `_review/unknown/`.

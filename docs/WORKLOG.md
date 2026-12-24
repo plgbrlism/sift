@@ -374,3 +374,45 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 7, then Batch 8: TOML taxonomy, prompt/prototype classification with threshold+margin, `taxonomy init`.
+
+---
+
+## 2026-12-24 — Batch 8: Taxonomy and Classification
+
+### Achieved
+- Added `toml = "0.8"`.
+- `src/taxonomy.rs`:
+  - `Taxonomy`/`Category` structs; strict parser (`deny_unknown_fields`, `description` allowed), `version = 1`, `[[categories]]`.
+  - Validation: non-empty unique names, reserved `unknown` rejected, unique safe output folder names, prompts/examples required, threshold/margin/prompt_weight finite in 0..1, duplicate output rejected, unknown keys rejected.
+  - `taxonomy init --file FILE [--force]` writes starter taxonomy (6 generic categories, 12 prompts); `--file` used because global `--out` collides with subcommand `--out`.
+  - Taxonomy hash = blake3 of file bytes.
+- Catalog schema v6: `text_embeddings` (prompt cache) and `prototype_embeddings` (example centroid cache); helpers `get_embedding`, `load_frame_embeddings`, `load_text_embeddings`, `put_text_embeddings`, `get_prototype`, `put_prototype`, `pending_classifications`, `put_classifications`, `classification_count`, `load_classifications`; `file_hash` made public; f16 encode/decode helpers.
+- `src/embed.rs`: `embed_files(model_id, model_base, frames_dir, paths)` embeds arbitrary example images/videos (video keyframes cached, mean vector per file).
+- `src/classify.rs`:
+  - Prompt embeddings cached by `(model_id, blake3(text))`; only missing prompts load `TextEmbedder`; normalized.
+  - Example prototypes: collect files recursively, cache key from sorted path/size/mtime, reuse catalog embeddings by content hash when present, else `embed_files`; centroid mean normalized; cached.
+  - Modes: prompts (max prompt cosine), examples (centroid cosine), blended (`prompt_weight` default 0.5).
+  - Scores -> logits via `model_config.json` `logit_scale`/`logit_bias`; softmax across categories (sigmoid if configured); accept top if `top_prob >= threshold` and `top_prob - second_prob >= margin`, else `unknown` source `threshold`.
+  - Video hashes use `frame_embeddings` max cosine per category; images use mean embedding.
+  - Pending checkpoints every 256 hashes; manifest `manifests/classify.json` contains full current items + counts + stats + errors.
+- CLI: `sift taxonomy init [--file FILE] [--force]`, `sift classify --taxonomy FILE [--model ID]`.
+- Tests: taxonomy validation cases, starter valid, decision threshold/margin, softmax/sigmoid, end-to-end with cached prompt vectors + video frame-max path. Total 27 tests.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 27/27 pass.
+- Gate starter taxonomy on 100 S2 image embeddings:
+  - First run: 1.34 s, 100 classified, 0 errors, 2 unknown; counts across 6 categories; 12 text embeddings cached.
+  - Rerun: 0.007 s, pending 0, already 100, counts and 100 items preserved.
+- Gate examples/blended taxonomy (2 example images, 3 categories):
+  - 0.49 s, 100 classified, 0 errors, 2 unknown; prototype cache row reused across two categories sharing examples; blended path executed.
+- Unit test covers video frame-max overriding mean vector.
+
+### Decisions
+- Softmax probability scale used for threshold/margin (matches default 0.25/0.05); raw cosine not used for decision.
+- Unknown stored as category `unknown` with source `threshold`; accepted items store mode (`prompts`/`examples`/`blended`).
+- Prototype cache key includes example file paths/sizes/mtimes; catalog embeddings reused by content hash when examples are already indexed.
+- `taxonomy init` flag renamed `--file` to avoid clap collision with global `--out`; docs updated.
+- Threshold/margin defaults remain 0.25/0.05; labeled-sample comparison and tuning still open (gate used generic taxonomy, not user-labeled categories).
+
+### Next
+- Commit Batch 8, then Batch 9: organize output into `sorted/<category>/` + `_review/unknown/`, journal/undo, attribution, final reports.

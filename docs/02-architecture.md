@@ -42,7 +42,9 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `signatures`: hash, dhash (u64), width, height, luma (64x64 blob)
   - `embeddings`: model_id, hash, dim, dtype (`f16`), vector, created_at
   - `frame_embeddings`: model_id, hash, frame_idx, ts_ms, dim, dtype, vector (per video keyframe)
-  - `classifications`: taxonomy version, model_id, hash, category, score, margin, source, classified_at
+  - `classifications`: taxonomy_hash, model_id, hash, category, score, margin, source, classified_at
+  - `text_embeddings`: model_id, text_hash, dim, dtype, vector (prompt cache)
+  - `prototype_embeddings`: model_id, cache_key, dim, dtype, vector (example centroid cache)
   - `journal`: id, ts, op, src, dst, hash, status
   - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.

@@ -48,22 +48,29 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 ## 6. Taxonomy Classification
 Config comes from a user-provided TOML file (`--taxonomy`). No hard-coded category list is required.
 
-- Each category may define:
-  - `name`: output folder name.
+- TOML: `version = 1`, `[[categories]]` entries with:
+  - `name`: category name (unique, not `unknown`).
+  - `output`: optional output folder override (unique, single path component).
   - `prompts`: list of text descriptions for zero-shot classification.
   - `examples`: optional list of folders/files for prototype embeddings (few-shot centroids).
-  - `threshold`: minimum cosine/score to accept.
-  - `margin`: minimum top-1 minus top-2 gap.
-  - `output`: optional folder name override.
+  - `threshold`: minimum top probability to accept (default `0.25`).
+  - `margin`: minimum top-1 minus top-2 probability gap (default `0.05`).
+  - `prompt_weight`: optional 0..1 weight for prompt score when both prompts and examples exist (default `0.5`).
+  - `description`: optional user note, ignored by scoring.
+- Validation rejects unknown keys, missing prompts+examples, duplicate names/outputs, invalid output paths, reserved `unknown`, out-of-range threshold/margin/weight, unsupported version.
 - Score modes:
-  - `prompts` only: text prompt ensemble, take best prompt per category.
-  - `examples` only: cosine similarity to category centroid.
-  - both: blended score (default 50/50, configurable).
-- Decision rule: accept top category only if `top_score >= threshold` AND `top_score - second_score >= margin`. Otherwise route to `_review/unknown/`.
-- Classification is never run on videos without embeddings; video classification uses keyframe vectors.
-- Store taxonomy hash in catalog so results are reproducible.
+  - `prompts` only: text prompt ensemble, best prompt cosine per category.
+  - `examples` only: cosine similarity to category centroid (mean of example embeddings, normalized).
+  - both: blended `prompt_weight * prompt + (1 - prompt_weight) * example`.
+- Prompt embeddings cached in `text_embeddings` keyed by `(model_id, blake3(text))`; only uncached prompts load `TextEmbedder`.
+- Example files: images/videos under listed paths; content hash looked up in catalog embeddings first, otherwise embedded via `embed::embed_files` (videos use keyframes). Centroid cached in `prototype_embeddings` keyed by model + blake3 of sorted example paths/sizes/mtimes.
+- Category scores -> logits (`score * logit_scale + logit_bias` from `model_config.json`), softmax across categories (or sigmoid when `activation_function = "sigmoid"`).
+- Decision rule: accept top category only if `top_prob >= threshold` AND `top_prob - second_prob >= margin`. Otherwise category `unknown`, source `threshold`.
+- Video classification uses per-keyframe vectors from `frame_embeddings` with max cosine per category; images use the mean embedding row.
+- Store taxonomy file hash in `classifications` so results are reproducible; reruns skip hashes already classified for `(taxonomy_hash, model_id)`.
+- Writes `manifests/classify.json` with full current classification items (`hash`, `category`, `score`, `margin`, `source`), counts, pending/classified stats, errors.
 
-Starter taxonomy is created only by `sift taxonomy init`; it is not embedded in the binary.
+Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`; it is not embedded in the binary.
 
 ## 7. Organize / Output
 - `sift organize` copies or hardlinks unique media into:

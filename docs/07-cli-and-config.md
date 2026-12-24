@@ -18,9 +18,9 @@ sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; de
 sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
-sift classify --taxonomy <FILE>   Zero-shot / prototype classify against taxonomy
+sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
 sift organize                      Copy/hardlink classified media into sorted/
-sift taxonomy init [--out FILE]   Write starter taxonomy.toml
+sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
 sift status                        Show catalog counts and pending work
 ```
 
@@ -60,6 +60,7 @@ prompts = [
 examples = []                        # optional folders/files for prototypes
 threshold = 0.25
 margin = 0.05
+prompt_weight = 0.5                  # optional, only when prompts + examples both set
 
 [[categories]]
 name = "family"
@@ -75,6 +76,8 @@ Rules:
 - Categories with neither enough confidence nor margin go to `_review/unknown/`.
 - Different categories must have unique output folder names.
 - Taxonomy hash is stored with classifications so reruns are traceable.
+- Unknown keys are rejected; `description` is allowed as a note.
+- `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
 
 ## Config Resolution
 1. CLI flags
