@@ -45,7 +45,7 @@ struct Api {
 unsafe impl Send for Api {}
 unsafe impl Sync for Api {}
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
 const names: [&str; 2] = ["libheif.so.1", "libheif.so"];
 #[cfg(target_os = "macos")]
 const names: [&str; 2] = ["libheif.1.dylib", "libheif.dylib"];
