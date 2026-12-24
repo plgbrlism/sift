@@ -8,6 +8,7 @@ mod heif;
 mod media;
 mod models;
 mod organize;
+mod progress;
 mod scan;
 mod signature;
 mod taxonomy;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 
 use crate::catalog::{Catalog, default_catalog_path};
 use crate::dedup::Plan;
+use crate::progress::{Progress, ProgressMode};
 use crate::scan::{ScanError, scan};
 
 #[derive(Parser, Debug)]
@@ -53,6 +55,10 @@ struct Cli {
     /// local model directory; default <out>/.sift/models
     #[arg(long, global = true)]
     model_dir: Option<PathBuf>,
+
+    /// progress display on stderr (stdout json stays clean)
+    #[arg(long, global = true, value_enum, default_value_t = ProgressMode::Auto)]
+    progress: ProgressMode,
 
     #[command(subcommand)]
     command: Command,
@@ -163,6 +169,13 @@ enum DedupCommand {
 }
 
 #[derive(Serialize)]
+struct StatusData {
+    #[serde(flatten)]
+    catalog: crate::catalog::Stats,
+    progress: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
 struct Envelope<T: Serialize> {
     command: String,
     version: u32,
@@ -216,7 +229,9 @@ fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Command::Scan { roots } => {
-            let (report, errors) = scan(&mut cat, &roots, cli.jobs)?;
+            let progress = Progress::new("scan", &cli.out, cli.progress);
+            let (report, errors) = scan(&mut cat, &roots, cli.jobs, &progress)?;
+            progress.finish();
             let manifest = cli.out.join("manifests").join("scan.json");
             if let Some(parent) = manifest.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -247,22 +262,81 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Status => {
             let stats = cat.stats()?;
-            let env = Envelope::new("status", stats, Vec::new());
+            let active = progress::read_state(&cli.out);
+            let data = StatusData {
+                catalog: stats,
+                progress: active,
+            };
+            let env = Envelope::new("status", data, Vec::new());
             emit(cli.json, &env, |s| {
                 println!(
-                    "catalog {}: {} files ({} images, {} videos), {} unique hashes",
+                    "catalog {}: {} files ({} images, {} videos), {} unique hashes, {} media hashes, {} roots",
                     catalog_path.display(),
-                    s.files,
-                    s.images,
-                    s.videos,
-                    s.unique_hashes
+                    s.catalog.files,
+                    s.catalog.images,
+                    s.catalog.videos,
+                    s.catalog.unique_hashes,
+                    s.catalog.media_hashes,
+                    s.catalog.roots
                 );
+                for m in &s.catalog.models {
+                    println!(
+                        "  embeddings {}: {} done, {} frames, {} pending",
+                        m.model_id, m.embeddings, m.frames, m.pending
+                    );
+                }
+                for c in &s.catalog.classifications {
+                    println!(
+                        "  classify {} model {} : {} done, {} unknown",
+                        &c.taxonomy_hash[..c.taxonomy_hash.len().min(12)],
+                        c.model_id,
+                        c.count,
+                        c.unknown
+                    );
+                }
+                if let Some(p) = &s.progress {
+                    let done = p.get("done").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let total = p.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let pct = done
+                        .checked_mul(100)
+                        .and_then(|v| v.checked_div(total))
+                        .unwrap_or(0);
+                    let rate = p
+                        .get("rate_per_sec")
+                        .and_then(|v| v.as_f64())
+                        .map(|r| format!("{:.1}/s", r))
+                        .unwrap_or_else(|| "?".into());
+                    let eta = p
+                        .get("eta_sec")
+                        .and_then(|v| v.as_f64())
+                        .map(|e| format!("{}s", e.round()))
+                        .unwrap_or_else(|| "?".into());
+                    let rss = p
+                        .get("rss_bytes")
+                        .and_then(|v| v.as_u64())
+                        .map(|b| format!("{}MB", b / 1_048_576))
+                        .unwrap_or_else(|| "?".into());
+                    println!(
+                        "  active job: {} {} {}/{} {} {}% rate {} eta {} rss {}",
+                        p.get("command").and_then(|v| v.as_str()).unwrap_or("?"),
+                        p.get("phase").and_then(|v| v.as_str()).unwrap_or("?"),
+                        done,
+                        total,
+                        p.get("unit").and_then(|v| v.as_str()).unwrap_or(""),
+                        pct,
+                        rate,
+                        eta,
+                        rss,
+                    );
+                }
             })?;
         }
         Command::Dedup {
             command: DedupCommand::Plan { kinds },
         } => {
-            let plan = dedup::plan(&mut cat, &kinds)?;
+            let progress = Progress::new("dedup plan", &cli.out, cli.progress);
+            let plan = dedup::plan(&mut cat, &kinds, &progress)?;
+            progress.finish();
             let manifest = cli.out.join("manifests").join("dedup.plan.json");
             if let Some(parent) = manifest.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -290,7 +364,9 @@ fn run(cli: Cli) -> Result<()> {
                 .with_context(|| format!("read plan {}", plan_path.display()))?;
             let parsed: Plan = serde_json::from_str(&text)
                 .with_context(|| format!("parse plan {}", plan_path.display()))?;
-            let report = apply::apply(&mut cat, &parsed, &cli.out)?;
+            let progress = Progress::new("dedup apply", &cli.out, cli.progress);
+            let report = apply::apply(&mut cat, &parsed, &cli.out, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()
@@ -312,7 +388,9 @@ fn run(cli: Cli) -> Result<()> {
             command: ModelsCommand::Fetch { model },
         } => {
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            let report = models::fetch(&model_base, &model)?;
+            let progress = Progress::new("models fetch", &cli.out, cli.progress);
+            let report = models::fetch(&model_base, &model, &progress)?;
+            progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
             emit(cli.json, &env, |r| {
                 println!(
@@ -341,7 +419,9 @@ fn run(cli: Cli) -> Result<()> {
                 frames_dir: cli.out.join(".sift").join("frames"),
                 out: cli.out.clone(),
             };
-            let report = classify::classify(&mut cat, &opts)?;
+            let progress = Progress::new("classify", &cli.out, cli.progress);
+            let report = classify::classify(&mut cat, &opts, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()
@@ -382,7 +462,9 @@ fn run(cli: Cli) -> Result<()> {
                 out: cli.out.clone(),
                 apply,
             };
-            let report = organize::organize(&mut cat, &opts)?;
+            let progress = Progress::new("organize", &cli.out, cli.progress);
+            let report = organize::organize(&mut cat, &opts, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()
@@ -415,7 +497,9 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Undo => {
-            let report = undo::undo(&mut cat, &cli.out)?;
+            let progress = Progress::new("undo", &cli.out, cli.progress);
+            let report = undo::undo(&mut cat, &cli.out, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()
@@ -447,7 +531,9 @@ fn run(cli: Cli) -> Result<()> {
                 threshold,
                 out: cli.out.clone(),
             };
-            let report = cluster::cluster(&mut cat, &opts)?;
+            let progress = Progress::new("cluster", &cli.out, cli.progress);
+            let report = cluster::cluster(&mut cat, &opts, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()
@@ -486,7 +572,9 @@ fn run(cli: Cli) -> Result<()> {
                 limit,
                 batch_size,
             };
-            let report = embed::embed(&mut cat, &opts)?;
+            let progress = Progress::new("embed", &cli.out, cli.progress);
+            let report = embed::embed(&mut cat, &opts, &progress)?;
+            progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
                 .iter()

@@ -8,6 +8,7 @@ use std::time::Instant;
 use crate::apply::{locate, place, record_journal};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
+use crate::progress::Progress;
 use crate::taxonomy;
 
 #[derive(Debug, Serialize)]
@@ -54,7 +55,11 @@ pub struct OrganizeOptions {
     pub apply: bool,
 }
 
-pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeReport> {
+pub fn organize(
+    cat: &mut Catalog,
+    opts: &OrganizeOptions,
+    progress: &Progress,
+) -> Result<OrganizeReport> {
     let start = Instant::now();
     let tax = taxonomy::load(&opts.taxonomy)?;
     let classifications = cat.load_classifications(&tax.hash, &opts.model)?;
@@ -81,6 +86,17 @@ pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeRep
             },
             Err(_) => HashSet::new(),
         };
+    let total_paths: u64 = classifications
+        .iter()
+        .filter_map(|(hash, _, _, _, _)| paths.get(hash))
+        .flat_map(|ps| ps.iter())
+        .filter(|p| !dedup_copies.contains(*p))
+        .count() as u64;
+    progress.set_phase(
+        if opts.apply { "organize" } else { "plan" },
+        total_paths,
+        "files",
+    );
     let mut report = OrganizeReport {
         taxonomy: opts.taxonomy.to_string_lossy().into_owned(),
         taxonomy_hash: tax.hash.clone(),
@@ -134,6 +150,7 @@ pub fn organize(cat: &mut Catalog, opts: &OrganizeOptions) -> Result<OrganizeRep
                 report.skipped_dedup += 1;
                 continue;
             }
+            progress.inc(1);
             report.planned_files += 1;
             let src = Path::new(src_path);
             let Some((root_id, rel)) = locate(&roots, src_path) else {

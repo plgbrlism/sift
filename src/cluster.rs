@@ -8,6 +8,7 @@ use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
 use crate::apply::{locate, place, record_journal};
 use crate::catalog::Catalog;
+use crate::progress::Progress;
 
 #[derive(Debug, Serialize)]
 pub struct ClusterError {
@@ -65,6 +66,7 @@ fn find_components(
     k: usize,
     threshold: f32,
     index_path: Option<&Path>,
+    progress: &Progress,
 ) -> Result<Vec<Vec<usize>>> {
     let n = items.len();
     if n == 0 {
@@ -87,10 +89,12 @@ fn find_components(
     index
         .reserve(n)
         .map_err(|e| anyhow!("reserve hnsw index: {e}"))?;
+    progress.set_phase("index", n as u64, "vectors");
     for (i, (_, vec)) in items.iter().enumerate() {
         index
             .add(i as u64, vec.as_slice())
             .map_err(|e| anyhow!("hnsw add {i}: {e}"))?;
+        progress.inc(1);
     }
     if let Some(path) = index_path {
         if let Some(parent) = path.parent() {
@@ -103,6 +107,7 @@ fn find_components(
     }
 
     let mut knn: Vec<HashSet<usize>> = vec![HashSet::new(); n];
+    progress.set_phase("search", n as u64, "vectors");
     for (i, (_, vec)) in items.iter().enumerate() {
         let matches = index
             .search(vec.as_slice(), (k + 1).min(n))
@@ -121,6 +126,7 @@ fn find_components(
                 }
             }
         }
+        progress.inc(1);
     }
 
     // mutual edges only, then greedy BFS with centroid check so chains
@@ -196,7 +202,11 @@ fn cluster_id(hashes: &[&str]) -> String {
     format!("cluster-{}", &h.finalize().to_hex()[..12])
 }
 
-pub fn cluster(cat: &mut Catalog, opts: &ClusterOptions) -> Result<ClusterReport> {
+pub fn cluster(
+    cat: &mut Catalog,
+    opts: &ClusterOptions,
+    progress: &Progress,
+) -> Result<ClusterReport> {
     if opts.k == 0 {
         anyhow::bail!("--k must be > 0");
     }
@@ -228,7 +238,14 @@ pub fn cluster(cat: &mut Catalog, opts: &ClusterOptions) -> Result<ClusterReport
         .out
         .join(".sift")
         .join(format!("hnsw-{safe_model}.usearch"));
-    let groups = find_components(&items, opts.k, opts.threshold, Some(&index_path))?;
+    let groups = find_components(&items, opts.k, opts.threshold, Some(&index_path), progress)?;
+    let total_paths: u64 = groups
+        .iter()
+        .filter(|g| g.len() >= 2)
+        .flat_map(|g| g.iter())
+        .map(|&i| paths.get(&items[i].0).map_or(0, |p| p.len() as u64))
+        .sum();
+    progress.set_phase("copy", total_paths, "files");
 
     let mut vectors = vec![Vec::new(); items.len()];
     for (i, (_, v)) in items.iter().enumerate() {
@@ -307,6 +324,7 @@ pub fn cluster(cat: &mut Catalog, opts: &ClusterOptions) -> Result<ClusterReport
         let dir = opts.out.join("_review").join("clusters").join(&id);
         for m in &member_objs {
             for src_path in &m.paths {
+                progress.inc(1);
                 let src = Path::new(src_path);
                 let Some((root_id, rel)) = locate(&roots, src_path) else {
                     report.errors.push(ClusterError {
@@ -399,7 +417,7 @@ mod tests {
             ("d".to_string(), norm(&[0.14, 0.99, 0.0, 0.0])),
             ("e".to_string(), norm(&[0.0, 0.0, 1.0, 0.0])),
         ];
-        let groups = find_components(&items, 3, 0.8, None).unwrap();
+        let groups = find_components(&items, 3, 0.8, None, &Progress::noop()).unwrap();
         let multi: Vec<&Vec<usize>> = groups.iter().filter(|g| g.len() > 1).collect();
         assert_eq!(multi.len(), 2);
         assert_eq!(multi[0], &vec![0, 1]);
@@ -414,7 +432,7 @@ mod tests {
             ("b".to_string(), norm(&[0.8, 0.6])),
             ("c".to_string(), norm(&[0.6, 0.8])),
         ];
-        let groups = find_components(&items, 1, 0.5, None).unwrap();
+        let groups = find_components(&items, 1, 0.5, None, &Progress::noop()).unwrap();
         let multi: Vec<&Vec<usize>> = groups.iter().filter(|g| g.len() > 1).collect();
         assert_eq!(multi.len(), 1);
         assert_eq!(multi[0], &vec![1, 2]);

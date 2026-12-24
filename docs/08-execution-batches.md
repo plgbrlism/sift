@@ -79,4 +79,10 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Organize: dry-run 10,131 planned / 5 dedup copies skipped; apply 1.37s, 10,131 hardlinked (9,854 `sorted/`, 277 `_review/unknown/`), 0 errors; 10,131 source sha256 checksums unchanged after apply.
 - Docs/README finalized, manifests verified, `WORKLOG.md` updated.
 - **Gate:** output tree complete; user verification/sign-off pending.
-- Known follow-ups: live progress reporting (stderr progress + `status` details) and bounded memory/spike fixes for large runs (frame batch cap, decode concurrency, pre-resize, ORT memory tuning).
+- Known follow-ups: live progress reporting (stderr progress + `status` details) done in Batch 11; bounded memory/spike fixes for large runs (frame batch cap, decode concurrency, pre-resize, ORT memory tuning) still open.
+
+## Batch 11 — Live Progress Visualization (done)
+- Added `indicatif`, `src/progress.rs` with `Progress` handle: stderr bar on TTY, plain 10s lines otherwise, `never` silent; atomic throttled `<out>/.sift/progress.json`; ETA/rate/RSS (Linux `/proc/self/statm`); cleanup on exit.
+- Global `--progress auto|always|never`; wired into scan, dedup plan/apply, embed, cluster, classify, organize, models fetch, undo.
+- `sift status` expanded with media hashes, roots, per-model embeddings/frames/pending, per-taxonomy/model classification counts, active job state.
+- **Gate:** passed: stdout JSON valid with progress on stderr; `--progress never` empty stderr; live `progress.json` observed mid-run with phase/done/total/rate/RSS; `status` showed active job and catalog stats; progress file removed at finish; 31/31 tests green, clippy clean.

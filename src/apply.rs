@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
+use crate::progress::Progress;
 use crate::scan::hash_file;
 
 #[derive(Debug, Serialize, Default)]
@@ -141,11 +142,23 @@ pub(crate) fn record_journal(
     Ok(())
 }
 
-pub fn apply(cat: &mut Catalog, plan: &Plan, out: &Path) -> Result<ApplyReport> {
+pub fn apply(
+    cat: &mut Catalog,
+    plan: &Plan,
+    out: &Path,
+    progress: &Progress,
+) -> Result<ApplyReport> {
     let roots = cat.roots()?;
     let manifest_dir = out.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
 
+    let total: u64 = plan
+        .groups
+        .iter()
+        .filter(|g| !g.review_only)
+        .map(|g| g.copies.len() as u64)
+        .sum();
+    progress.set_phase("quarantine", total, "files");
     let mut report = ApplyReport::default();
     for group in &plan.groups {
         if group.review_only {
@@ -154,6 +167,7 @@ pub fn apply(cat: &mut Catalog, plan: &Plan, out: &Path) -> Result<ApplyReport> 
         report.groups += 1;
         report.copies += group.copies.len();
         for copy in &group.copies {
+            progress.inc(1);
             let src = Path::new(&copy.path);
             let (root_id, rel) = match locate(&roots, &copy.path) {
                 Some(v) => v,
@@ -295,12 +309,14 @@ mod tests {
         fs::write(root.join("c.jpg"), b"unique").unwrap();
 
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
-        scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
-        let plan = dedup::plan(&mut cat, &["exact".to_string()]).unwrap();
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
         assert_eq!(plan.groups.len(), 1);
         let copy_path = plan.groups[0].copies[0].path.clone();
 
-        let r1 = apply(&mut cat, &plan, &out).unwrap();
+        let pg2 = crate::progress::Progress::noop();
+        let r1 = apply(&mut cat, &plan, &out, &pg2).unwrap();
         assert_eq!(r1.placed, 1);
         assert_eq!(r1.errors.len(), 0);
         assert!(Path::new(&copy_path).exists(), "original remains");
@@ -314,7 +330,7 @@ mod tests {
         assert!(text.contains(&copy_path));
         assert!(out.join("manifests").join("dedup.apply.json").exists());
 
-        let r2 = apply(&mut cat, &plan, &out).unwrap();
+        let r2 = apply(&mut cat, &plan, &out, &pg2).unwrap();
         assert_eq!(r2.placed, 0);
         assert_eq!(r2.skipped, 1);
         assert_eq!(r2.errors.len(), 0);
@@ -323,7 +339,7 @@ mod tests {
         // conflicting existing destination is reported, not overwritten
         fs::remove_file(&placed.dst).unwrap();
         fs::write(&placed.dst, b"different").unwrap();
-        let r3 = apply(&mut cat, &plan, &out).unwrap();
+        let r3 = apply(&mut cat, &plan, &out, &pg2).unwrap();
         assert_eq!(r3.conflicts, 1);
         assert_eq!(r3.placed, 0);
         assert_eq!(fs::read(&placed.dst).unwrap(), b"different");
@@ -341,7 +357,13 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.jpg"), b"a").unwrap();
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
-        scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        scan(
+            &mut cat,
+            std::slice::from_ref(&root),
+            None,
+            &crate::progress::Progress::noop(),
+        )
+        .unwrap();
         let plan = Plan {
             groups: vec![dedup::Group {
                 kind: "similar".into(),
@@ -360,7 +382,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let r = apply(&mut cat, &plan, &out).unwrap();
+        let r = apply(&mut cat, &plan, &out, &crate::progress::Progress::noop()).unwrap();
         assert_eq!(r.groups, 0);
         assert_eq!(r.placed, 0);
         assert!(!out.join("_quarantine").exists());

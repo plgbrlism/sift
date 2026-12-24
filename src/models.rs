@@ -4,6 +4,8 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::progress::Progress;
+
 pub const default_model: &str = "RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX";
 
 #[derive(Debug, Serialize)]
@@ -27,7 +29,7 @@ fn split_id(model_id: &str) -> Result<(&str, &str)> {
         .ok_or_else(|| anyhow!("invalid model id {model_id:?}: expected owner/name"))
 }
 
-pub fn fetch(base: &Path, model_id: &str) -> Result<FetchReport> {
+pub fn fetch(base: &Path, model_id: &str, progress: &Progress) -> Result<FetchReport> {
     let (owner, name) = split_id(model_id)?;
     let dest = model_dir(base, model_id);
     fs::create_dir_all(&dest).with_context(|| format!("create {}", dest.display()))?;
@@ -42,6 +44,11 @@ pub fn fetch(base: &Path, model_id: &str) -> Result<FetchReport> {
         existing: 0,
         bytes: 0,
     };
+    progress.set_phase(
+        "fetch",
+        open_clip_inference::model_manager::MODEL_FILES.len() as u64,
+        "files",
+    );
     for file in open_clip_inference::model_manager::MODEL_FILES {
         let target = dest.join(file);
         if let Some(parent) = target.parent() {
@@ -63,6 +70,7 @@ pub fn fetch(base: &Path, model_id: &str) -> Result<FetchReport> {
         }
         report.files += 1;
         report.bytes += size;
+        progress.inc(1);
     }
     open_clip_inference::model_manager::verify_model_dir(&dest)
         .map_err(|e| anyhow!("model at {} is incomplete: {e}", dest.display()))?;

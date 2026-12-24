@@ -2,13 +2,21 @@
 
 ## Global Flags
 ```text
-sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] <command> ...
+sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] <command> ...
 ```
 - `--out`: output root. Default `/home/paul/Pictures/paul-archive/`.
 - `--catalog`: catalog path. Default `<out>/.sift/catalog.sqlite`.
-- `--json`: emit machine-readable JSON on stdout. Human logs go to stderr.
+- `--json`: emit machine-readable JSON on stdout. Human logs and progress go to stderr.
 - `--jobs`: worker threads. Default number of logical CPUs.
 - `--model-dir`: local model directory. Default `<out>/.sift/models`.
+- `--progress`: `auto` (default: TTY bar on stderr, plain 10s lines otherwise), `always` (forced progress on stderr), `never` (silent, no progress file).
+
+## Live Progress
+- Long commands (`scan`, `dedup plan`, `dedup apply`, `embed`, `cluster`, `classify`, `organize`, `models fetch`, `undo`) update stderr progress: phase, done/total, %, rate, ETA, frames/failed, RSS (Linux).
+- stdout stays clean: JSON envelope or final human summary unchanged.
+- `<out>/.sift/progress.json` written atomically, throttled to ~2s and phase changes; removed on finish/exit. Fields: `pid`, `command`, `phase`, `done`, `total`, `unit`, `frames`, `failed`, `rate_per_sec`, `eta_sec`, `elapsed_ms`, `rss_bytes`, `updated_at`.
+- A stale file means a crashed/killed job.
+- `sift status` shows catalog counts plus models (embeddings/frames/pending), classifications per taxonomy/model (done/unknown), and active job from `progress.json`.
 
 ## Commands
 ```text
@@ -22,7 +30,7 @@ sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify aga
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
 sift undo                          Remove sift-created files from journal (quarantine/organize/cluster), never originals
 sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
-sift status                        Show catalog counts and pending work
+sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
 ```
 
 ## Behavior Contract

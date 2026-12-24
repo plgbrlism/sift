@@ -31,6 +31,26 @@ pub struct Stats {
     pub images: i64,
     pub videos: i64,
     pub unique_hashes: i64,
+    pub media_hashes: i64,
+    pub roots: i64,
+    pub models: Vec<ModelStat>,
+    pub classifications: Vec<ClassificationStat>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ModelStat {
+    pub model_id: String,
+    pub embeddings: i64,
+    pub frames: i64,
+    pub pending: i64,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ClassificationStat {
+    pub taxonomy_hash: String,
+    pub model_id: String,
+    pub count: i64,
+    pub unknown: i64,
 }
 
 pub struct NewFile<'a> {
@@ -382,11 +402,95 @@ impl Catalog {
             [],
             |r| r.get(0),
         )?;
+        let media_hashes: i64 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT hash) FROM files
+             WHERE kind IN ('image', 'video') AND hash IS NOT NULL AND hash != ''",
+            [],
+            |r| r.get(0),
+        )?;
+        let roots: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM roots", [], |r| r.get(0))?;
+
+        let mut model_ids = Vec::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT DISTINCT model_id FROM embeddings ORDER BY model_id")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                model_ids.push(row?);
+            }
+        }
+        let mut models = Vec::new();
+        for model_id in model_ids {
+            let embeddings: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM embeddings WHERE model_id = ?1",
+                [&model_id],
+                |r| r.get(0),
+            )?;
+            let frames: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM frame_embeddings WHERE model_id = ?1",
+                [&model_id],
+                |r| r.get(0),
+            )?;
+            let pending: i64 = self.conn.query_row(
+                "SELECT COUNT(DISTINCT f.hash) FROM files f
+                 LEFT JOIN embeddings e ON e.hash = f.hash AND e.model_id = ?1
+                 WHERE f.kind IN ('image', 'video') AND f.hash IS NOT NULL AND f.hash != ''
+                   AND e.hash IS NULL",
+                [&model_id],
+                |r| r.get(0),
+            )?;
+            models.push(ModelStat {
+                model_id,
+                embeddings,
+                frames,
+                pending,
+            });
+        }
+
+        let mut class_keys = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT DISTINCT taxonomy_hash, model_id FROM classifications
+                 ORDER BY taxonomy_hash, model_id",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                class_keys.push(row?);
+            }
+        }
+        let mut classifications = Vec::new();
+        for (taxonomy_hash, model_id) in class_keys {
+            let count: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM classifications WHERE taxonomy_hash = ?1 AND model_id = ?2",
+                params![&taxonomy_hash, &model_id],
+                |r| r.get(0),
+            )?;
+            let unknown: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM classifications
+                 WHERE taxonomy_hash = ?1 AND model_id = ?2 AND category = 'unknown'",
+                params![&taxonomy_hash, &model_id],
+                |r| r.get(0),
+            )?;
+            classifications.push(ClassificationStat {
+                taxonomy_hash,
+                model_id,
+                count,
+                unknown,
+            });
+        }
         Ok(Stats {
             files,
             images,
             videos,
             unique_hashes,
+            media_hashes,
+            roots,
+            models,
+            classifications,
         })
     }
 

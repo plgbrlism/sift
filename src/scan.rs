@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 
 use crate::catalog::{Catalog, NewFile};
 use crate::media::{self, Kind};
+use crate::progress::Progress;
 
 #[derive(Debug, Default, Serialize)]
 pub struct ScanError {
@@ -146,8 +147,10 @@ pub fn scan(
     cat: &mut Catalog,
     roots: &[PathBuf],
     _jobs: Option<usize>,
+    progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
     cat.add_roots(roots)?;
+    progress.set_phase("walk", 0, "files");
     let (entries, skipped, mut errors) = walk_roots(roots);
     let cached = cat.cached_files()?;
     let mut report = ScanReport {
@@ -199,14 +202,14 @@ pub fn scan(
         to_hash.push(i);
     }
 
+    progress.set_phase("hash", to_hash.len() as u64, "files");
     let results: Vec<(usize, Result<String, String>)> = to_hash
         .par_iter()
         .map(|&i| {
             let e = &entries[i];
-            (
-                i,
-                hash_file(Path::new(&e.path)).map_err(|err| err.to_string()),
-            )
+            let res = hash_file(Path::new(&e.path)).map_err(|err| err.to_string());
+            progress.inc(1);
+            (i, res)
         })
         .collect();
 
@@ -303,7 +306,8 @@ mod tests {
 
         let db = dir.join("catalog.sqlite");
         let mut cat = Catalog::open(&db).unwrap();
-        let (r1, errs) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        let pg = crate::progress::Progress::noop();
+        let (r1, errs) = scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         assert!(errs.is_empty());
         assert_eq!(r1.files_found, if cfg!(unix) { 4 } else { 3 });
         assert_eq!(r1.skipped_unsupported, 1);
@@ -332,7 +336,7 @@ mod tests {
             assert_eq!(ha, he);
         }
 
-        let (r2, _) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        let (r2, _) = scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         assert_eq!(r2.hashed, 0);
         assert_eq!(r2.reused, if cfg!(unix) { 4 } else { 3 });
         assert_eq!(r2.hardlinked, 0);
@@ -340,7 +344,7 @@ mod tests {
         // modified file forces rehash
         let p = root.join("c.mp4");
         std::fs::write(&p, b"changed-video-data").unwrap();
-        let (r3, _) = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        let (r3, _) = scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         assert_eq!(r3.hashed, 1);
         assert_eq!(r3.reused, if cfg!(unix) { 3 } else { 2 });
 

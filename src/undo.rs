@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::apply::record_journal;
 use crate::catalog::Catalog;
+use crate::progress::Progress;
 
 #[derive(Debug, Serialize)]
 pub struct UndoError {
@@ -26,11 +27,13 @@ fn is_sift_created(op: &str) -> bool {
     op.starts_with("quarantine:") || op.starts_with("organize:") || op.starts_with("cluster:")
 }
 
-pub fn undo(cat: &mut Catalog, out: &Path) -> Result<UndoReport> {
+pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoReport> {
     let start = Instant::now();
     let out_canon = out.canonicalize().unwrap_or_else(|_| out.to_path_buf());
     let cwd = std::env::current_dir()?;
     let entries = cat.journal_entries()?;
+    let total: u64 = entries.iter().filter(|e| is_sift_created(&e.op)).count() as u64;
+    progress.set_phase("undo", total, "entries");
     let mut report = UndoReport {
         removed: 0,
         skipped: 0,
@@ -38,7 +41,11 @@ pub fn undo(cat: &mut Catalog, out: &Path) -> Result<UndoReport> {
         elapsed_ms: 0,
     };
     for entry in entries {
-        if !is_sift_created(&entry.op) || entry.dst.is_empty() {
+        if !is_sift_created(&entry.op) {
+            continue;
+        }
+        progress.inc(1);
+        if entry.dst.is_empty() {
             continue;
         }
         let raw = PathBuf::from(&entry.dst);
@@ -136,19 +143,20 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         fs::write(root.join("b.jpg"), b"same").unwrap();
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
-        scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
-        let plan = dedup::plan(&mut cat, &["exact".to_string()]).unwrap();
-        let r = apply::apply(&mut cat, &plan, &out).unwrap();
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &pg).unwrap();
+        let r = apply::apply(&mut cat, &plan, &out, &pg).unwrap();
         assert_eq!(r.placed, 1);
         let dst = r.items[0].dst.clone();
         assert!(Path::new(&dst).exists());
-        let u = undo(&mut cat, &out).unwrap();
+        let u = undo(&mut cat, &out, &pg).unwrap();
         assert_eq!(u.removed, 1);
         assert_eq!(u.errors.len(), 0);
         assert!(!Path::new(&dst).exists());
         assert!(root.join("a.jpg").exists());
         assert!(root.join("b.jpg").exists());
-        let u2 = undo(&mut cat, &out).unwrap();
+        let u2 = undo(&mut cat, &out, &pg).unwrap();
         assert_eq!(u2.removed, 0);
         assert_eq!(u2.skipped, 1);
         drop(cat);

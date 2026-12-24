@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog::Catalog;
+use crate::progress::Progress;
 use crate::signature::{Signature, compute};
 
 pub const resized_max_bits: u32 = 4;
@@ -411,6 +412,7 @@ fn similar_groups<'a>(reps: &[Rep<'a>]) -> Vec<Group> {
 fn ensure_signatures(
     cat: &mut Catalog,
     rows: &[Row],
+    progress: &Progress,
 ) -> Result<(HashMap<String, Signature>, Vec<PlanError>)> {
     let mut sigs = cat.load_signatures()?;
     let mut missing: BTreeMap<String, &str> = BTreeMap::new();
@@ -420,11 +422,16 @@ fn ensure_signatures(
         }
     }
     let mut errors = Vec::new();
+    progress.set_phase("signatures", missing.len() as u64, "images");
     let computed: Vec<(String, String, Result<Signature>)> = missing
         .into_iter()
         .collect::<Vec<_>>()
         .into_par_iter()
-        .map(|(hash, path)| (hash, path.to_string(), compute(std::path::Path::new(path))))
+        .map(|(hash, path)| {
+            let res = compute(std::path::Path::new(path));
+            progress.inc(1);
+            (hash, path.to_string(), res)
+        })
         .collect();
     let mut stored = Vec::new();
     for (hash, path, res) in computed {
@@ -464,7 +471,7 @@ fn canonical_map<'a>(rows: &'a [Row], exact_groups: &[Group]) -> HashMap<String,
     out
 }
 
-pub fn plan(cat: &mut Catalog, kinds: &[String]) -> Result<Plan> {
+pub fn plan(cat: &mut Catalog, kinds: &[String], progress: &Progress) -> Result<Plan> {
     let known = ["exact", "creation", "resized", "similar"];
     let mut wanted: Vec<String> = Vec::new();
     for k in kinds {
@@ -510,7 +517,7 @@ pub fn plan(cat: &mut Catalog, kinds: &[String]) -> Result<Plan> {
 
     let need_sigs = wanted.iter().any(|k| k == "resized" || k == "similar");
     let (sigs, sig_errors) = if need_sigs {
-        ensure_signatures(cat, &image_rows)?
+        ensure_signatures(cat, &image_rows, progress)?
     } else {
         (HashMap::new(), Vec::new())
     };

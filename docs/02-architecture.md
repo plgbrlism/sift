@@ -56,6 +56,8 @@ Default `--out /home/paul/Pictures/paul-archive/`:
 paul-archive/
   .sift/
     catalog.sqlite
+    progress.json                  # live state while a command runs; removed on exit
+    models/, frames/, hnsw-*.usearch
   sorted/<category>/...            # classified, unique media (copy/hardlink)
   _review/
     unknown/...                    # low-confidence or unmatched

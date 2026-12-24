@@ -9,6 +9,7 @@ use walkdir::WalkDir;
 
 use crate::catalog::Catalog;
 use crate::models::ensure_model;
+use crate::progress::Progress;
 use crate::taxonomy::{self, Category};
 
 #[derive(Debug, Serialize)]
@@ -291,7 +292,11 @@ fn score_vectors(
         .collect()
 }
 
-pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyReport> {
+pub fn classify(
+    cat: &mut Catalog,
+    opts: &ClassifyOptions,
+    progress: &Progress,
+) -> Result<ClassifyReport> {
     let start = Instant::now();
     let tax = taxonomy::load(&opts.taxonomy)?;
     let dir = ensure_model(&opts.model_dir, &opts.model)?;
@@ -319,6 +324,7 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
         .map(|(h, t)| (h.clone(), t.clone()))
         .collect();
     if !missing.is_empty() {
+        progress.set_phase("prompts", missing.len() as u64, "prompts");
         let embedder = TextEmbedder::from_local_dir(&dir)
             .build()
             .map_err(|e| anyhow!("load text model {}: {e}", dir.display()))?;
@@ -333,6 +339,7 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
                 let v = normalize(&row.iter().copied().collect::<Vec<f32>>());
                 updates.push((h.clone(), v));
             }
+            progress.inc(chunk.len() as u64);
         }
         for (h, v) in &updates {
             text_vecs.insert(h.clone(), v.clone());
@@ -340,6 +347,14 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
         cat.put_text_embeddings(&opts.model, &updates)?;
     }
 
+    let proto_total = tax
+        .categories
+        .iter()
+        .filter(|c| !c.examples.is_empty())
+        .count() as u64;
+    if proto_total > 0 {
+        progress.set_phase("prototypes", proto_total, "categories");
+    }
     let mut prepared: Vec<PreparedCategory> = Vec::with_capacity(tax.categories.len());
     for c in &tax.categories {
         let prompt_vecs: Vec<Vec<f32>> = c
@@ -351,7 +366,9 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
         let proto = if c.examples.is_empty() {
             None
         } else {
-            Some(prototype_for_category(cat, opts, c)?)
+            let p = prototype_for_category(cat, opts, c)?;
+            progress.inc(1);
+            Some(p)
         };
         let mode = match (!prompt_vecs.is_empty(), proto.is_some()) {
             (true, true) => "blended",
@@ -373,6 +390,7 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
     let frames = cat.load_frame_embeddings(&opts.model)?;
     let already_classified = cat.classification_count(&tax.hash, &opts.model)?;
     let pending = cat.pending_classifications(&tax.hash, &opts.model)?;
+    progress.set_phase("classify", pending.len() as u64, "media");
 
     let mut errors = Vec::new();
     for chunk in pending.chunks(256) {
@@ -402,6 +420,7 @@ pub fn classify(cat: &mut Catalog, opts: &ClassifyOptions) -> Result<ClassifyRep
             batch.push((hash.clone(), category, top_p as f32, margin as f32, source));
         }
         cat.put_classifications(&tax.hash, &opts.model, &batch)?;
+        progress.inc(chunk.len() as u64);
     }
 
     let db = cat.load_classifications(&tax.hash, &opts.model)?;
@@ -553,7 +572,8 @@ mod tests {
             frames_dir: out.join(".sift").join("frames"),
             out: out.clone(),
         };
-        let r = classify(&mut catalog, &opts).unwrap();
+        let pg = Progress::noop();
+        let r = classify(&mut catalog, &opts, &pg).unwrap();
         assert_eq!(r.pending, 3);
         assert_eq!(r.classified, 3);
         assert_eq!(r.counts.get("cat"), Some(&2));
@@ -566,7 +586,7 @@ mod tests {
         assert_eq!(c3.category, "cat");
         assert!(out.join("manifests").join("classify.json").exists());
 
-        let r2 = classify(&mut catalog, &opts).unwrap();
+        let r2 = classify(&mut catalog, &opts, &pg).unwrap();
         assert_eq!(r2.pending, 0);
         assert_eq!(r2.classified, 0);
         assert_eq!(r2.already_classified, 3);

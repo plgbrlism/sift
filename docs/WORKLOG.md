@@ -497,3 +497,36 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 10. Follow-up iteration: progress reporting + bounded memory, then user taxonomy tuning and optional `similar` review workflow.
+
+---
+
+## 2026-12-24 — Batch 11: Live Progress Visualization
+
+### Achieved
+- Added `indicatif = "0.17"`.
+- `src/progress.rs`: `Progress` handle with modes `auto|always|never`; TTY bar on stderr, plain lines (phase changes + every 10s) when non-TTY/forced without TTY, silent for never; phase/done/total/unit/rate/ETA/frames/failed/RSS; atomic throttled `<out>/.sift/progress.json` (~2s or phase changes); cleanup on finish/Drop; Linux RSS from `/proc/self/statm`.
+- `src/main.rs`: global `--progress` flag; status expanded to `StatusData { catalog: Stats, progress }`, showing media hashes, roots, per-model embeddings/frames/pending, per-taxonomy/model classifications (done/unknown), active job state; fixed percent/rate/eta/rss formatting.
+- `src/catalog.rs`: `Stats`/`ModelStat`/`ClassificationStat` queries added.
+- Wired progress into `scan`, `dedup plan` (signatures), `dedup apply`, `embed` (media + frames/failed per batch), `cluster` (index/search/copy), `classify` (prompts/prototypes/classify), `organize` (plan/apply paths), `models fetch`, `undo`.
+- Progress output never touches stdout; JSON/human final output unchanged.
+- Tests: progress never no state; always writes/removes state + in-memory counters; throttle behavior; all command tests use `Progress::noop()`. Total 31 tests.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 31/31 pass.
+- Fixture scan `--progress always --json`: stdout valid JSON, stderr plain lines `scan: walk ...`, `scan: hash 0/2 ...`; progress file removed after finish.
+- `--progress never`: empty stderr and no progress file.
+- Real gate embed (`--limit 100 --batch-size 8 --progress always` on gate catalog):
+  - Live `<out>/.sift/progress.json` mid-run: `command: embed, phase: embed, done: 0, total: 100, unit: media, rss_bytes: 241922048`.
+  - stderr plain lines: `embed: embed 0/100 media 0.0/s rss 230MB`, `embed: embed 56/100 media 5.2/s eta 9s rss 543MB`.
+  - stdout JSON valid: 100 embedded, 0 failed, 13 batches.
+  - Progress file removed at finish.
+- `sift status` while embed ran showed embeddings per model + classifications + active job; format corrected and rebuilt.
+- Gate catalog state: S2 450 done/995 pending, S3 100 done/1345 pending; classifications 2 taxonomies each 100 done, 2 unknown.
+
+### Notes
+- Memory spike bounding (frame batch cap, decode concurrency, pre-resize, ORT memory tuning) remains separate follow-up.
+- Progress file is best-effort; write failures ignored so commands never fail due to progress I/O.
+- `Progress::noop` is test-only (`#[cfg(test)]`).
+
+### Next
+- Commit Batch 11; optional follow-up: memory bounds for embed, labeled taxonomy tuning, similar-review workflow.

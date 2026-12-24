@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crate::catalog::Catalog;
 use crate::models::ensure_model;
+use crate::progress::Progress;
 use crate::signature::load_image;
 use crate::video::{duration_secs, extract_frames};
 
@@ -182,7 +183,7 @@ fn decode_item(
     }
 }
 
-pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
+pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Result<EmbedReport> {
     if opts.batch_size == 0 {
         anyhow::bail!("--batch-size must be > 0");
     }
@@ -221,8 +222,11 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
         .build()
         .map_err(|e| anyhow!("load vision model {}: {e}", dir.display()))?;
     let model_size = embedder.config.model_cfg.vision_cfg.image_size;
+    progress.set_phase("embed", selected.len() as u64, "media");
 
     for chunk in selected.chunks(opts.batch_size) {
+        let frames_before = report.frames_embedded;
+        let failed_before = report.failed;
         let decoded: Vec<(String, String, String, Result<Vec<FrameImage>>)> = chunk
             .par_iter()
             .map(|(hash, path, kind)| {
@@ -267,6 +271,8 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
 
         if images.is_empty() {
             report.batches += 1;
+            progress.inc(chunk.len() as u64);
+            progress.add_failed((report.failed - failed_before) as u64);
             continue;
         }
 
@@ -309,6 +315,9 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
             }
         }
         report.batches += 1;
+        progress.inc(chunk.len() as u64);
+        progress.add_frames((report.frames_embedded - frames_before) as u64);
+        progress.add_failed((report.failed - failed_before) as u64);
     }
     report.elapsed_ms = start.elapsed().as_millis();
     write_manifest(&opts.out, &report)?;
@@ -318,6 +327,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions) -> Result<EmbedReport> {
 #[cfg(test)]
 mod tests {
     use crate::catalog::Catalog;
+    use crate::progress::Progress;
     use crate::scan::scan;
     use std::fs;
     use std::path::PathBuf;
@@ -342,7 +352,13 @@ mod tests {
         fs::write(root.join("a.jpg"), b"not-real").unwrap();
         let out = dir.join("out");
         let mut cat = Catalog::open(&out.join("catalog.sqlite")).unwrap();
-        let _ = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        let _ = scan(
+            &mut cat,
+            std::slice::from_ref(&root),
+            None,
+            &Progress::noop(),
+        )
+        .unwrap();
         let pending = cat.pending_images("m").unwrap();
         assert_eq!(pending.len(), 1);
         let (hash, _) = pending[0].clone();
@@ -366,7 +382,13 @@ mod tests {
         fs::write(root.join("b.mp4"), b"vid").unwrap();
         let out = dir.join("out");
         let mut cat = Catalog::open(&out.join("catalog.sqlite")).unwrap();
-        let _ = scan(&mut cat, std::slice::from_ref(&root), None).unwrap();
+        let _ = scan(
+            &mut cat,
+            std::slice::from_ref(&root),
+            None,
+            &Progress::noop(),
+        )
+        .unwrap();
         let pending = cat.pending_media("m").unwrap();
         assert_eq!(pending.len(), 2);
         assert_eq!(cat.media_hash_count().unwrap(), 2);
