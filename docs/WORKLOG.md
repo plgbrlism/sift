@@ -853,3 +853,16 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Keep Windows hardlink identity via stable Win32 API rather than dropping hardlink dedup.
 - macOS rollback requires sidecar metadata; old pre-fix unclosed macOS trash intents without sidecars are not auto-rolled back (recover manually from Trash).
 - Drop Intel macOS from CI/support instead of source-building ONNX Runtime.
+
+
+---
+
+## 2026-12-24 — Windows CI clippy fix: gate `move_no_replace` to Unix
+
+### Achieved
+- `src/fsutil.rs`: `move_no_replace` is only used by Unix Freedesktop and macOS trash backends; gated it with `#[cfg(unix)]` so Windows builds do not emit `-D dead-code` (Windows uses Recycle Bin via `trash` crate instead).
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 pass.
+- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
+- Windows compile confirmation still requires CI push (local mingw C compiler unavailable for unrelated `aws-lc-sys` build script).

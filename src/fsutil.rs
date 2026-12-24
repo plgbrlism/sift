@@ -170,6 +170,7 @@ pub fn copy_create_new(src: &Path, dst: &Path) -> Result<()> {
 /// Move a regular file to a new path without replacing an existing destination.
 /// Uses hardlink+unlink on the same filesystem (atomic no-replace), else
 /// exclusive create copy + fsync + unlink source.
+#[cfg(unix)]
 pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
     create_parent(dst)?;
     let src_parent = src.parent().map(|p| p.to_path_buf());
