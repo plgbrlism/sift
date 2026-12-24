@@ -1,6 +1,12 @@
 use anyhow::{Result, bail};
 use std::path::Path;
 
+static TRASH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    TRASH_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct TrashPlacement {
     /// Trash-side location: real trashed file path on Unix, or trash item id on Windows.
     pub location: String,
@@ -17,21 +23,25 @@ pub enum TrashCheck {
 
 /// Move a regular file to the OS trash/recycle bin.
 pub fn move_to_trash(src: &Path) -> Result<TrashPlacement> {
+    let _guard = lock();
     platform::move_to_trash(src)
 }
 
 /// Check whether the trashed item is still present; hash it when the platform exposes a path.
 pub fn check_trashed(location: &str, meta: &str) -> Result<TrashCheck> {
+    let _guard = lock();
     platform::check_trashed(location, meta)
 }
 
 /// Restore a trashed file to its original path. Refuses to overwrite.
 pub fn restore_to(location: &str, meta: &str, original: &Path) -> Result<()> {
+    let _guard = lock();
     platform::restore_to(location, meta, original)
 }
 
 /// Best-effort rollback for a crash between trash move and journal completion.
 pub fn rollback_unfinished(src: &Path, hash: &str) -> Result<Option<()>> {
+    let _guard = lock();
     platform::rollback_unfinished(src, hash)
 }
 

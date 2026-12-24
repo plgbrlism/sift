@@ -12,6 +12,7 @@ mod media;
 mod models;
 mod organize;
 mod progress;
+mod run;
 mod scan;
 mod signature;
 mod taxonomy;
@@ -82,6 +83,23 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         command: DedupCommand,
+    },
+    /// one-command workflow: scan, dedup plan, model check, embed, cluster, classify, organize
+    Run {
+        #[arg(required = true)]
+        roots: Vec<PathBuf>,
+        /// taxonomy TOML; default uses bundled starter at <out>/taxonomy.toml
+        #[arg(long)]
+        taxonomy: Option<PathBuf>,
+        /// model id (default SigLIP2 SO400M)
+        #[arg(long)]
+        model: Option<String>,
+        /// download the model now if missing (~4.6 GB for default)
+        #[arg(long)]
+        fetch_model: bool,
+        /// write organized copies/hardlinks into sorted/ (default dry-run summary)
+        #[arg(long)]
+        apply: bool,
     },
     /// move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)
     Clean {
@@ -511,6 +529,67 @@ fn run(cli: Cli) -> Result<()> {
                         .unwrap_or_else(|| "n/a".into()),
                     r.false_positive_rate * 100.0
                 );
+            })?;
+        }
+        Command::Run {
+            roots,
+            taxonomy,
+            model,
+            fetch_model,
+            apply,
+        } => {
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            let model = model.unwrap_or_else(|| models::default_model.to_string());
+            let progress = Progress::new("run", &out, cli.progress);
+            let report = run::run(
+                &mut cat,
+                &run::RunOptions {
+                    roots,
+                    out: out.clone(),
+                    model,
+                    model_dir: model_base.clone(),
+                    taxonomy,
+                    allow_research_model: cli.allow_research_model,
+                    fetch_model,
+                    apply,
+                },
+                &progress,
+            )?;
+            progress.finish();
+            let env = Envelope::new("run", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), embedded {} ({} failed), {} clusters, classified {} ({} unknown), organize {} planned{}",
+                    r.applied,
+                    r.files_scanned,
+                    r.images,
+                    r.videos,
+                    r.duplicate_groups,
+                    r.duplicate_copies,
+                    r.bytes_reclaimable,
+                    r.embedded,
+                    r.embed_failed,
+                    r.clusters,
+                    r.classified,
+                    r.unknown,
+                    r.organize_planned,
+                    if r.applied {
+                        format!(
+                            ", {} placed ({} copied, {} hardlinked)",
+                            r.organize_placed, r.organize_copied, r.organize_hardlinked
+                        )
+                    } else {
+                        " [dry-run; pass --apply to write sorted/]".to_string()
+                    }
+                );
+                if r.model_fetched {
+                    println!("  model {} downloaded into {}", r.model, r.model_dir);
+                }
+                println!(
+                    "  taxonomy {} (starter created: {})",
+                    r.taxonomy, r.taxonomy_created
+                );
+                println!("  manifest: {}/manifests/run.json", r.out);
             })?;
         }
         Command::Clean { plan, apply } => {

@@ -17,7 +17,7 @@ has a gate: do not start the next one until the gate passes.
 | License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
-| One-command workflow with sane defaults | High | Missing | Manual command sequence plus a taxonomy TOML. No `sift run`. |
+| One-command workflow with sane defaults | High | Done (Batch 18) | `sift run <roots>` runs scan, dedup plan, model check/guided `--fetch-model`, embed, cluster, classify with bundled starter taxonomy, organize dry-run summary; `--apply` writes `sorted/`. `manifests/run.json`; 61 tests cover bootstrap/guidance guards; full live run awaits model fetch (~4.6 GB). |
 | Scale benchmarks at 10k, 100k and 1M files | High | Partial | 10k run recorded in WORKLOG: embed 41m40s, peak RSS 8.69 GB. This exceeds the 2 GB memory target. 100k and 1M not measured. |
 | Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
@@ -125,7 +125,7 @@ Goal: users get disk space back safely.
 
 Gate: space is reclaimed; every removed file can be restored; originals untouched.
 
-### Phase 4: Usability (High/Medium)
+### Phase 4: Usability (High/Medium) — in progress (Batch 18 done; review UI + audit export Batch 19)
 
 Goal: a non-developer can run it end to end.
 

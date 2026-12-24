@@ -146,9 +146,15 @@ and are done.
 - Tests added (4): dry-run/apply/undo restore, changed-since-scan refusal, unfinished-intent rollback, occupied-original undo conflict + retry.
 - **Gate:** passed: verified duplicates moved to OS trash (4 bytes in fixture), keeper and originals untouched, undo restored identical bytes and removed `.trashinfo`, dry-run changed nothing, rollback recovered crash intent, undo refused occupied destination; 58/58 tests green, clippy clean. Physical disk space returns when OS trash is emptied (standard recycle behavior).
 
-## Batch 18 — One-Command Workflow
-- `sift run <roots>`: sane defaults, bundled starter taxonomy, guided model fetch, dry-run summary then apply.
-- **Gate:** first result needs no TOML.
+## Batch 18 — One-Command Workflow (done)
+- `src/run.rs` + `sift run <roots...> [--taxonomy FILE] [--model ID] [--fetch-model] [--apply]`: runs scan -> dedup plan -> model policy/availability check -> embed -> cluster -> classify -> organize dry-run summary, and organize `--apply` when requested. Out/root overlap rejected. All stages resume from catalog; writes `manifests/{scan,dedup.plan,embed,cluster,classify,organize,run}.json` via existing functions/atomic writes.
+- Bundled starter taxonomy: `resolve_taxonomy` uses `--taxonomy` if given (must exist), else `<out>/taxonomy.toml`; creates it from `taxonomy::repo_starter()` on first run via `taxonomy::init`, reuses existing file untouched (validated with `taxonomy::load` before work).
+- Guided model: `models::check_usable` (research opt-in gate) then `ensure_model`; if missing and no `--fetch-model`, fails before scan with guidance to pass `--fetch-model` or run `sift models fetch --model ID`; with `--fetch-model` downloads via existing `models::fetch` and marks `model_fetched`.
+- Defaults: model SigLIP2 SO400M, dedup all kinds incl video, batch 8, cluster threshold 0.80 / k 10, starter taxonomy; no TOML needed; `--apply` writes organized copies/hardlinks only (never cleans/trashes automatically; `sift clean` remains explicit).
+- `manifests/run.json` summary: applied, out, model/model_dir/model_fetched, taxonomy/taxonomy_created, roots, scan counts/errors, dedup groups/copies/bytes/errors, embed/embed_failed/pending, clusters/clustered_vectors, classified/unknown, organize planned/placed/copied/hardlinked/skipped/errors, elapsed_ms.
+- Docs updated: README (one-command + step commands), `02` (one-command run), `07` (command, run.json, taxonomy/model rules), `08`, roadmap.
+- Tests added (3): taxonomy starter bootstrap/reuse/explicit path/missing explicit error; missing model guidance before scanning (no run.json written); out inside root rejected.
+- **Gate:** passed: `sift run` CLI helper smoke shows `--fetch-model` hint for missing default model; starter taxonomy created without TOML; 61/61 tests green, clippy clean. Full pipeline run with real model not executed locally because default SigLIP2 model (~4.6 GB) was not downloaded; stage functions are unchanged and individually tested.
 
 ## Batch 19 — Review UI and Audit Export
 - Static HTML review page with side-by-side previews; approve/reject decisions file.

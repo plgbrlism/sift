@@ -717,3 +717,32 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 18 One-Command Workflow: `sift run <roots>` with sane defaults and bundled starter taxonomy.
+
+---
+
+## 2026-12-24 — Batch 18: One-Command Workflow
+
+### Achieved
+- Added `src/run.rs` + CLI `sift run <roots...> [--taxonomy FILE] [--model ID] [--fetch-model] [--apply]`.
+- Flow: out/root overlap guard -> research model policy check -> model readiness (missing: guidance error unless `--fetch-model`, which downloads via `models::fetch` and records `model_fetched`) -> resolve taxonomy -> scan -> dedup plan (all kinds incl video) -> embed -> cluster -> classify -> organize dry-run -> organize `--apply` if requested. Writes scan/dedup plan manifests plus existing stage manifests and `manifests/run.json` (atomic).
+- `resolve_taxonomy`: explicit `--taxonomy` must exist; default uses `<out>/taxonomy.toml`; creates from `taxonomy::repo_starter()` only when absent, reuses existing user file untouched; validates with `taxonomy::load` before pipeline work.
+- `RunReport` summary fields: applied, out, model/model_dir/model_fetched, taxonomy/taxonomy_created, roots, scan counts/errors, dedup groups/copies/bytes/errors, embed/failed/pending, clusters/clustered_vectors, classified/unknown, organize planned/placed/copied/hardlinked/skipped/errors, elapsed_ms.
+- Defaults: SigLIP2 SO400M, dedup all kinds, batch 8, cluster threshold 0.80 / k 10, starter taxonomy, organize dry-run unless `--apply`; run never cleans/trashes automatically.
+- Docs updated: README, `02-architecture`, `07-cli-and-config`, `08-execution-batches`, roadmap, WORKLOG.
+- Tests added (3): taxonomy bootstrap/reuse/explicit/missing; missing model guidance before scan (no run.json); out/root overlap rejection.
+- Fixed parallel-test race in trash backend: added a process-wide mutex around trash list/move/restore/rollback calls (shared OS trash folder); repeated `cargo test` runs stable 15/15.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 61/61 pass.
+- CLI smoke: `sift run <root>` with no model prints guidance mentioning `--fetch-model` and `sift models fetch`; `sift run --help` shows flags; out/root overlap rejected (unit test).
+- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
+- Full pipeline run with a real downloaded model not executed locally: default SigLIP2 SO400M is ~4.6 GB and was not fetched; Scan/dedup/embed/cluster/classify/organize stages are existing tested stages called unchanged.
+
+### Decisions
+- `--fetch-model` is explicit (zero-network default kept); missing model fails fast before scan with clear guidance, so no partial work is done.
+- `sift run` bundles starter taxonomy at `<out>/taxonomy.toml`; user taxonomy is never overwritten.
+- `sift run --apply` only writes sorted copies/hardlinks; destructive `clean` to trash remains a separate explicit command.
+- `--apply` still runs a dry-run organize first so run.json reports planned count before placement.
+
+### Next
+- Batch 19 Review UI and Audit Export: static HTML side-by-side review page, CSV/HTML audit export from manifests+journal.

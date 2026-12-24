@@ -35,6 +35,9 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
            + output/manifests/classify.json
 ```
 
+## One-Command Run
+`sift run <roots...>` chains scan -> dedup plan -> model check/fetch -> embed -> cluster -> classify with the bundled starter taxonomy -> organize dry-run summary, then organize `--apply` when passed. Manifests for each stage are written plus `manifests/run.json`; every stage resumes from the catalog. Missing model without `--fetch-model` fails with guidance before scanning.
+
 ## Catalog
 - Single SQLite database (WAL mode), default `<out>/.sift/catalog.sqlite`, overridable with `--catalog`.
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
@@ -74,6 +77,7 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
     cluster.json
     classify.json
     organize.json
+    run.json
     journal.jsonl
   taxonomy.toml                    # optional copy of the taxonomy used
 ```

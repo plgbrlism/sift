@@ -22,6 +22,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 ## Commands
 ```text
 sift scan <roots...>              Walk roots, record files, compute content hashes
+sift run <roots...>               One-command workflow with bundled starter taxonomy; --fetch-model downloads missing model, --apply writes sorted/, --taxonomy/--model override
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar,video (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
 sift clean [--plan <FILE>] [--apply]  Dry-run list verified duplicates; --apply moves them to OS trash/recycle; undo restores
@@ -66,6 +67,7 @@ Written under `<out>/manifests/`:
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
+- `run.json`: summary for the one-command workflow (applied, model/model_fetched, taxonomy/taxonomy_created, scan counts, dedup counts, embed/cluster/classify counts, organize planned/placed/copied/hardlinked/skipped, errors, elapsed_ms).
 - `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
 - `journal.jsonl`: append-only per created/removed/restored file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata.
@@ -106,6 +108,7 @@ Rules:
 - Taxonomy hash is stored with classifications so reruns are traceable.
 - Unknown keys are rejected; `description` is allowed as a note.
 - `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
+- `sift run` without `--taxonomy` uses `<out>/taxonomy.toml`, creating it from the bundled starter on first run; `--taxonomy FILE` must exist. Missing model fails with a `--fetch-model` / `models fetch` hint unless `--fetch-model` is passed.
 
 ## Resolution Order
 1. CLI flags

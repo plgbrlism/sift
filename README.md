@@ -46,6 +46,17 @@ cd sift
 ## Pipeline
 Default output root is `Pictures/sift-archive` in your user profile (override with `--out` or `SIFT_OUT`). Models default to the platform cache directory (`sift/models`; override with `--model-dir` or `SIFT_MODEL_DIR`).
 
+One command runs the whole workflow with the bundled starter taxonomy (no TOML needed):
+
+```bash
+sift run ~/Pictures/archive                 # scan, dedup plan, embed, cluster, classify, organize dry-run summary
+sift run ~/Pictures/archive --apply         # also write sorted/ copies/hardlinks
+sift run ~/Pictures/archive --fetch-model --apply   # download default model first (~4.6 GB) if missing
+sift run ~/Pictures/archive --taxonomy ~/taxonomy.toml   # use your own taxonomy
+```
+
+Step-by-step commands are also available:
+
 ```bash
 sift scan ~/Pictures/archive
 sift dedup plan
@@ -59,13 +70,13 @@ sift taxonomy init --file ~/taxonomy.toml
 sift classify --taxonomy ~/taxonomy.toml
 sift organize --taxonomy ~/taxonomy.toml           # dry-run plan
 sift organize --taxonomy ~/taxonomy.toml --apply   # create sorted/ output
-sift undo                                          # remove sift-created files only
+sift undo                                          # remove sift-created copies; restore cleaned files
 ```
 
-Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`, `--allow-research-model`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
 
 ## What It Does
-- **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
+- **Run:** one-command workflow: scan → dedup plan → model check/guided fetch → embed → cluster → classify with starter taxonomy → organize dry-run summary; `--apply` writes `sorted/`. Writes `manifests/run.json`; all steps resume from the catalog.
 - **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification; video near-duplicates (`video`) via cached 256px keyframe dHash + luma confirmation. HEIC/HEIF/AVIF via dynamically loaded system `libheif`; video needs `ffmpeg`/`ffprobe`.
 - **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
 - **Clean:** dry-run by default; `--apply` re-verifies catalog and content hashes, requires keeper intact, then moves applied duplicate copies to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS). Journaled intent first; crash rollback; `sift undo` restores.
@@ -84,7 +95,7 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
   _review/unknown/<root-id>/<relative-path>
   _review/clusters/<cluster-id>/<root-id>/<relative-path>
   _quarantine/<kind>/<root-id>/<relative-path>
-  manifests/{scan,dedup.plan,dedup.apply,clean,embed,cluster,classify,organize}.json, journal.jsonl
+  manifests/{scan,dedup.plan,dedup.apply,clean,embed,cluster,classify,organize,run}.json, journal.jsonl
 ```
 Legacy archives with models at `<out>/.sift/models` keep using that location; new installations use the platform cache directory.
 
