@@ -25,10 +25,10 @@ Build a fast, local, CLI-driven Rust tool that:
 ## Scale Target
 - Current local archive basis: 11,196 files (9,143 images, 1,053 videos).
 - Design target: 3x current volume, about 33,600 files, with headroom to 50,000 files.
-- Structures chosen for this target: content-hash keyed SQLite catalog, `rayon` parallel hashing, BK-tree perceptual lookup, f16 embedding storage, `usearch` HNSW index.
+- Structures chosen for this target: content-hash keyed SQLite catalog, `rayon` parallel hashing, multi-index banding perceptual lookup, f16 embedding storage, `usearch` HNSW index.
 
 ## Output
-- Default output root: `/home/paul/Pictures/paul-archive/`, overridable with `--out`.
+- Default output root: platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`), overridable with `--out` or `SIFT_OUT`.
 - First pass copies or hardlinks into the output tree. Source files are not modified.
 - Layout is defined in `02-architecture.md`.
 

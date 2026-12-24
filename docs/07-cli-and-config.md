@@ -4,11 +4,11 @@
 ```text
 sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] <command> ...
 ```
-- `--out`: output root. Default `/home/paul/Pictures/paul-archive/`.
+- `--out`: output root. Default platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`); env `SIFT_OUT`.
 - `--catalog`: catalog path. Default `<out>/.sift/catalog.sqlite`.
 - `--json`: emit machine-readable JSON on stdout. Human logs and progress go to stderr.
 - `--jobs`: worker threads. Default number of logical CPUs.
-- `--model-dir`: local model directory. Default `<out>/.sift/models`.
+- `--model-dir`: local model directory. Default platform cache `sift/models`; env `SIFT_MODEL_DIR`; legacy `<out>/.sift/models` used when present.
 - `--progress`: `auto` (default: TTY bar on stderr, plain 10s lines otherwise), `always` (forced progress on stderr), `never` (silent, no progress file).
 
 ## Live Progress
@@ -99,10 +99,10 @@ Rules:
 - Unknown keys are rejected; `description` is allowed as a note.
 - `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
 
-## Config Resolution
+## Resolution Order
 1. CLI flags
-2. `--config <FILE>` TOML if provided
-3. Defaults
+2. Environment: `SIFT_OUT`, `SIFT_MODEL_DIR`
+3. Platform defaults: `Pictures/sift-archive` for output, platform cache `sift/models` for models
+4. Legacy fallback: `<out>/.sift/models` if it already exists
 
-Config file keys mirror CLI flags: `out`, `catalog`, `jobs`, `model_dir`, `embed_model`, `taxonomy` (path), `batch_size`, clustering `threshold`, `k`.
 Model files are local-only; no network unless `sift models fetch` is invoked.

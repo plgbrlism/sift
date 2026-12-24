@@ -50,14 +50,14 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
 ## Output Layout
-Default `--out /home/paul/Pictures/paul-archive/`:
+Default output: platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`), overridable with `--out`/`SIFT_OUT`. Models default to platform cache `sift/models` (`--model-dir`/`SIFT_MODEL_DIR`); legacy `<out>/.sift/models` stays supported.
 
 ```text
-paul-archive/
+<out>/
   .sift/
     catalog.sqlite
     progress.json                  # live state while a command runs; removed on exit
-    models/, frames/, hnsw-*.usearch
+    frames/, hnsw-*.usearch
   sorted/<category>/...            # classified, unique media (copy/hardlink)
   _review/
     unknown/...                    # low-confidence or unmatched

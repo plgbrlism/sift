@@ -1,0 +1,66 @@
+name: release
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            kind: unix
+          - os: macos-latest
+            kind: unix
+          - os: windows-latest
+            kind: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: package unix
+        if: matrix.kind == 'unix'
+        run: bash scripts/package.sh
+      - name: package windows
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $target = "x86_64-pc-windows-msvc"
+          $name = "sift-$version-$target"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item target/release/sift.exe "dist/$name/sift.exe"
+          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md, install.sh, install.ps1 "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
+          (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "dist/$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.os }}
+          path: dist/*.tar.gz*
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: matrix.kind == 'windows'
+        with:
+          name: packages-windows
+          path: dist/*.zip*
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*

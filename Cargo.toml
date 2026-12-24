@@ -2,13 +2,14 @@
 name = "sift-media"
 version = "0.1.0"
 edition = "2024"
-authors = ["plgbrlism"]
+authors = ["sift contributors"]
 description = "Local zero-token photo and video sorter: dedup, embed, cluster, classify, organize"
 repository = "https://github.com/plgbrlism/sift"
 readme = "README.md"
 license = "Apache-2.0"
 categories = ["command-line-utilities", "multimedia::images"]
 keywords = ["cli", "photos", "dedup", "embeddings", "hnsw"]
+exclude = ["source/**", ".github/**", "dist/**"]
 
 [[bin]]
 name = "sift"
@@ -17,7 +18,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 blake3 = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
+directories = "6"
 half = "2"
 hf-hub = { version = "1", features = ["blocking"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }

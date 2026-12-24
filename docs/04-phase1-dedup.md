@@ -74,9 +74,9 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 
 ## CLI Sketch
 ```bash
-sift --out /home/paul/Pictures/paul-archive scan ~/Pictures/archive
-sift --out /home/paul/Pictures/paul-archive dedup plan --json > plan.json
-sift --out /home/paul/Pictures/paul-archive dedup apply --plan plan.json --json
+sift --out <out> scan ~/Pictures/archive
+sift --out <out> dedup plan --json > plan.json
+sift --out <out> dedup apply --plan plan.json --json
 ```
 
 ## Open Items

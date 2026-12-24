@@ -64,7 +64,9 @@ if [[ $dry_run -eq 1 ]]; then
 fi
 
 # --- bump + update crates ----------------------------------------------------
-sed -i -E "0,/^version = \".*\"/s//version = \"$next\"/" Cargo.toml
+tmp="$(mktemp)"
+awk -v ver="$next" 'BEGIN{done=0} /^version = "/ && !done {sub(/^version = "[^"]*"/, "version = \"" ver "\""); done=1} {print}' Cargo.toml > "$tmp"
+mv "$tmp" Cargo.toml
 if [[ $skip_update -eq 1 ]]; then
   cargo update -w
 else
@@ -72,8 +74,8 @@ else
 fi
 
 # --- gate --------------------------------------------------------------------
-if ! cargo test; then
-  echo "tests failed; rolling back the bump" >&2
+if ! cargo fmt --check || ! cargo clippy --all-targets -- -D warnings || ! cargo test; then
+  echo "checks failed; rolling back the bump" >&2
   git checkout -- Cargo.toml Cargo.lock
   exit 1
 fi

@@ -5,43 +5,62 @@ A local, zero-token, CPU-friendly CLI pipeline in Rust that trims duplicate phot
 ## Why I Built This
 Sorting thousands of accumulated photos and videos by hand takes too much time, and cloud AI/LLM sorting is slow, expensive in tokens, and sends private files online. Simple filename or color rules cannot tell what is actually inside a photo.
 
-## Installation
-
-```sh
-cargo install sift-media     # installs the `sift` binary
-```
-
-From source:
-
-```sh
-git clone https://github.com/plgbrlism/sift
-cd sift
-sudo ./install.sh           # build + install to /usr/local/bin
-```
-
-The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are still `sift`.
-`ffmpeg` and `ffprobe` are required for video keyframes. Vision models are fetched on demand with `sift models fetch`.
-
-`sift` solves this with two phases in one local CLI workflow:
+`sift` combines two phases in one local CLI workflow:
 1. **Cut the clutter first (Phase 1):** Find exact duplicate media and near-duplicate images, then place copies in `_quarantine/` without touching originals.
 2. **Group visually with math, not chatbots (Phase 2):** Run a small local ONNX vision model on CPU to turn photos and video keyframes into vectors, cluster similar media with HNSW mutual neighbors, classify against a user taxonomy, and copy/hardlink results into `sorted/`.
 
-## Pipeline
-```bash
-sift --out ~/Pictures/paul-archive scan ~/Pictures/archive
-sift --out ~/Pictures/paul-archive dedup plan
-sift --out ~/Pictures/paul-archive dedup apply
-sift --out ~/Pictures/paul-archive models fetch            # one-time network fetch (MobileCLIP2-S2)
-sift --out ~/Pictures/paul-archive embed
-sift --out ~/Pictures/paul-archive cluster
-sift --out ~/Pictures/paul-archive taxonomy init --file ~/taxonomy.toml
-sift --out ~/Pictures/paul-archive classify --taxonomy ~/taxonomy.toml
-sift --out ~/Pictures/paul-archive organize --taxonomy ~/taxonomy.toml           # dry-run plan
-sift --out ~/Pictures/paul-archive organize --taxonomy ~/taxonomy.toml --apply   # create output
-sift --out ~/Pictures/paul-archive undo                    # remove sift-created files only
+## Installation
+
+Requirements: `ffmpeg` and `ffprobe` on `PATH` for video keyframes. Optional: system `libheif` for HEIC/HEIF/AVIF images.
+
+### Prebuilt binary (recommended)
+Download the archive for your platform from the project releases page, extract it, and put `sift` (or `sift.exe` on Windows) on `PATH`.
+
+### Cargo
+```sh
+cargo install sift-media     # installs the `sift` binary
+```
+The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are `sift`. Building from crates.io compiles native dependencies and downloads ONNX Runtime binaries, so a C++ toolchain and network are needed at build time.
+
+### From source
+Unix (Linux/macOS):
+```sh
+git clone https://github.com/plgbrlism/sift
+cd sift
+./install.sh --prefix ~/.local
 ```
 
-Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog and active job state.
+Windows:
+```powershell
+git clone https://github.com/plgbrlism/sift
+cd sift
+.\install.ps1 -Prefix "$env:LOCALAPPDATA\Programs\sift"
+```
+
+`ffmpeg`/`ffprobe` install examples:
+- Debian/Ubuntu: `sudo apt install ffmpeg`
+- Fedora: `sudo dnf install ffmpeg`
+- macOS: `brew install ffmpeg`
+- Windows: `winget install Gyan.FFmpeg` or `choco install ffmpeg`
+
+## Pipeline
+Default output root is `Pictures/sift-archive` in your user profile (override with `--out` or `SIFT_OUT`). Models default to the platform cache directory (`sift/models`; override with `--model-dir` or `SIFT_MODEL_DIR`).
+
+```bash
+sift scan ~/Pictures/archive
+sift dedup plan
+sift dedup apply
+sift models fetch                  # one-time download (MobileCLIP2-S2, ~405 MB); no network after this
+sift embed
+sift cluster
+sift taxonomy init --file ~/taxonomy.toml
+sift classify --taxonomy ~/taxonomy.toml
+sift organize --taxonomy ~/taxonomy.toml           # dry-run plan
+sift organize --taxonomy ~/taxonomy.toml --apply   # create sorted/ output
+sift undo                                          # remove sift-created files only
+```
+
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
 
 ## What It Does
 - **Scan:** recursive walk, hardlink identity, full `blake3` content hash, SQLite catalog cache by path + size + mtime.
@@ -56,13 +75,14 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
 ## Output Layout
 ```text
 <out>/
-  .sift/catalog.sqlite, models/, frames/, hnsw-*.usearch
+  .sift/catalog.sqlite, frames/, hnsw-*.usearch, progress.json
   sorted/<category>/<root-id>/<relative-path>
   _review/unknown/<root-id>/<relative-path>
   _review/clusters/<cluster-id>/<root-id>/<relative-path>
   _quarantine/<kind>/<root-id>/<relative-path>
   manifests/{scan,dedup.plan,dedup.apply,embed,cluster,classify,organize}.json, journal.jsonl
 ```
+Legacy archives with models at `<out>/.sift/models` keep using that location; new installations use the platform cache directory.
 
 ## Out of Scope
 - Cloud API calls or LLM token usage during normal operation.
@@ -71,7 +91,7 @@ Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `
 - GUI/TUI/web dashboard (headless CLI + JSON only for now).
 
 ## Hardware Target
-- **Tested baseline:** Dell Latitude 5490, Intel Core i5-8250U, 16 GB RAM, integrated GPU, Linux.
+- **Tested baseline:** Intel Core i5-8250U (4c/8t), 16 GB RAM, integrated GPU, Linux.
 - Cross-platform design (Linux, macOS, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
 
 ## Docs

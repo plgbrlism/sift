@@ -17,8 +17,9 @@ mod video;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use directories::{ProjectDirs, UserDirs};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::catalog::{Catalog, default_catalog_path};
 use crate::dedup::Plan;
@@ -32,13 +33,9 @@ use crate::scan::{ScanError, scan};
     about = "Local zero-token photo and video sorter"
 )]
 struct Cli {
-    /// output root for catalog and organized media
-    #[arg(
-        long,
-        global = true,
-        default_value = "/home/paul/Pictures/paul-archive"
-    )]
-    out: PathBuf,
+    /// output root for catalog and organized media (default: platform Pictures/sift-archive)
+    #[arg(long, global = true, env = "SIFT_OUT")]
+    out: Option<PathBuf>,
 
     /// catalog sqlite path
     #[arg(long, global = true)]
@@ -52,8 +49,8 @@ struct Cli {
     #[arg(long, global = true)]
     jobs: Option<usize>,
 
-    /// local model directory; default <out>/.sift/models
-    #[arg(long, global = true)]
+    /// local model directory (default: platform cache sift/models; falls back to <out>/.sift/models if present)
+    #[arg(long, global = true, env = "SIFT_MODEL_DIR")]
     model_dir: Option<PathBuf>,
 
     /// progress display on stderr (stdout json stays clean)
@@ -208,6 +205,25 @@ fn emit<T: Serialize>(json: bool, env: &Envelope<T>, human: impl FnOnce(&T)) -> 
     Ok(())
 }
 
+fn default_out() -> Result<PathBuf> {
+    if let Some(dirs) = UserDirs::new() {
+        if let Some(pictures) = dirs.picture_dir() {
+            return Ok(pictures.join("sift-archive"));
+        }
+        return Ok(dirs.home_dir().join("Pictures").join("sift-archive"));
+    }
+    if let Some(proj) = ProjectDirs::from("", "", "sift") {
+        return Ok(proj.data_dir().join("sift-archive"));
+    }
+    Ok(Path::new("sift-archive").to_path_buf())
+}
+
+fn default_model_dir() -> PathBuf {
+    ProjectDirs::from("", "", "sift")
+        .map(|p| p.cache_dir().join("models"))
+        .unwrap_or_else(|| PathBuf::from("sift-models"))
+}
+
 fn run(cli: Cli) -> Result<()> {
     if let Some(jobs) = cli.jobs {
         if jobs == 0 {
@@ -217,22 +233,30 @@ fn run(cli: Cli) -> Result<()> {
             .num_threads(jobs)
             .build_global()?;
     }
+    let out = cli.out.clone().map(Ok).unwrap_or_else(default_out)?;
     let catalog_path = cli
         .catalog
         .clone()
-        .unwrap_or_else(|| default_catalog_path(&cli.out));
-    let model_base = cli
-        .model_dir
-        .clone()
-        .unwrap_or_else(|| cli.out.join(".sift").join("models"));
+        .unwrap_or_else(|| default_catalog_path(&out));
+    let model_base = match cli.model_dir.clone() {
+        Some(dir) => dir,
+        None => {
+            let legacy = out.join(".sift").join("models");
+            if legacy.is_dir() {
+                legacy
+            } else {
+                default_model_dir()
+            }
+        }
+    };
     let mut cat = Catalog::open(&catalog_path)?;
 
     match cli.command {
         Command::Scan { roots } => {
-            let progress = Progress::new("scan", &cli.out, cli.progress);
+            let progress = Progress::new("scan", &out, cli.progress);
             let (report, errors) = scan(&mut cat, &roots, cli.jobs, &progress)?;
             progress.finish();
-            let manifest = cli.out.join("manifests").join("scan.json");
+            let manifest = out.join("manifests").join("scan.json");
             if let Some(parent) = manifest.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -262,7 +286,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Status => {
             let stats = cat.stats()?;
-            let active = progress::read_state(&cli.out);
+            let active = progress::read_state(&out);
             let data = StatusData {
                 catalog: stats,
                 progress: active,
@@ -334,10 +358,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Plan { kinds },
         } => {
-            let progress = Progress::new("dedup plan", &cli.out, cli.progress);
+            let progress = Progress::new("dedup plan", &out, cli.progress);
             let plan = dedup::plan(&mut cat, &kinds, &progress)?;
             progress.finish();
-            let manifest = cli.out.join("manifests").join("dedup.plan.json");
+            let manifest = out.join("manifests").join("dedup.plan.json");
             if let Some(parent) = manifest.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -358,14 +382,13 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Apply { plan },
         } => {
-            let plan_path =
-                plan.unwrap_or_else(|| cli.out.join("manifests").join("dedup.plan.json"));
+            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
             let text = std::fs::read_to_string(&plan_path)
                 .with_context(|| format!("read plan {}", plan_path.display()))?;
             let parsed: Plan = serde_json::from_str(&text)
                 .with_context(|| format!("parse plan {}", plan_path.display()))?;
-            let progress = Progress::new("dedup apply", &cli.out, cli.progress);
-            let report = apply::apply(&mut cat, &parsed, &cli.out, &progress)?;
+            let progress = Progress::new("dedup apply", &out, cli.progress);
+            let report = apply::apply(&mut cat, &parsed, &out, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
@@ -388,7 +411,7 @@ fn run(cli: Cli) -> Result<()> {
             command: ModelsCommand::Fetch { model },
         } => {
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            let progress = Progress::new("models fetch", &cli.out, cli.progress);
+            let progress = Progress::new("models fetch", &out, cli.progress);
             let report = models::fetch(&model_base, &model, &progress)?;
             progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
@@ -416,10 +439,10 @@ fn run(cli: Cli) -> Result<()> {
                 taxonomy,
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 model_dir: model_base,
-                frames_dir: cli.out.join(".sift").join("frames"),
-                out: cli.out.clone(),
+                frames_dir: out.join(".sift").join("frames"),
+                out: out.clone(),
             };
-            let progress = Progress::new("classify", &cli.out, cli.progress);
+            let progress = Progress::new("classify", &out, cli.progress);
             let report = classify::classify(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -459,10 +482,10 @@ fn run(cli: Cli) -> Result<()> {
             let opts = organize::OrganizeOptions {
                 taxonomy,
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
-                out: cli.out.clone(),
+                out: out.clone(),
                 apply,
             };
-            let progress = Progress::new("organize", &cli.out, cli.progress);
+            let progress = Progress::new("organize", &out, cli.progress);
             let report = organize::organize(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -497,8 +520,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Undo => {
-            let progress = Progress::new("undo", &cli.out, cli.progress);
-            let report = undo::undo(&mut cat, &cli.out, &progress)?;
+            let progress = Progress::new("undo", &out, cli.progress);
+            let report = undo::undo(&mut cat, &out, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
@@ -529,9 +552,9 @@ fn run(cli: Cli) -> Result<()> {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 k,
                 threshold,
-                out: cli.out.clone(),
+                out: out.clone(),
             };
-            let progress = Progress::new("cluster", &cli.out, cli.progress);
+            let progress = Progress::new("cluster", &out, cli.progress);
             let report = cluster::cluster(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -567,12 +590,12 @@ fn run(cli: Cli) -> Result<()> {
             let opts = embed::EmbedOptions {
                 model: model.unwrap_or_else(|| models::default_model.to_string()),
                 model_dir: model_base,
-                frames_dir: cli.out.join(".sift").join("frames"),
-                out: cli.out.clone(),
+                frames_dir: out.join(".sift").join("frames"),
+                out: out.clone(),
                 limit,
                 batch_size,
             };
-            let progress = Progress::new("embed", &cli.out, cli.progress);
+            let progress = Progress::new("embed", &out, cli.progress);
             let report = embed::embed(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report

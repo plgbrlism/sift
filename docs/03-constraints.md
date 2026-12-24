@@ -10,7 +10,9 @@
 ## Platform
 - Cross-platform: Linux, macOS, Windows.
 - Primary development and performance target: Linux on the hardware above.
-- Use cross-platform path handling, `directories` or explicit `--out`/`--catalog` paths, and avoid Unix-only APIs in the core.
+- Default output root uses platform pictures directory + `sift-archive`; default model cache uses platform cache `sift/models`; override with `--out`/`SIFT_OUT`, `--model-dir`/`SIFT_MODEL_DIR`.
+- Use cross-platform path handling, avoid Unix-only APIs in the core; runtime tools: `ffmpeg`/`ffprobe` required for video, system `libheif` optional for HEIC/HEIF/AVIF.
+- Packaging: Unix `install.sh` + Windows `install.ps1`; releases via `scripts/package.sh` and `.github/workflows/release.yml`; CI matrix on Linux/macOS/Windows; `cargo package` excludes ignored references and dist output.
 
 ## Scale
 - Basis: 11,196 local files (9,143 images, 1,053 videos).

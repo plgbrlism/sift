@@ -21,14 +21,14 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Group by content hash; keeper order by size, oldest mtime, then smallest path.
 - `sift dedup plan --kinds exact` writes `manifests/dedup.plan.json` (`groups`, `files_in_groups`, `copies`, `bytes_reclaimable`).
 - No file changes; non-`exact` kinds rejected until later batches.
-- **Gate:** passed: scanned 2025-pic (1,087 files) with 0 exact dups; fixture with identical copies produced 1 group, keeper `a.jpg`, copy `b.jpg`, no files moved; 5/5 unit tests green, clippy clean.
+- **Gate:** passed: scanned subset-a (1,087 files) with 0 exact dups; fixture with identical copies produced 1 group, keeper `a.jpg`, copy `b.jpg`, no files moved; 5/5 unit tests green, clippy clean.
 
 ## Batch 3 — Perceptual Near-Duplicate Plan (done)
 - Orientation-aware decode, 64-bit dHash, 64x64 luma signature, aspect/width/height stored in catalog by content hash.
 - Multi-index banding candidate search, luma MAD verification, keeper comparison against group head to avoid chaining.
 - Kinds: `resized`, `similar` (review-only), `creation` (Takeout suffix names). `similar` excluded from `copies`/`bytes_reclaimable`.
 - HEIC/HEIF/AVIF via system `libheif` loaded dynamically (adapted from `img-fp`); decode failures recorded in `plan.errors`.
-- **Gate:** passed: 1,445-file subset (2025-pic + 2026-pic) decoded in ~82 s first run (signatures cached), rerun 0.10 s; 1 resized group, 77 similar groups, 0 errors. HEIC + creation fixture: `a.HEIC` + `a-EFFECTS.HEIC` paired as creation, 0 errors. 11/11 tests green, clippy clean.
+- **Gate:** passed: 1,445-file subset (subset-a + subset-b) decoded in ~82 s first run (signatures cached), rerun 0.10 s; 1 resized group, 77 similar groups, 0 errors. HEIC + creation fixture: `a.HEIC` + `a-EFFECTS.HEIC` paired as creation, 0 errors. 11/11 tests green, clippy clean.
 
 ## Batch 4 — Dedup Apply (Copy/Hardlink) (done)
 - Read plan, skip `review_only` groups, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>` (root id from catalog `roots`, added in schema v3; hardlink first, atomic copy fallback).
@@ -71,7 +71,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - **Gate:** passed: dry-run 100 planned/0 placed; apply 100 placed (copy fallback), 98 sorted + 2 unknown, 0 errors; source sha256 checksums unchanged before/after; rerun skipped 100; undo removed 101 journaled files (100 organize + 1 quarantine), sorted/quarantine dirs removed, sources still unchanged; 28/28 tests green, clippy clean.
 
 ## Batch 10 — Full Archive Run and Wrap-Up (done)
-- Full pipeline run on `clean/` (10,136 media: 9,159 images, 977 videos; 38 GB) to `/home/paul/Pictures/paul-archive/`.
+- Full pipeline run on `test-archive/` (10,136 media: 9,159 images, 977 videos; 38 GB) to `<out>/`.
 - Scan: 1m32s; Dedup plan: 6m45s (5 `resized` copies, 670 review-only `similar` groups, 0 errors); Dedup apply: 5 hardlinked to `_quarantine/`.
 - Embed: 41m40s wall (2h50m user CPU), 634 batches, 10,136 embedded, 2,921 video frames, 0 failed; peak RSS 8.69 GB, live RSS 2.45 GB.
 - Cluster: greedy mutual BFS tightened after first run produced a 2,831-member chained cluster; final run 4.6s, 1,166 clusters, 5,727 clustered, 4,409 singletons, max cluster 180 (mean similarity 0.84), 5,727 hardlinked, 0 errors.
@@ -86,3 +86,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Global `--progress auto|always|never`; wired into scan, dedup plan/apply, embed, cluster, classify, organize, models fetch, undo.
 - `sift status` expanded with media hashes, roots, per-model embeddings/frames/pending, per-taxonomy/model classification counts, active job state.
 - **Gate:** passed: stdout JSON valid with progress on stderr; `--progress never` empty stderr; live `progress.json` observed mid-run with phase/done/total/rate/RSS; `status` showed active job and catalog stats; progress file removed at finish; 31/31 tests green, clippy clean.
+
+## Batch 12 — Packaging and Cross-Platform Readiness (done)
+- Default output changed from personal path to platform `Pictures/sift-archive` via `directories` (`UserDirs`), overridable `--out`/`SIFT_OUT`; model cache default platform cache `sift/models`, overridable `--model-dir`/`SIFT_MODEL_DIR`, legacy `<out>/.sift/models` fallback.
+- Personal paths/test filenames scrubbed from README/docs/WORKLOG; `authors` neutral; README install restructured for Linux/macOS/Windows.
+- `install.sh` fixed for `--prefix`/`PREFIX`, writable install root fallback; `install.ps1` added for Windows; `scripts/package.sh` builds tar.gz + sha256; `scripts/release.sh` portable version bump + fmt/clippy/test gate.
+- `.github/workflows/ci.yml` matrix (ubuntu/macos/windows): fmt, clippy, test, build; `.github/workflows/release.yml` builds Unix/Windows archives + checksums and attaches to tag release.
+- Cargo metadata: neutral author, `exclude = ["source/**", ".github/**", "dist/**"]`, env flag support, `directories`.
+- **Gate:** passed: `sift --help` shows no personal path; `SIFT_OUT` temp catalog test; `--out` existing archive compatible; install.sh temp-prefix install runs; package.sh archive + checksum verify; `cargo package --list` clean (no source/dist/personal); 31/31 tests, clippy clean. Windows/macOS CI jobs defined; local Linux only verified.
+

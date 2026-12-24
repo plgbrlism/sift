@@ -88,11 +88,11 @@ Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`
 
 ## CLI Sketch
 ```bash
-sift --out /home/paul/Pictures/paul-archive models fetch
-sift --out /home/paul/Pictures/paul-archive embed --json
-sift --out /home/paul/Pictures/paul-archive cluster --json
-sift --out /home/paul/Pictures/paul-archive classify --taxonomy taxonomy.toml --json
-sift --out /home/paul/Pictures/paul-archive organize --json
+sift --out <out> models fetch
+sift --out <out> embed --json
+sift --out <out> cluster --json
+sift --out <out> classify --taxonomy taxonomy.toml --json
+sift --out <out> organize --json
 ```
 
 ## Open Items
