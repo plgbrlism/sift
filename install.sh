@@ -75,3 +75,17 @@ case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *) echo "note: add $bin_dir to PATH" ;;
 esac
+
+for tool in ffmpeg ffprobe; do
+    if command -v "$tool" >/dev/null 2>&1; then
+        echo "dependency ok: $tool"
+    else
+        echo "warning: $tool not found; video features need it (install ffmpeg / ffprobe)" >&2
+    fi
+done
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libheif 2>/dev/null; then
+    echo "optional dependency ok: libheif"
+else
+    echo "note: libheif not found; HEIC/HEIF/AVIF decoding disabled (optional)"
+fi
+echo "run 'sift doctor' after setup to verify tools, models and drives"

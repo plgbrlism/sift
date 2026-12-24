@@ -48,6 +48,7 @@ pub struct EmbedReport {
     pub videos_embedded: usize,
     pub frames_embedded: usize,
     pub failed: usize,
+    pub skipped_missing: usize,
     pub batches: usize,
     pub elapsed_ms: u128,
     pub errors: Vec<EmbedError>,
@@ -208,9 +209,18 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
     let already_embedded = cat.embedding_count(&opts.model)?;
     let pending_all = cat.pending_media(&opts.model)?;
     let pending = pending_all.len();
+    let mut available: Vec<(String, String, String)> = Vec::with_capacity(pending);
+    let mut skipped_missing = 0usize;
+    for item in pending_all {
+        if Path::new(&item.1).is_file() {
+            available.push(item);
+        } else {
+            skipped_missing += 1;
+        }
+    }
     let selected: Vec<(String, String, String)> = match opts.limit {
-        Some(n) => pending_all.into_iter().take(n).collect(),
-        None => pending_all,
+        Some(n) => available.into_iter().take(n).collect(),
+        None => available,
     };
     let mut report = EmbedReport {
         model: opts.model.clone(),
@@ -223,6 +233,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
         videos_embedded: 0,
         frames_embedded: 0,
         failed: 0,
+        skipped_missing,
         batches: 0,
         elapsed_ms: 0,
         errors: Vec::new(),
@@ -382,6 +393,45 @@ mod tests {
         let small = image::DynamicImage::ImageRgb8(image::RgbImage::new(300, 200));
         let same = super::bound_image(small);
         assert_eq!((same.width(), same.height()), (300, 200));
+    }
+
+    #[test]
+    fn embed_skips_missing_files_and_leaves_them_pending() {
+        let dir = tmpdir("missing");
+        let root = dir.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.jpg"), b"not-real").unwrap();
+        let out = dir.join("out");
+        let mut cat = Catalog::open(&out.join("catalog.sqlite")).unwrap();
+        let _ = scan(
+            &mut cat,
+            std::slice::from_ref(&root),
+            None,
+            &Progress::noop(),
+        )
+        .unwrap();
+        fs::remove_file(root.join("a.jpg")).unwrap();
+        let report = super::embed(
+            &mut cat,
+            &super::EmbedOptions {
+                model: "m".into(),
+                model_dir: dir.join("models"),
+                frames_dir: dir.join("frames"),
+                out: out.clone(),
+                limit: None,
+                batch_size: 4,
+            },
+            &Progress::noop(),
+        )
+        .unwrap();
+        assert_eq!(report.pending, 1);
+        assert_eq!(report.skipped_missing, 1);
+        assert_eq!(report.attempted, 0);
+        assert_eq!(report.embedded, 0);
+        assert_eq!(report.errors.len(), 0);
+        assert_eq!(cat.pending_media("m").unwrap().len(), 1);
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

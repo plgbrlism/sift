@@ -24,3 +24,14 @@ if ($userPath -notlike "*$binDir*") {
     Write-Host "note: add $binDir to your user PATH, then open a new terminal:"
     Write-Host "  setx PATH \"$userPath;$binDir\""
 }
+foreach ($tool in @("ffmpeg", "ffprobe")) {
+    if (Get-Command $tool -ErrorAction SilentlyContinue) {
+        Write-Host "dependency ok: $tool"
+    } else {
+        Write-Warning "$tool not found; video features need it (winget install Gyan.FFmpeg)"
+    }
+}
+if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+    Write-Host "note: libheif is optional for HEIC/HEIF/AVIF (install a compatible DLL if needed)"
+}
+Write-Host "run 'sift doctor' after setup to verify tools, models and drives"

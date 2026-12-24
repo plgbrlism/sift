@@ -105,6 +105,10 @@ fn check(e: HeifError, what: &str) -> Result<()> {
     bail!("heif{what}: {msg}")
 }
 
+pub fn available() -> bool {
+    api().is_ok()
+}
+
 pub fn decode_bytes(bytes: &[u8]) -> Result<image::DynamicImage> {
     let api = api()?;
     let ctx = unsafe { (api.context_alloc)() };

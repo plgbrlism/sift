@@ -48,6 +48,14 @@ fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<
     let mut errors = Vec::new();
     let out_canon = out.map(fsutil::resolve_existing);
     for root in roots {
+        if !root.is_dir() {
+            errors.push(ScanError {
+                path: root.display().to_string(),
+                stage: "offline_root".into(),
+                error: "scan root unavailable (offline or unmounted); reconnect and rescan".into(),
+            });
+            continue;
+        }
         let scan_root = root
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(root));
@@ -327,6 +335,23 @@ mod tests {
             std::env::temp_dir().join(format!("sift-test-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn scan_reports_offline_root_and_scans_other_root() {
+        let dir = tmpdir("scanoffline");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"a").unwrap();
+        let missing = dir.join("unplugged");
+        let mut cat = Catalog::open(&dir.join("cat.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        let (r, errs) = scan(&mut cat, &[missing, root], None, &pg).unwrap();
+        assert_eq!(r.files_found, 1);
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].stage, "offline_root");
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

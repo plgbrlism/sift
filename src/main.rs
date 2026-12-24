@@ -5,6 +5,7 @@ mod classify;
 mod clean;
 mod cluster;
 mod dedup;
+mod doctor;
 mod embed;
 mod eval;
 mod fsutil;
@@ -91,6 +92,12 @@ enum Command {
         /// dedup plan manifest; defaults to <out>/manifests/dedup.plan.json
         #[arg(long)]
         plan: Option<PathBuf>,
+    },
+    /// write a support diagnostics bundle and print environment/root/model checks
+    Doctor {
+        /// model id to check (default SigLIP2 SO400M)
+        #[arg(long)]
+        model: Option<String>,
     },
     /// export audit report (CSV or HTML) from journal and manifests
     Audit {
@@ -571,6 +578,58 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        Command::Doctor { model } => {
+            let model = model.unwrap_or_else(|| models::default_model.to_string());
+            let report = doctor::diagnose(&cat, &catalog_path, &out, &model, &model_base)?;
+            let env = Envelope::new("doctor", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "sift {} ({}/{}) catalog schema v{}",
+                    r.version, r.os, r.arch, r.catalog_schema
+                );
+                for t in &r.tools {
+                    println!(
+                        "  {}: {}{}",
+                        t.name,
+                        if t.available { "ok" } else { "missing" },
+                        if t.version.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — {}", t.version)
+                        }
+                    );
+                }
+                println!(
+                    "  model {}: {} [{}]",
+                    r.model,
+                    if r.model_installed {
+                        "installed"
+                    } else {
+                        "not downloaded"
+                    },
+                    r.model_license
+                );
+                for root in &r.roots {
+                    println!(
+                        "  root {}: {} ({})",
+                        if root.available { "ok" } else { "OFFLINE" },
+                        root.path,
+                        root.id
+                    );
+                }
+                println!(
+                    "  catalog: {} files ({} images, {} videos), {} manifest(s)",
+                    r.stats.files,
+                    r.stats.images,
+                    r.stats.videos,
+                    r.manifests.len()
+                );
+                for w in &r.warnings {
+                    println!("  warning: {w}");
+                }
+                println!("  bundle: {}", r.bundle);
+            })?;
+        }
         Command::Audit { format, file } => {
             let report = audit::export(&cat, &out, format, file)?;
             let env = Envelope::new("audit", report, Vec::new());
@@ -930,7 +989,7 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("embed", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "{}: {} embedded ({} images, {} videos / {} frames) in {} ms ({} attempted, {} pending of {}, {} failed)",
+                    "{}: {} embedded ({} images, {} videos / {} frames) in {} ms ({} attempted, {} pending of {}, {} failed, {} skipped missing)",
                     r.model,
                     r.embedded,
                     r.images_embedded,
@@ -940,7 +999,8 @@ fn run(cli: Cli) -> Result<()> {
                     r.attempted,
                     r.pending,
                     r.total_media,
-                    r.failed
+                    r.failed,
+                    r.skipped_missing
                 );
             })?;
         }

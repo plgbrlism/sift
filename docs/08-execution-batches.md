@@ -174,9 +174,13 @@ and are done.
 - 1M: generated 1M placeholder files (3.9GB) but generation + scan exceeded the 600s harness timeout in this environment; no completed 1M measurement (projections documented). Real-model SigLIP2 embed/cluster/classify benchmark not run (4.6GB model not downloaded); classify still f32.
 - **Gate:** partially met: 10k and 100k time/RAM/disk measured and documented; 1M and live-model memory re-measurement open. 65/65 tests green, clippy clean.
 
-## Batch 21 — Platforms, Releases and Support
-- External/network drive detection and resume tests.
-- Functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks.
-- `sift doctor` report bundle and issue template.
-- **Gate:** functional CI green on Linux/macOS/Windows; 3 pilots run it more than once.
+## Batch 21 — Platforms, Releases and Support (local work done; CI/pilots pending)
+- Offline/external roots: `scan` detects a missing root and records `stage: offline_root` while other roots scan (`scan_reports_offline_root_and_scans_other_root`); `embed` filters missing pending paths into `skipped_missing` and leaves them pending (test `embed_skips_missing_files_and_leaves_them_pending`); `sift doctor` reports each catalog root online/offline.
+- Catalog migration test: opens a synthetic v1 database (journal table only) through `Catalog::open`, verifies schema v9, journal meta/status, v8 `video_signatures`.
+- `sift doctor [--model ID]`: tools (ffmpeg/ffprobe versions, libheif dynamic availability), model installed/license/commercial-use, roots online/offline, catalog schema v9 + stats, manifest list, warnings; writes `<out>/doctor/{report.json,summary.txt,journal-tail.jsonl,progress.json?}`.
+- CI `.github/workflows/ci.yml`: added functional smoke on Unix and Windows (scan fixture → dedup plan exact → dedup apply → quarantine file exists → undo removes sift copy, originals intact → audit CSV written → doctor report written) in addition to version/help/status.
+- Release `.github/workflows/release.yml`: release job gets `id-token: write`; computes `SHA256SUMS` over artifacts, installs cosign, signs `SHA256SUMS` keylessly to `SHA256SUMS.sigstore.json`, attaches both via GitHub release.
+- Installers: `install.sh`/`install.ps1` check `ffmpeg`/`ffprobe` (warn + install hint) and optional `libheif`, mention `sift doctor`.
+- Issue template `.github/ISSUE_TEMPLATE/bug_report.md` asks for the doctor bundle, command, environment, safety checklist. README support/troubleshooting section + release signature verification command.
+- **Gate:** partial: local Linux test suite green (69/69); Windows/macOS functional CI and Sigstore signing require a push/tag to verify (not yet observed); 3 real-user pilots and 1M benchmark remain open.
 

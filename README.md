@@ -75,7 +75,12 @@ sift audit --format html                           # CSV or HTML audit report (j
 sift undo                                          # remove sift-created copies; restore cleaned files
 ```
 
-Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`, `--allow-research-model`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
+Every command supports `--json`. Global flags: `--out`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`, `--allow-research-model`.
+
+## Support and Troubleshooting
+Run `sift doctor` to check tools (`ffmpeg`, `ffprobe`, `libheif`), model availability/license, roots (online/offline), catalog schema and manifests. It writes a support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, last journal lines, progress snapshot). Attach that bundle to a GitHub issue using the bug report template. Installers check for `ffmpeg`/`ffprobe` (required for video) and `libheif` (optional for HEIC/HEIF/AVIF).
+
+External/network drives: if a scan root is offline it is reported with stage `offline_root` while other roots continue; `embed` skips files missing from offline roots and leaves them pending, so a later run resumes after reconnecting. `sift doctor` lists offline roots. Release checksums are signed keylessly with Sigstore (`SHA256SUMS` + `SHA256SUMS.sigstore.json`); verify with `cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp 'https://github.com/plgbrlism/sift/.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS`. Long commands show live progress on stderr and write `<out>/.sift/progress.json` while running; `sift status` shows catalog counts and active job state.
 
 ## What It Does
 - **Run:** one-command workflow: scan → dedup plan → model check/guided fetch → embed → cluster → classify with starter taxonomy → organize dry-run summary; `--apply` writes `sorted/`. Writes `manifests/run.json`; all steps resume from the catalog.

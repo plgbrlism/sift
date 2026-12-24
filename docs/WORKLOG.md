@@ -803,3 +803,32 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Next
 - Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
 
+---
+
+## 2026-12-24 — Batch 21: Platforms, Releases and Support
+
+### Achieved
+- Offline/external roots: `scan` checks each root is a directory; missing root becomes `ScanError { stage: "offline_root" }` while other roots continue. `embed` filters pending media to existing files, reports `skipped_missing`, leaves missing files pending for later resume. `sift doctor` reports root online/offline.
+- `src/doctor.rs` + `sift doctor [--model ID]`: prints/writes support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, `journal-tail.jsonl` last 200 lines, `progress.json` if present); checks ffmpeg/ffprobe versions, dynamic libheif availability (`heif::available`), model installed + license/commercial flag, roots, catalog schema v9 + stats, manifests list, warnings (offline roots, missing tools/model, research-only model).
+- Catalog: `Catalog::schema_version`; migration test builds a v1 DB (journal table), opens through `Catalog::open`, verifies v9, journal meta/status, `video_signatures`.
+- CI `.github/workflows/ci.yml`: added functional smoke on Unix + Windows (scan fixture → dedup plan exact → dedup apply → quarantine exists → undo removes only sift copy, originals stay → audit CSV exists → doctor report exists).
+- Release `.github/workflows/release.yml`: release job perm `id-token: write`; generates `artifacts/SHA256SUMS`; installs cosign; keyless `cosign sign-blob` produces `SHA256SUMS.sigstore.json`; both attached to GitHub release.
+- Installers: `install.sh` / `install.ps1` check ffmpeg/ffprobe (warning + hint), libheif optional note, mention `sift doctor`.
+- Added `.github/ISSUE_TEMPLATE/bug_report.md`; README support/troubleshooting + cosign verify command; docs `03`, `07`, `08`, roadmap updated.
+- Tests added (4): catalog v1→v9 migration; scan offline root + other root; embed skips missing files and stays pending; doctor bundle/offline root/missing model.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 69/69 pass.
+- `sift doctor` smoke on temp out: printed versions (ffmpeg/ffprobe n9.1, libheif loaded), model not downloaded warning, schema v9, wrote `doctor/report.json` + `summary.txt`.
+- `bash -n install.sh` syntax check (not run; install script dependency messages visually checked); `python3 scripts/check_licenses.py --check --offline`: 508/508.
+- Not verified locally: GitHub Actions run on Windows/macOS, Sigstore signing on a tag (requires push/CI), real network-drive disconnect, 3 user pilots, 1M/live-model benchmarks (open from Batch 20).
+
+### Decisions
+- Offline root is non-fatal during scan and embed; catalog retains pending work so reconnect + rerun resumes.
+- Doctor bundle stays text/JSON (no media) so it is safe to attach to issues.
+- Release signing is keyless Sigstore via GitHub OIDC (no long-lived signing key to manage); local `scripts/package.sh` still emits per-archive SHA256.
+- Windows/macOS functional CI and tag signing remain pending observation (gate partial); pilots not started.
+
+### Next
+- Push and observe CI across Linux/macOS/Windows; tag a release to verify checksums + Sigstore bundle; run 3 real-user pilots (gate). Re-run 1M scan/dedup + live default-model embed/cluster/classify benchmark when model is downloaded.
+

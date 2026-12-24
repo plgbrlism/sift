@@ -91,6 +91,12 @@ impl Catalog {
         Ok(cat)
     }
 
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+
     fn migrate(&self) -> Result<()> {
         let version: i64 = self
             .conn
@@ -1184,4 +1190,53 @@ fn root_id(root: &Path) -> String {
     let path = root.to_string_lossy();
     let digest = blake3::hash(path.as_bytes()).to_hex();
     format!("{base}-{}", &digest[..8])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn migrates_v1_catalog_to_v9() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "sift-catalog-migrate-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("catalog.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE journal (
+                    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts     TEXT NOT NULL DEFAULT (datetime('now')),
+                    op     TEXT NOT NULL,
+                    src    TEXT,
+                    dst    TEXT,
+                    hash   TEXT,
+                    status TEXT NOT NULL
+                 );
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let mut cat = Catalog::open(&path).unwrap();
+        assert_eq!(cat.schema_version().unwrap(), 9);
+        cat.insert_journal_meta("op", "test:kind", "src", "dst", "h", "meta", "ok")
+            .unwrap();
+        let rows = cat.journal_all().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.meta, "meta");
+        assert_eq!(rows[0].1.status, "ok");
+        // v8 video_signatures table exists after migration
+        cat.put_video_signatures(&[("h", vec![])]).unwrap();
+        assert!(cat.load_video_signatures().unwrap().is_empty());
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

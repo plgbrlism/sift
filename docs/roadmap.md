@@ -22,10 +22,10 @@ has a gate: do not start the next one until the gate passes.
 | Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
 | Audit report export (CSV or HTML) | Medium | Done (Batch 19) | `sift audit --format csv|html` exports every journal action with reason (duplicate keeper, classification score/margin/source, cluster, clean, undo) plus manifest summaries; CSV/HTML atomic. |
-| Network drive and external disk support | Medium | Partial | Scan records per-file errors and batches resume. No offline-root detection, no disconnect tests. |
-| CI on Linux, Windows and macOS | Medium | Partial | Matrix defined in `ci.yml` (Linux x86/arm64, macOS arm64/x86_64, Windows). Only Linux was verified locally. Smoke test covers `--version`, `--help`, `status` only. |
-| Signed releases and versioned catalog migrations | Medium | Partial | SHA256 checksums only, no signatures. Catalog migrations exist (`user_version` 1 to 6) but are untested. |
-| Short user docs and a support channel | Medium | Partial | README and `docs/` are useful. No issue template, no `sift doctor` log bundle. |
+| Network drive and external disk support | Medium | Partial (Batch 21) | Offline root detection in scan (`offline_root`, continue others), embed skips missing paths and leaves pending for resume, doctor lists offline roots; tests for scan/embed offline. No real network-disconnect integration test; organize/clean still report missing files until reconnect. |
+| CI on Linux, Windows and macOS | Medium | Partial (Batch 21) | Matrix covers Linux x86/arm64, macOS arm64/x86_64, Windows; functional scan/plan/apply/undo/audit/doctor smoke added for Unix + Windows; local Linux verified only; CI run not yet observed. |
+| Signed releases and versioned catalog migrations | Medium | Partial (Batch 21) | Release workflow computes `SHA256SUMS` and keylessly signs it with cosign/Sigstore (id-token); v1→v9 catalog migration test added. Signature workflow not yet run on a tag locally. |
+| Short user docs and a support channel | Medium | Done (Batch 21) | `sift doctor` support bundle (`<out>/doctor/`), GitHub issue template asking for bundle, README support/troubleshooting + signature verify command, installer dependency checks. |
 | Android app | Low | Missing | Deferred until desktop users repeat. |
 | RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
 | Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No license, dimension or compatibility checks. |
@@ -140,7 +140,7 @@ Goal: a non-developer can run it end to end.
 Gate: a non-dev completes the flow in one command and approves matches in the
 review page.
 
-### Phase 5: Scale, platforms and releases (High/Medium) — in progress (Batch 20 done/partial; platforms Batch 21)
+### Phase 5: Scale, platforms and releases (High/Medium) — Batch 21 local work done; open: 1M/live-model benchmarks, CI/signing observed on push/tag, 3 pilots
 
 Goal: known limits, tested platforms, repeatable releases.
 

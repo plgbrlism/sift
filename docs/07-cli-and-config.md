@@ -34,6 +34,7 @@ sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify aga
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
 sift review [--plan FILE]          Static HTML review page for review-only matches; writes review/index.html + thumbs/
 sift audit [--format html|csv] [--file FILE]  Export audit report from journal + manifests (default manifests/audit.<ext>)
+sift doctor [--model ID]           Write support bundle (<out>/doctor/report.json, summary.txt, journal-tail.jsonl) and print tool/model/root checks
 sift undo                          Remove sift-created files from journal (quarantine/organize/cluster) and restore trashed clean copies; never originals
 sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
 sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
@@ -43,6 +44,7 @@ sift status                        Show catalog counts, embeddings/frames/pendin
 - Plan/classify commands never modify media files.
 - Apply/organize copy or hardlink only; never delete or move originals by default. `clean --apply` is the explicit reversible move to OS trash/recycle; `undo` restores.
 - `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
+- Unavailable roots: `scan` records stage `offline_root` and continues other roots; `embed` skips missing paths (reported as `skipped_missing`) and leaves them pending for resume; `doctor` flags offline roots.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
 - Long commands are resumable; re-run skips cached work.
 - JSON payloads are deterministic (sorted keys/order where applicable).
@@ -72,6 +74,7 @@ Written under `<out>/manifests/`:
 - `review.json`: plan, html, decisions_path, groups, copies, thumbs_ok, thumbs_missing, elapsed_ms.
 - `audit.csv` / `audit.html`: exported journal actions with reasons + manifest summaries; generated on demand by `sift audit`.
 - `run.json`: summary for the one-command workflow (applied, model/model_fetched, taxonomy/taxonomy_created, scan counts, dedup counts, embed/cluster/classify counts, organize planned/placed/copied/hardlinked/skipped, errors, elapsed_ms).
+- `<out>/doctor/`: support bundle from `sift doctor` — `report.json`, `summary.txt`, `journal-tail.jsonl` (last 200 lines if journal exists), `progress.json` (if active).
 - `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
 - `journal.jsonl`: append-only per created/removed/restored file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata.
