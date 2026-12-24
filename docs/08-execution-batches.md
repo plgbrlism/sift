@@ -30,11 +30,11 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - HEIC/HEIF/AVIF via system `libheif` loaded dynamically (adapted from `img-fp`); decode failures recorded in `plan.errors`.
 - **Gate:** passed: 1,445-file subset (2025-pic + 2026-pic) decoded in ~82 s first run (signatures cached), rerun 0.10 s; 1 resized group, 77 similar groups, 0 errors. HEIC + creation fixture: `a.HEIC` + `a-EFFECTS.HEIC` paired as creation, 0 errors. 11/11 tests green, clippy clean.
 
-## Batch 4 — Dedup Apply (Copy/Hardlink)
-- Read plan, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>`.
-- Journal append per operation; `dedup.apply.json` manifest.
-- Explicit idempotency check (re-running does not duplicate or fail on existing identical entry).
-- **Gate:** apply on a copied subset; verify originals unchanged and quarantine tree correct.
+## Batch 4 — Dedup Apply (Copy/Hardlink) (done)
+- Read plan, skip `review_only` groups, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>` (root id from catalog `roots`, added in schema v3; hardlink first, atomic copy fallback).
+- Journal append per placed copy in `manifests/journal.jsonl` and catalog `journal`; `dedup.apply.json` manifest with per-item action/status.
+- Idempotent: existing identical destination -> `skipped_exists`; existing different destination -> conflict error, never overwritten.
+- **Gate:** passed: 1 resized copy placed from resized plan (cross-device copy fallback), originals intact and byte-identical, quarantine tree correct, journal line written, rerun skipped 1 / placed 0; conflicting destination test covered by unit test; 13/13 tests green, clippy clean.
 
 ## Batch 5 — Embedding Model Pipeline
 - `sift models fetch` for `MobileCLIP2-S2` via `open_clip_inference` local-dir APIs (`ort`).

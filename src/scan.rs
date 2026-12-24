@@ -147,6 +147,7 @@ pub fn scan(
     roots: &[PathBuf],
     _jobs: Option<usize>,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
+    cat.add_roots(roots)?;
     let (entries, skipped, mut errors) = walk_roots(roots);
     let cached = cat.cached_files()?;
     let mut report = ScanReport {

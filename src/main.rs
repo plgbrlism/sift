@@ -1,3 +1,4 @@
+mod apply;
 mod catalog;
 mod dedup;
 mod heif;
@@ -5,12 +6,13 @@ mod media;
 mod scan;
 mod signature;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::path::PathBuf;
 
 use crate::catalog::{Catalog, default_catalog_path};
+use crate::dedup::Plan;
 use crate::scan::{ScanError, scan};
 
 #[derive(Parser, Debug)]
@@ -69,6 +71,12 @@ enum DedupCommand {
               default_values_t = ["exact".to_string(), "creation".to_string(),
                                   "resized".to_string(), "similar".to_string()])]
         kinds: Vec<String>,
+    },
+    /// copy/hardlink duplicate copies into _quarantine/; originals untouched
+    Apply {
+        /// plan manifest; defaults to <out>/manifests/dedup.plan.json
+        #[arg(long)]
+        plan: Option<PathBuf>,
     },
 }
 
@@ -170,6 +178,33 @@ fn run(cli: Cli) -> Result<()> {
                     p.bytes_reclaimable,
                     p.errors.len(),
                     manifest.display()
+                );
+            })?;
+        }
+        Command::Dedup {
+            command: DedupCommand::Apply { plan },
+        } => {
+            let plan_path =
+                plan.unwrap_or_else(|| cli.out.join("manifests").join("dedup.plan.json"));
+            let text = std::fs::read_to_string(&plan_path)
+                .with_context(|| format!("read plan {}", plan_path.display()))?;
+            let parsed: Plan = serde_json::from_str(&text)
+                .with_context(|| format!("parse plan {}", plan_path.display()))?;
+            let report = apply::apply(&mut cat, &parsed, &cli.out)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("dedup apply", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{} groups: {} placed ({} hardlinked, {} copied), {} skipped, {} conflicts, {} bytes",
+                    r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
                 );
             })?;
         }

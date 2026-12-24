@@ -220,3 +220,40 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 3, then Batch 4: dedup apply (copy/hardlink losers into `_quarantine/`, journal, idempotency).
+
+---
+
+## 2026-12-24 — Batch 4: Dedup Apply
+
+### Achieved
+- Catalog migration v3: `roots` table (`id`, `path`). `scan` calls `add_roots`; root id is sanitized basename + first 8 hex of blake3(canonical root path). Methods `roots`, `append_journal` added.
+- `src/apply.rs`:
+  - Loads catalog roots, matches source path by longest root prefix, builds mirrored destination `_quarantine/<kind>/<root-id>/<relpath>`.
+  - Skips `review_only` groups (`similar`).
+  - Places via `hard_link` first; fallback copy to `.sift-tmp-<pid>` in destination dir then rename. Records action `hardlinked` or `copied`.
+  - Existing destination: compares size + blake3; identical -> `skipped_exists`; different -> conflict error, never overwritten.
+  - Missing source / unmatched root / copy errors collected as `ApplyError`, run continues.
+  - Writes `manifests/dedup.apply.json`; appends one line per placed copy to `manifests/journal.jsonl` and inserts into catalog `journal`.
+- CLI: `sift dedup apply [--plan FILE]`, default plan `manifests/dedup.plan.json`. Failed copies surface in envelope `ok: false` + errors.
+- `dedup::Plan` and related structs now `Deserialize` for reading plan manifests; `review_only` defaults false.
+- Tests: apply quarantine + idempotent rerun + conflict preservation + journal; `similar` ignored. Total 13 tests.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 13/13 pass.
+- Real subset gate (gate catalog 2025-pic + 2026-pic, 1,445 files):
+  - Rescan reused 1,445, hashed 0, roots registered: `2025-pic-38ddeb53`, `2026-pic-5f6fac08`.
+  - Apply: 1 group, 1 placed (cross-device copy fallback to `/tmp/opencode`, hardlink failed as expected), 315,024 bytes, 0 errors.
+  - Quarantine path: `_quarantine/resized/2025-pic-38ddeb53/IMG_20251109_160155_197.webp`.
+  - Original still present, content byte-identical (`cmp`), mtime unchanged (2026-12-23 11:28:34).
+  - Journal has 1 line; catalog `journal` count 1.
+  - Rerun apply: 1 skipped, 0 placed, 0 conflicts; journal still 1 line.
+- Conflict and hardlink/copy idempotency covered by unit test (destination replaced with different bytes -> conflict, original untouched).
+
+### Decisions
+- Hardlink first, copy fallback; filesystem difference automatically selects copy.
+- `roots` table required for mirrored quarantine paths; unmatched paths are errors rather than guessed roots.
+- Apply manifest lists per-item actions/statuses; JSONL plus SQLite journal both written.
+- Review-only `similar` groups never applied.
+
+### Next
+- Commit Batch 4, then Batch 5: embedding model fetch (`MobileCLIP2-S2` via `open_clip_inference`), image embedding with checkpoints, S2 vs S3 benchmark.

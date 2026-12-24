@@ -43,6 +43,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `embeddings`: model_id, hash, dim, dtype, vector, created_at
   - `classifications`: taxonomy version, model_id, hash, category, score, margin, source, classified_at
   - `journal`: id, ts, op, src, dst, hash, status
+  - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
 ## Output Layout

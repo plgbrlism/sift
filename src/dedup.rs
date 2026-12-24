@@ -1,7 +1,7 @@
 #![allow(non_upper_case_globals)]
 use anyhow::Result;
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog::Catalog;
@@ -13,30 +13,32 @@ pub const aspect_tolerance: f32 = 0.01;
 pub const similar_max_bits: u32 = 10;
 const degenerate_bits: u32 = 6;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct FileRef {
     pub path: String,
     pub size: i64,
     pub mtime_ns: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Group {
     pub kind: String,
     pub hash: String,
     pub keeper: FileRef,
     pub copies: Vec<FileRef>,
+    #[serde(default)]
     pub review_only: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PlanError {
     pub path: String,
     pub stage: String,
     pub error: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Plan {
     pub kinds: Vec<String>,
     pub groups: Vec<Group>,

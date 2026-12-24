@@ -63,10 +63,13 @@ Deterministic priority:
 Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` only orders by oldest mtime then path for review; nothing removed.
 
 ## 5. Reversible Output
-- Plan command writes JSON only, no file changes.
-- Apply command copies (or hardlinks when same filesystem; fallback to copy) losers to:
+- Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `similar` groups are review-only and excluded from removable counts.
+- Apply command (`sift dedup apply [--plan FILE]`) reads the plan, skips `review_only` groups, and places losers at:
   `_quarantine/<kind>/<root-id>/<relative-path>`
-- Writes `manifests/dedup.plan.json` and appends `manifests/journal.jsonl`.
+  Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
+- Placement tries `hard_link` first (same filesystem); on failure falls back to atomic copy-to-temp + rename. Item action records `hardlinked` or `copied`.
+- Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
+- Writes `manifests/dedup.apply.json` and appends to both `manifests/journal.jsonl` and the catalog `journal` table.
 - Never deletes or moves originals by default. `--move` is a separate explicit future option.
 
 ## CLI Sketch

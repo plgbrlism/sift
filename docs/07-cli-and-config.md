@@ -13,7 +13,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] <command> ...
 ```text
 sift scan <roots...>              Walk roots, record files, compute content hashes
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default all); writes manifests/dedup.plan.json, no changes
-sift dedup apply --plan <FILE>    Copy/hardlink duplicates into _quarantine/
+sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
 sift models fetch [--model ...]   Download/verify model files into local model dir
 sift embed [--model ...]          Extract keyframes and generate embeddings
 sift cluster [--threshold ...]    Build HNSW index and visual clusters

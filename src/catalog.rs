@@ -102,22 +102,79 @@ impl Catalog {
                     hash   TEXT,
                     status TEXT NOT NULL
                 );
-                PRAGMA user_version = 2;",
+                CREATE TABLE IF NOT EXISTS roots (
+                    id   TEXT PRIMARY KEY,
+                    path TEXT NOT NULL UNIQUE
+                );
+                PRAGMA user_version = 3;",
             )?;
-        } else if version < 2 {
-            // v1 did not store decoded dimensions
-            self.conn.execute_batch(
-                "DROP TABLE IF EXISTS signatures;
-                 CREATE TABLE signatures (
-                    hash   TEXT PRIMARY KEY,
-                    dhash  INTEGER NOT NULL,
-                    width  INTEGER NOT NULL,
-                    height INTEGER NOT NULL,
-                    luma   BLOB NOT NULL
-                 );
-                 PRAGMA user_version = 2;",
-            )?;
+        } else {
+            if version < 2 {
+                // v1 did not store decoded dimensions
+                self.conn.execute_batch(
+                    "DROP TABLE IF EXISTS signatures;
+                     CREATE TABLE signatures (
+                        hash   TEXT PRIMARY KEY,
+                        dhash  INTEGER NOT NULL,
+                        width  INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        luma   BLOB NOT NULL
+                     );
+                     PRAGMA user_version = 2;",
+                )?;
+            }
+            if version < 3 {
+                self.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS roots (
+                        id   TEXT PRIMARY KEY,
+                        path TEXT NOT NULL UNIQUE
+                     );
+                     PRAGMA user_version = 3;",
+                )?;
+            }
         }
+        Ok(())
+    }
+
+    pub fn add_roots(&mut self, roots: &[PathBuf]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare("INSERT OR IGNORE INTO roots (id, path) VALUES (?1, ?2)")?;
+            for root in roots {
+                let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+                let path = canon.to_string_lossy().into_owned();
+                let id = root_id(&canon);
+                stmt.execute(params![id, path])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn roots(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path FROM roots ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn append_journal(
+        &mut self,
+        op: &str,
+        src: &str,
+        dst: &str,
+        hash: Option<&str>,
+        status: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO journal (op, src, dst, hash, status) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![op, src, dst, hash, status],
+        )?;
         Ok(())
     }
 
@@ -314,4 +371,26 @@ impl Catalog {
 
 pub fn default_catalog_path(out: &Path) -> PathBuf {
     out.join(".sift").join("catalog.sqlite")
+}
+
+fn root_id(root: &Path) -> String {
+    let base = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| {
+            s.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "root".into());
+    let path = root.to_string_lossy();
+    let digest = blake3::hash(path.as_bytes()).to_hex();
+    format!("{base}-{}", &digest[..8])
 }
