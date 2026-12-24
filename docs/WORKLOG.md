@@ -338,3 +338,39 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 6, then Batch 7: `usearch` HNSW index and mutual-neighbor visual clustering, `_review/clusters/` output.
+
+---
+
+## 2026-12-24 — Batch 7: HNSW Index and Visual Clusters
+
+### Achieved
+- Added `usearch = "2"` (2.26.6, Apache-2.0).
+- Catalog: `load_embeddings(model_id)` decodes f16 BLOBs to f32 ordered by hash; `paths_by_hash()` maps hash -> sorted paths for all media.
+- `src/apply.rs`: `locate` and `place` exposed `pub(crate)` for reuse.
+- `src/cluster.rs`:
+  - HNSW index (`IndexOptions`: dims from embeddings, `MetricKind::Cos`, `ScalarKind::F16`, connectivity 16, `multi=false`), reserve + add all vectors; saved to `<out>/.sift/hnsw-<sanitized-model>.usearch`.
+  - Per vector: HNSW search `min(k+1, n)`, exclude self, keep up to `k` neighbors with cosine dot >= threshold.
+  - Mutual edges only (`j in knn[i]` and `i in knn[j]`), union-find components; singletons counted not emitted.
+  - Cluster id: `cluster-` + blake3(sorted hashes)[..12]; members sorted by hash; representative = member with highest average cosine to others; `mean_similarity` = mean pairwise cosine; member JSON includes hash + all paths.
+  - Copies/hardlinks all member paths into `_review/clusters/<id>/<root-id>/<rel>`; existing dst skipped; missing/unmatched paths recorded in `errors`.
+  - Writes `manifests/cluster.json`; report includes vectors/k/threshold/clusters/clustered_vectors/singletons/copied/hardlinked/skipped/index_path/elapsed_ms/errors.
+- CLI: `sift cluster [--model ID] [--threshold 0.80] [--k 10]`; errors mapped into envelope; fatal when model has no embeddings or invalid threshold/k.
+- Tests: mutual-neighbor grouping separates two groups + singleton; non-mutual bridge blocked; cluster id stable. Total 21 tests.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 21/21 pass.
+- Gate on gate catalog (100 S2 image embeddings):
+  - First run: 496 ms; 8 clusters, 40 clustered vectors, 60 singletons, 40 copied (cross-device copy fallback), 0 errors; index saved 115 KB.
+  - Sample largest cluster: 25 members, mean similarity 0.782, representative `.../1756003640668.jpg`.
+  - `_review/clusters/<id>/2025-pic-38ddeb53/...` files present.
+  - Rerun: 8 clusters, 0 copied, 0 hardlinked, 40 skipped, 0 errors; manifest updated.
+- Note: 34k scale not tested in this batch; index build estimated quickly (<~1 min) given 100 vectors took ms; memory ~35 MB vectors + graph overhead.
+
+### Decisions
+- Threshold/k defaults `0.80` / `10` from docs; tune in Batch 8 after seeing real results.
+- Index saved but not loaded yet; cluster always rebuilds from catalog embeddings. `shortcut: no incremental HNSW persistence`, upgrade when warm-start matters.
+- Mutual kNN edge graph as documented; mean similarity uses exact pairwise cosine within each cluster (not sampled).
+- Cluster output copies/hardlinks member files without journal (journal/undo finalized in Batch 9).
+
+### Next
+- Commit Batch 7, then Batch 8: TOML taxonomy, prompt/prototype classification with threshold+margin, `taxonomy init`.

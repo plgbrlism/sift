@@ -17,7 +17,7 @@ sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar (default
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
 sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
-sift cluster [--threshold ...]    Build HNSW index and visual clusters
+sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE>   Zero-shot / prototype classify against taxonomy
 sift organize                      Copy/hardlink classified media into sorted/
 sift taxonomy init [--out FILE]   Write starter taxonomy.toml

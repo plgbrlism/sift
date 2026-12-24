@@ -1,0 +1,379 @@
+use anyhow::{Context, Result, anyhow};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
+
+use crate::apply::{locate, place};
+use crate::catalog::Catalog;
+
+#[derive(Debug, Serialize)]
+pub struct ClusterError {
+    pub path: String,
+    pub stage: String,
+    pub error: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClusterMember {
+    pub hash: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Cluster {
+    pub id: String,
+    pub size: usize,
+    pub representative_hash: String,
+    pub representative: String,
+    pub mean_similarity: f32,
+    pub members: Vec<ClusterMember>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClusterReport {
+    pub model: String,
+    pub vectors: usize,
+    pub k: usize,
+    pub threshold: f32,
+    pub clusters: Vec<Cluster>,
+    pub clustered_vectors: usize,
+    pub singletons: usize,
+    pub copied: usize,
+    pub hardlinked: usize,
+    pub skipped: usize,
+    pub index_path: String,
+    pub elapsed_ms: u128,
+    pub errors: Vec<ClusterError>,
+}
+
+pub struct ClusterOptions {
+    pub model: String,
+    pub k: usize,
+    pub threshold: f32,
+    pub out: PathBuf,
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+}
+
+fn find_components(
+    items: &[(String, Vec<f32>)],
+    k: usize,
+    threshold: f32,
+    index_path: Option<&Path>,
+) -> Result<Vec<Vec<usize>>> {
+    let n = items.len();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let dim = items[0].1.len();
+    if dim == 0 || items.iter().any(|(_, v)| v.len() != dim) {
+        anyhow::bail!("embedding dimensions are inconsistent");
+    }
+    let opts = IndexOptions {
+        dimensions: dim,
+        metric: MetricKind::Cos,
+        quantization: ScalarKind::F16,
+        connectivity: 16,
+        expansion_add: 0,
+        expansion_search: 0,
+        multi: false,
+    };
+    let index = Index::new(&opts).map_err(|e| anyhow!("create hnsw index: {e}"))?;
+    index
+        .reserve(n)
+        .map_err(|e| anyhow!("reserve hnsw index: {e}"))?;
+    for (i, (_, vec)) in items.iter().enumerate() {
+        index
+            .add(i as u64, vec.as_slice())
+            .map_err(|e| anyhow!("hnsw add {i}: {e}"))?;
+    }
+    if let Some(path) = index_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let p = path.to_string_lossy();
+        index
+            .save(&p)
+            .map_err(|e| anyhow!("save hnsw index {}: {e}", path.display()))?;
+    }
+
+    let mut knn: Vec<HashSet<usize>> = vec![HashSet::new(); n];
+    for (i, (_, vec)) in items.iter().enumerate() {
+        let matches = index
+            .search(vec.as_slice(), (k + 1).min(n))
+            .map_err(|e| anyhow!("hnsw search {i}: {e}"))?;
+        let mut added = 0usize;
+        for key in matches.keys {
+            let j = key as usize;
+            if j == i || j >= n {
+                continue;
+            }
+            if dot(vec, &items[j].1) >= threshold {
+                knn[i].insert(j);
+                added += 1;
+                if added >= k {
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for i in 0..n {
+        for &j in &knn[i] {
+            if j > i && knn[j].contains(&i) {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    let mut out: Vec<Vec<usize>> = groups.into_values().collect();
+    for g in &mut out {
+        g.sort_unstable();
+    }
+    out.sort_by_key(|g| g[0]);
+    Ok(out)
+}
+
+fn cluster_id(hashes: &[&str]) -> String {
+    let mut h = blake3::Hasher::new();
+    for hash in hashes {
+        h.update(hash.as_bytes());
+        h.update(b"\n");
+    }
+    format!("cluster-{}", &h.finalize().to_hex()[..12])
+}
+
+pub fn cluster(cat: &mut Catalog, opts: &ClusterOptions) -> Result<ClusterReport> {
+    if opts.k == 0 {
+        anyhow::bail!("--k must be > 0");
+    }
+    if !(opts.threshold.is_finite() && (-1.0..=1.0).contains(&opts.threshold)) {
+        anyhow::bail!("--threshold must be between -1 and 1");
+    }
+    let start = Instant::now();
+    let items = cat.load_embeddings(&opts.model)?;
+    if items.is_empty() {
+        anyhow::bail!(
+            "no embeddings for model {}; run `sift embed` first",
+            opts.model
+        );
+    }
+    let paths = cat.paths_by_hash()?;
+    let roots = cat.roots()?;
+    let safe_model: String = opts
+        .model
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let index_path = opts
+        .out
+        .join(".sift")
+        .join(format!("hnsw-{safe_model}.usearch"));
+    let groups = find_components(&items, opts.k, opts.threshold, Some(&index_path))?;
+
+    let mut vectors = vec![Vec::new(); items.len()];
+    for (i, (_, v)) in items.iter().enumerate() {
+        vectors[i] = v.clone();
+    }
+
+    let mut report = ClusterReport {
+        model: opts.model.clone(),
+        vectors: items.len(),
+        k: opts.k,
+        threshold: opts.threshold,
+        clusters: Vec::new(),
+        clustered_vectors: 0,
+        singletons: 0,
+        copied: 0,
+        hardlinked: 0,
+        skipped: 0,
+        index_path: index_path.to_string_lossy().into_owned(),
+        elapsed_ms: 0,
+        errors: Vec::new(),
+    };
+
+    for mut members in groups {
+        if members.len() < 2 {
+            continue;
+        }
+        report.clustered_vectors += members.len();
+        members.sort_by(|&a, &b| items[a].0.cmp(&items[b].0));
+        let hashes: Vec<&str> = members.iter().map(|&i| items[i].0.as_str()).collect();
+        let id = cluster_id(&hashes);
+
+        let mut pair_sum = 0.0f64;
+        let mut pair_cnt = 0u64;
+        let mut best_idx = members[0];
+        let mut best_avg = f32::NEG_INFINITY;
+        for &i in &members {
+            let mut sum = 0.0f32;
+            for &j in &members {
+                if i == j {
+                    continue;
+                }
+                let c = dot(&vectors[i], &vectors[j]);
+                sum += c;
+                if i < j {
+                    pair_sum += c as f64;
+                    pair_cnt += 1;
+                }
+            }
+            let avg = sum / (members.len() - 1) as f32;
+            if avg > best_avg {
+                best_avg = avg;
+                best_idx = i;
+            }
+        }
+        let mean_similarity = if pair_cnt > 0 {
+            (pair_sum / pair_cnt as f64) as f32
+        } else {
+            0.0
+        };
+        let rep_hash = items[best_idx].0.clone();
+        let member_objs: Vec<ClusterMember> = members
+            .iter()
+            .map(|&i| {
+                let hash = items[i].0.clone();
+                let ps = paths.get(&hash).cloned().unwrap_or_default();
+                ClusterMember { hash, paths: ps }
+            })
+            .collect();
+        let representative = member_objs
+            .iter()
+            .find(|m| m.hash == rep_hash)
+            .and_then(|m| m.paths.first())
+            .cloned()
+            .unwrap_or_default();
+
+        let dir = opts.out.join("_review").join("clusters").join(&id);
+        for m in &member_objs {
+            for src_path in &m.paths {
+                let src = Path::new(src_path);
+                let Some((root_id, rel)) = locate(&roots, src_path) else {
+                    report.errors.push(ClusterError {
+                        path: src_path.clone(),
+                        stage: "root".into(),
+                        error: "no scan root matches this path".into(),
+                    });
+                    continue;
+                };
+                if !src.exists() {
+                    report.errors.push(ClusterError {
+                        path: src_path.clone(),
+                        stage: "missing".into(),
+                        error: "source file not found".into(),
+                    });
+                    continue;
+                }
+                let dst = dir.join(root_id).join(&rel);
+                if dst.exists() {
+                    report.skipped += 1;
+                    continue;
+                }
+                match place(src, &dst) {
+                    Ok("hardlinked") => report.hardlinked += 1,
+                    Ok(_) => report.copied += 1,
+                    Err(e) => report.errors.push(ClusterError {
+                        path: src_path.clone(),
+                        stage: "place".into(),
+                        error: format!("{e:#}"),
+                    }),
+                }
+            }
+        }
+
+        report.clusters.push(Cluster {
+            id,
+            size: members.len(),
+            representative_hash: rep_hash,
+            representative,
+            mean_similarity,
+            members: member_objs,
+        });
+    }
+    report.clusters.sort_by(|a, b| a.id.cmp(&b.id));
+    report.singletons = report.vectors - report.clustered_vectors;
+
+    let manifest = opts.out.join("manifests").join("cluster.json");
+    if let Some(parent) = manifest.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    report.elapsed_ms = start.elapsed().as_millis();
+    fs::write(
+        &manifest,
+        format!("{}\n", serde_json::to_string_pretty(&report)?),
+    )?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn norm(v: &[f32]) -> Vec<f32> {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / n).collect()
+    }
+
+    #[test]
+    fn mutual_neighbor_clusters_separate_groups() {
+        let items = vec![
+            ("a".to_string(), norm(&[1.0, 0.0, 0.0, 0.0])),
+            ("b".to_string(), norm(&[0.99, 0.14, 0.0, 0.0])),
+            ("c".to_string(), norm(&[0.0, 1.0, 0.0, 0.0])),
+            ("d".to_string(), norm(&[0.14, 0.99, 0.0, 0.0])),
+            ("e".to_string(), norm(&[0.0, 0.0, 1.0, 0.0])),
+        ];
+        let groups = find_components(&items, 3, 0.8, None).unwrap();
+        let multi: Vec<&Vec<usize>> = groups.iter().filter(|g| g.len() > 1).collect();
+        assert_eq!(multi.len(), 2);
+        assert_eq!(multi[0], &vec![0, 1]);
+        assert_eq!(multi[1], &vec![2, 3]);
+    }
+
+    #[test]
+    fn mutual_neighbor_blocks_non_mutual_bridge() {
+        // a's top-1 is b, but b's top-1 is c, so a-b is not mutual.
+        let items = vec![
+            ("a".to_string(), norm(&[1.0, 0.0])),
+            ("b".to_string(), norm(&[0.8, 0.6])),
+            ("c".to_string(), norm(&[0.6, 0.8])),
+        ];
+        let groups = find_components(&items, 1, 0.5, None).unwrap();
+        let multi: Vec<&Vec<usize>> = groups.iter().filter(|g| g.len() > 1).collect();
+        assert_eq!(multi.len(), 1);
+        assert_eq!(multi[0], &vec![1, 2]);
+    }
+
+    #[test]
+    fn cluster_id_is_stable() {
+        assert_eq!(cluster_id(&["a", "b"]), cluster_id(&["a", "b"]));
+        assert_ne!(cluster_id(&["a", "b"]), cluster_id(&["a", "c"]));
+    }
+}

@@ -481,6 +481,46 @@ impl Catalog {
         Ok(n)
     }
 
+    pub fn load_embeddings(&self, model_id: &str) -> Result<Vec<(String, Vec<f32>)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT hash, vector FROM embeddings WHERE model_id = ?1 ORDER BY hash")?;
+        let rows = stmt.query_map([model_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (hash, bytes) = row?;
+            if bytes.len() % 2 != 0 {
+                anyhow::bail!("embedding for {hash} has odd byte length {}", bytes.len());
+            }
+            let vec: Vec<f32> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| half::f16::from_le_bytes(*b).to_f32())
+                .collect();
+            out.push((hash, vec));
+        }
+        Ok(out)
+    }
+
+    pub fn paths_by_hash(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hash, path FROM files
+             WHERE kind IN ('image', 'video') AND hash IS NOT NULL AND hash != ''
+             ORDER BY hash, path",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut map: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (hash, path) = row?;
+            map.entry(hash).or_default().push(path);
+        }
+        Ok(map)
+    }
+
     pub fn put_embeddings(&mut self, model_id: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
         if items.is_empty() {
             return Ok(());

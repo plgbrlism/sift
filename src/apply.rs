@@ -51,7 +51,7 @@ struct JournalLine<'a> {
     status: &'a str,
 }
 
-fn locate<'a>(roots: &'a [(String, String)], src: &str) -> Option<(&'a str, PathBuf)> {
+pub(crate) fn locate<'a>(roots: &'a [(String, String)], src: &str) -> Option<(&'a str, PathBuf)> {
     let p = Path::new(src);
     let mut best: Option<(usize, &'a str, PathBuf)> = None;
     for (id, root) in roots {
@@ -66,7 +66,7 @@ fn locate<'a>(roots: &'a [(String, String)], src: &str) -> Option<(&'a str, Path
     best.map(|(_, id, rel)| (id, rel))
 }
 
-fn place(src: &Path, dst: &Path) -> Result<&'static str> {
+pub(crate) fn place(src: &Path, dst: &Path) -> Result<&'static str> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }

@@ -50,10 +50,12 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Corrupt videos / missing ffmpeg recorded in `embed.errors`, non-fatal; remain pending for retry.
 - **Gate:** passed: fixture with short mp4 (~2.3 s) and mov (~25 s): 2 embedded, 4 frames total (1 short, 3 long), 512-dim f16 (1024 bytes), frames cached on disk, 0 failed. Corrupt `bad.mp4` added: 0 embedded, 1 failed with stage `video`, envelope `ok: false`, other videos not re-embedded. 18/18 tests green, clippy clean.
 
-## Batch 7 — HNSW Index and Visual Clusters
-- `usearch` HNSW (cosine) from cached embeddings; deterministic kNN queries.
-- Mutual-neighbor clustering with cosine threshold; output cluster JSON and `_review/clusters/<id>/` links.
-- **Gate:** inspect cluster samples for sanity.
+## Batch 7 — HNSW Index and Visual Clusters (done)
+- `usearch` 2.26 HNSW cosine/F16 built from catalog f16 embeddings; saved to `<out>/.sift/hnsw-<model>.usearch`.
+- kNN (`--k 10`) filtered by cosine threshold (`--threshold 0.80`), mutual edges only, connected components; singletons counted.
+- Deterministic `cluster-<12hex>` ids, representative by highest average cosine, mean pairwise cosine, member hash+paths.
+- Copy/hardlink member files into `_review/clusters/<id>/<root-id>/<rel>`; idempotent skip existing; manifest `manifests/cluster.json`.
+- **Gate:** passed: 100 S2 embeddings -> 8 clusters / 40 clustered / 60 singletons in 496 ms, 40 copied, 0 errors, index 115 KB; rerun skipped 40, copied 0; 21/21 tests green, clippy clean.
 
 ## Batch 8 — Taxonomy and Classification
 - TOML taxonomy parser + validation; `taxonomy init`.

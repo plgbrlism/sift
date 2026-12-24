@@ -1,5 +1,6 @@
 mod apply;
 mod catalog;
+mod cluster;
 mod dedup;
 mod embed;
 mod heif;
@@ -71,6 +72,17 @@ enum Command {
     Models {
         #[command(subcommand)]
         command: ModelsCommand,
+    },
+    /// build HNSW index and mutual-neighbor visual clusters
+    Cluster {
+        #[arg(long)]
+        model: Option<String>,
+        /// minimum cosine similarity for a neighbor edge
+        #[arg(long, default_value_t = 0.80)]
+        threshold: f32,
+        /// nearest neighbors per vector
+        #[arg(long, default_value_t = 10)]
+        k: usize,
     },
     /// embed images with local vision model; resumable, checkpointed
     Embed {
@@ -253,6 +265,43 @@ fn run(cli: Cli) -> Result<()> {
                 println!(
                     "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
                     r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
+                );
+            })?;
+        }
+        Command::Cluster {
+            model,
+            threshold,
+            k,
+        } => {
+            let opts = cluster::ClusterOptions {
+                model: model.unwrap_or_else(|| models::default_model.to_string()),
+                k,
+                threshold,
+                out: cli.out.clone(),
+            };
+            let report = cluster::cluster(&mut cat, &opts)?;
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("cluster", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{}: {} vectors, {} clusters ({} clustered, {} singletons), {} copied, {} hardlinked, {} skipped in {} ms",
+                    r.model,
+                    r.vectors,
+                    r.clusters.len(),
+                    r.clustered_vectors,
+                    r.singletons,
+                    r.copied + r.hardlinked,
+                    r.hardlinked,
+                    r.skipped,
+                    r.elapsed_ms
                 );
             })?;
         }

@@ -31,15 +31,19 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 - Model change creates a new `model_id` row set without invalidating the old one.
 
 ## 4. Similarity Indexing
-- `usearch` HNSW (cosine metric), built from cached vectors.
+- `usearch` 2.26 HNSW (cosine metric, F16 quantization, connectivity 16), built from cached f16 embeddings (`embeddings` table).
 - Target ~34k vectors x 512 dims x 2 bytes ≈ 35 MB of vector data; HNSW index stays well under 16 GB.
+- Index saved to `<out>/.sift/hnsw-<sanitized-model-id>.usearch` for inspection/reuse; rebuilt from catalog each `cluster` run for now.
 - Supports kNN lookup for clustering and category prototype matching.
 
 ## 5. Visual Clustering
-- Build kNN graph (k ≈ 10-20) from HNSW.
-- Cluster by mutual-neighbor cosine threshold (default cosine `>= 0.80`, tunable) rather than naive connected components, to avoid bridge chaining.
-- Emit cluster ids, member paths, mean similarity, and representative member.
-- Copy/hardlink cluster groups into `_review/clusters/<cluster-id>/` for optional human review.
+- Query k nearest neighbors per vector (`--k`, default 10); keep neighbors with cosine `>= --threshold` (default `0.80`).
+- Edge is mutual only when both vectors select each other as neighbors. Connected components over mutual edges; bridges through one-directional neighbors are dropped.
+- Singletons are counted, not emitted as clusters.
+- Cluster id: `cluster-` + first 12 hex chars of blake3 over sorted member hashes.
+- Output fields per cluster: `id`, `size`, `representative_hash`, `representative` (path with highest average cosine to other members; ties by first sorted order), `mean_similarity` (mean pairwise cosine), `members` (`{hash, paths}`).
+- Copy/hardlink all member paths into `_review/clusters/<cluster-id>/<root-id>/<relative-path>`; existing destinations skipped (`skipped`), originals untouched. Errors (missing file, unmatched root) recorded in `cluster.json` `errors`.
+- Writes `manifests/cluster.json`; report counts `vectors`, `clusters`, `clustered_vectors`, `singletons`, `copied`, `hardlinked`, `skipped`, `index_path`, `elapsed_ms`.
 
 ## 6. Taxonomy Classification
 Config comes from a user-provided TOML file (`--taxonomy`). No hard-coded category list is required.
