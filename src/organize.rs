@@ -126,6 +126,7 @@ pub fn organize(
         elapsed_ms: 0,
     };
 
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
     for (hash, category, _score, _margin, _source) in &classifications {
         let is_unknown = category == "unknown";
         let (output, dest_base) = if is_unknown {
@@ -221,6 +222,9 @@ pub fn organize(
             };
             match place(src, &dst) {
                 Ok(action) => {
+                    if let Some(parent) = dst.parent() {
+                        synced_dirs.insert(parent.to_path_buf());
+                    }
                     if action == "hardlinked" {
                         report.hardlinked += 1;
                     } else {
@@ -262,6 +266,7 @@ pub fn organize(
     }
 
     report.elapsed_ms = start.elapsed().as_millis();
+    crate::fsutil::sync_dirs(&synced_dirs)?;
     let manifest = opts.out.join("manifests").join("organize.json");
     crate::fsutil::atomic_write(
         &manifest,

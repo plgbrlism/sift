@@ -888,3 +888,21 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
 - Real 100-image benchmark as above, 0 failures both models.
+
+
+---
+
+## 2026-12-25 — Real archive run, fsync batching, results
+
+### Achieved
+- Real archive `/home/paul/Pictures/google-photos-backup` (11,195 media: 10,142 images, 1,053 videos, ~44 GB) processed with `sift run --apply` to default `/home/paul/Pictures/sift-archive` using MobileCLIP2-S2.
+- Results: scan 11,195 files; dedup plan 1,135 groups / 10 non-review copies / 18,332,390 bytes reclaimable; embed 11,195 total (0 failed; run split after tool timeout: first 7,696, resume 3,495 in 1,952 s); cluster 1,298 clusters / 6,600 clustered vectors; classify 11,195 (293 unknown) in 6.2 s; organize 11,185 placed as hardlinks (10,892 `sorted/` + 293 `_review/unknown/`), 0 copied; `_review/clusters` 6,600 hardlinks.
+- Observed peak RSS: signatures ~1.84 GB; embed ~0.97 GB (under 2 GB target); video signature extraction was slow (~19 min for 1,053 videos).
+- Efficiency fix: per-file parent-directory fsync in `fsutil::place_no_replace` caused cluster 618.8 s and organize 1,122.9 s. Removed per-file dir fsync; apply/cluster/organize collect touched parent dirs and call `fsutil::sync_dirs` once at command end (file fsync for copies and SQLite FULL journal unchanged). Cached rerun: cluster 6.6 s, organize skip 0.12 s.
+- Restored default `--batch-size` 8 (image cap 1024px still bounds memory); benchmarked S2 24.373 s vs S0 13.494 s for 100 real images, S2 default kept for quality, S0 via `--model`.
+- Docs updated: 08 Batch 20/22, 10-benchmarks real archive section, roadmap, worklog.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
+- Output `/home/paul/Pictures/sift-archive`: manifests/run.json, sorted/ (10,892 files), _review/unknown + clusters, taxonomy.toml, review/audit available.
+- Cached `sift cluster` 6.6 s, `sift organize ... --apply` skip 0.12 s (all 11,185 already present).

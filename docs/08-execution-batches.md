@@ -168,7 +168,7 @@ and are done.
 - Added `scripts/bench_scale.py`: synthetic sharded datasets, stage selection (`scan,dedup,embed,cluster,classify,organize,run`), measures wall/CPU, child peak RSS (`wait4` ru_maxrss), set/out disk allocation; outputs table + JSON. Docs `10-benchmarks.md` + `benchmarks-results.json`.
 - Measured on release binary: 10k scan 2.561s / 33.8MB RSS / 39.1MB set disk; 10k dedup exact 0.111s / 25.8MB; 100k scan 19.567s / 93.9MB / 390.6MB set disk; 100k dedup 1.534s / 80.7MB.
 - 1M: generated 1M placeholder files (3.9GB) but generation + scan exceeded the 600s harness timeout in this environment; no completed 1M measurement (projections documented). Live model embed benchmark on 100 real archive images: MobileCLIP2-S2 24.4s, S0 13.5s (both ~1.1GB/0.3GB model dirs; see `10-benchmarks.md`); classify still f32.
-- **Gate:** partially met: 10k and 100k time/RAM/disk measured and documented; 1M and live-model memory re-measurement open. 65/65 tests green, clippy clean.
+- **Gate:** partially met: 10k and 100k time/RAM/disk measured and documented; 1M open; live-model memory re-measured on real 11k archive (peak ~1.84 GB signatures, ~0.97 GB embed). 67/67 tests green, clippy clean.
 
 ## Batch 21 — Platforms, Releases and Support (local work done; CI/pilots pending)
 - Offline/external roots: `scan` detects a missing root and records `stage: offline_root` while other roots scan (`scan_reports_offline_root_and_scans_other_root`); `embed` filters missing pending paths into `skipped_missing` and leaves them pending (test `embed_skips_missing_files_and_leaves_them_pending`); `sift doctor` reports each catalog root online/offline.
@@ -181,3 +181,12 @@ and are done.
 - CI fixes after first matrix run: Windows `file_identity` now uses stable `GetFileInformationByHandle` via `windows-sys` (replaces unstable `windows_by_handle` std methods); macOS trash backend writes hidden sidecar metadata for exact rollback and rollback test uses unique bytes (parallel test race); removed `macos-x86_64` job because `ort-sys 2.0.0-rc.15` has no prebuilt ONNX Runtime for Intel macOS — documented macOS arm64 only; `.cargo/config.toml` forces `/MD` for `x86_64-pc-windows-msvc` C/C++ builds (`CFLAGS`/`CXXFLAGS_x86_64_pc_windows_msvc`) to fix LNK2038 `/MT` (`esaxx-rs`) vs `/MD` (`usearch`/`cxx`, prebuilt `ort-sys`) runtime mismatch (global `+crt-static` was rejected because prebuilt `ort-sys` is `/MD`); clean tests use per-test file names for Linux shared-trash race; `move_no_replace` gated to `#[cfg(unix)]`.
 - **Gate:** partial: local Linux test suite green (69/69); Windows/macOS functional CI and Sigstore signing require a push/tag to verify (not yet observed); 3 real-user pilots and 1M benchmark remain open.
 
+
+
+## Batch 22 — Default Restore, License Cleanup, Real Archive Validation (done)
+
+- Removed all license gates/inventory/docs; `ACKNOWLEDGEMENTS.md` now holds upstream credits; default model restored to `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`.
+- Fetched MobileCLIP2-S2 (404.8 MB) and S0 (305.5 MB); 100-image real sample benchmark: S2 24.373 s, S0 13.494 s; S2 remains default, S0 available via `--model`.
+- Real archive run (`sift run --apply`) completed on 11,195 media: 1,135 duplicate groups / 10 quarantine copies, 11,195 embedded (0 failed), 1,298 clusters, 11,195 classified (293 unknown), 11,185 organized hardlinks into `/home/paul/Pictures/sift-archive` (10,892 sorted + 293 unknown).
+- Efficiency fix: removed per-file parent-directory fsync from `place_no_replace`; apply/cluster/organize now fsync each touched parent directory once at command end. Cached cluster 618.8 s -> 6.6 s, organize skip 1,122.9 s -> 0.12 s.
+- Docs/worklog/benchmarks updated.

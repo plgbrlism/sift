@@ -208,12 +208,8 @@ pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
 /// then links it into place without overwriting. Never replaces an existing dst.
 pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {
     create_parent(dst)?;
-    let parent = dst.parent().map(|p| p.to_path_buf());
     match fs::hard_link(src, dst) {
         Ok(()) => {
-            if let Some(p) = &parent {
-                sync_dir(p)?;
-            }
             return Ok("hardlinked");
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -234,10 +230,15 @@ pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {
     })();
     let _ = fs::remove_file(&tmp);
     res?;
-    if let Some(p) = &parent {
-        sync_dir(p)?;
-    }
     Ok("copied")
+}
+
+/// Fsync each unique directory once after a batch of placements.
+pub fn sync_dirs(dirs: &std::collections::HashSet<PathBuf>) -> Result<()> {
+    for dir in dirs {
+        sync_dir(dir)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

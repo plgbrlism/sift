@@ -320,6 +320,7 @@ pub fn apply(
         .sum();
     progress.set_phase("quarantine", total, "files");
     let mut report = ApplyReport::default();
+    let mut synced_dirs: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     for group in &plan.groups {
         if group.review_only {
             continue;
@@ -417,6 +418,9 @@ pub fn apply(
             };
             match place(src, &dst) {
                 Ok(action) => {
+                    if let Some(parent) = dst.parent() {
+                        synced_dirs.insert(parent.to_path_buf());
+                    }
                     if action == "hardlinked" {
                         report.hardlinked += 1;
                     } else {
@@ -491,6 +495,7 @@ pub fn apply(
         }
     }
 
+    fsutil::sync_dirs(&synced_dirs)?;
     let manifest = manifest_dir.join("dedup.apply.json");
     fsutil::atomic_write(
         &manifest,

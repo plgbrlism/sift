@@ -183,7 +183,7 @@ enum Command {
         /// max images this run (useful for samples)
         #[arg(long)]
         limit: Option<usize>,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 8)]
         batch_size: usize,
     },
 }

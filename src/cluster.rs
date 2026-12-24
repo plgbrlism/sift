@@ -283,6 +283,7 @@ pub fn cluster(
         errors: Vec::new(),
     };
 
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
     for mut members in groups {
         if members.len() < 2 {
             continue;
@@ -377,6 +378,9 @@ pub fn cluster(
                 };
                 match place(src, &dst) {
                     Ok(action) => {
+                        if let Some(parent) = dst.parent() {
+                            synced_dirs.insert(parent.to_path_buf());
+                        }
                         if action == "hardlinked" {
                             report.hardlinked += 1;
                         } else {
@@ -420,6 +424,7 @@ pub fn cluster(
     report.clusters.sort_by(|a, b| a.id.cmp(&b.id));
     report.singletons = report.vectors - report.clustered_vectors;
 
+    crate::fsutil::sync_dirs(&synced_dirs)?;
     let manifest = opts.out.join("manifests").join("cluster.json");
     report.elapsed_ms = start.elapsed().as_millis();
     crate::fsutil::atomic_write(

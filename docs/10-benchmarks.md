@@ -81,8 +81,33 @@ default SigLIP2 model (~4.6 GB) is downloaded.
   `RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX` (305,503,819 bytes).
 - 100-image sample from real archive (`google-photos-backup`, release binary,
   default batch 4, 1024px cap): S2 24.373s / 100 embedded / 0 failed;
-  S0 13.494s / 100 embedded / 0 failed. Default remains S2 for quality; S0 is
-  available via `--model RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`.
+  S0 13.494s / 100 embedded / 0 failed. Default S2 for quality; S0 is available via
+  `--model RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`.
+
+## Real Archive Run (2026-12-25)
+
+Archive: `/home/paul/Pictures/google-photos-backup` — 11,195 media
+(10,142 images, 1,053 videos, ~44 GB). Output: default
+`/home/paul/Pictures/sift-archive`, command `sift run <archive> --apply`,
+release binary, MobileCLIP2-S2, default batch 8, 1024px image cap.
+
+- Scan/hash: ~50 s; image signatures: ~9 min (peak RSS observed ~1.84 GB);
+  video keyframe signatures (1,053 videos): ~19 min.
+- Embed: 11,195 media total, 0 failed. Split across two invocations after a
+  tool timeout: first 7,696; resume 3,495 in 1,952 s (~1.8 media/s).
+- Dedup plan: 1,135 groups, 10 non-review copies, 18.3 MB reclaimable.
+- Clusters: 1,298 clusters, 6,600 clustered vectors.
+- Classify: 11,195 classified, 293 unknown (6.2 s).
+- Organize: 11,185 planned/placed as hardlinks (10,892 sorted + 293 unknown),
+  0 copied; `_review/clusters` 6,600 links.
+- Total wall ≈ 2 h across the initial 60 min timeout and 61.7 min resume
+  (includes 32.5 min resume embed, 10.3 min cluster, 18.7 min organize).
+- **Efficiency fix found during this run**: `place_no_replace` fsynced the
+  parent directory per file, making cluster 618.8 s for 6,600 links and organize
+  1,122.9 s for 11,185 links. Batching directory fsync once per command dropped
+  cached cluster to 6.6 s and organize skip to 0.12 s (hardlink placement back
+  to seconds). Full rerun after fix not performed; archive output already
+  complete.
 
 ## Earlier Full-Pipeline Measurements (pre-Batch-20, historical)
 
