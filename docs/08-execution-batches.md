@@ -1,0 +1,73 @@
+# Execution Plan: Batch by Batch
+
+Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md` appended, and a small real-archive verification before moving on.
+
+## Batch 0 — Documentation Finalization
+- Finalize all docs under `docs/`.
+- Record decisions in `WORKLOG.md`.
+- Commit.
+- **Gate:** user reviews final scope and plan.
+
+## Batch 1 — Crate Scaffold, Catalog, and Scan
+- Set up `sift` crate: clap CLI with global flags, JSON envelope, error handling, logging to stderr.
+- SQLite catalog with migrations (files, file_hashes, signatures, embeddings, classifications, journal).
+- Media extension table (images incl. HEIC; videos incl. MOV).
+- `sift scan <roots...>`: recursive walk, hardlink detection, size/mtime tracking, BLAKE3 content hash with size -> prefix -> full funnel, cache reuse.
+- `sift status`.
+- Unit tests for funnel, cache, extension classification, JSON envelope.
+- **Gate:** scan a small subset, verify JSON and catalog; rescan shows skipped unchanged files.
+
+## Batch 2 — Exact Dedup Plan
+- Group by content hash; keeper selection rules.
+- `sift dedup plan --kinds exact` outputs `manifests/dedup.plan.json`.
+- No file changes.
+- **Gate:** run on subset, verify expected duplicate groups; confirm hardlinks skipped.
+
+## Batch 3 — Perceptual Near-Duplicate Plan
+- Orientation-aware decode, 64-bit dHash, 64x64 luma signature, aspect.
+- BK-tree candidate search, luma verification, keeper comparison against group head to avoid chaining.
+- Kinds: `resized`, `similar`, `creation` (Takeout suffix names).
+- Optional HEIC via dynamic `libheif`; decode failures recorded in JSON.
+- **Gate:** review sample groups on subset; tune only via documented constants if needed.
+
+## Batch 4 — Dedup Apply (Copy/Hardlink)
+- Read plan, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>`.
+- Journal append per operation; `dedup.apply.json` manifest.
+- Explicit idempotency check (re-running does not duplicate or fail on existing identical entry).
+- **Gate:** apply on a copied subset; verify originals unchanged and quarantine tree correct.
+
+## Batch 5 — Embedding Model Pipeline
+- `sift models fetch` for `MobileCLIP2-S2` via `open_clip_inference` local-dir APIs (`ort`).
+- Image preprocessing and batched inference; checkpoint to catalog every batch.
+- Benchmark `MobileCLIP2-S2` vs `MobileCLIP2-S3` on target laptop; record timing in `WORKLOG.md`; lock default.
+- **Gate:** embed a 100-image sample; verify cache reuse and zero network after fetch.
+
+## Batch 6 — Video Keyframes and Embedding
+- `ffprobe`/`ffmpeg` extraction (1-3 frames at 20/50/80%), cached frames.
+- Store per-frame vectors and derived mean/max vectors.
+- Handle corrupt/unreadable videos as recorded errors.
+- **Gate:** test sample mp4/mov files, including rotation and short clips.
+
+## Batch 7 — HNSW Index and Visual Clusters
+- `usearch` HNSW (cosine) from cached embeddings; deterministic kNN queries.
+- Mutual-neighbor clustering with cosine threshold; output cluster JSON and `_review/clusters/<id>/` links.
+- **Gate:** inspect cluster samples for sanity.
+
+## Batch 8 — Taxonomy and Classification
+- TOML taxonomy parser + validation; `taxonomy init`.
+- Prompt ensemble text embeddings (cached per taxonomy text) + optional example prototypes.
+- Score modes: prompts, examples, blended; threshold + margin rule; unknown fallback.
+- **Gate:** classify a labeled sample; compare predicted vs known categories; tune thresholds.
+
+## Batch 9 — Organize, Journal, Undo, and Reports
+- `sift organize`: copy/hardlink into `sorted/<category>/` and `_review/unknown/`.
+- Manifests for embed/cluster/classify/organize; journal for every created entry.
+- Undo command that removes only entries created by sift (no originals touched).
+- `THIRD_PARTY_LICENSES` and attribution.
+- **Gate:** dry-run then apply on subset; verify source roots untouched byte-for-byte.
+
+## Batch 10 — Full Archive Run and Wrap-Up
+- Run full pipeline on the local archive with checkpoints.
+- Record timings, counts, failures, and tuning in `WORKLOG.md`.
+- Finalize docs, CLI help, and JSON schemas.
+- **Gate:** user verifies output tree and signs off.

@@ -1,0 +1,136 @@
+# sift Work Log
+
+Running record of decisions, research, and completed work. Append only.
+
+---
+
+## 2026-12-24
+
+### Achieved
+
+#### 1. Reviewed existing draft documentation
+
+Read `README.md` and all six docs under `docs/`:
+
+- `00-index.md` — index and reading order.
+- `01-scope.md` — Phase 1 dedup (exact images/videos, near-dup images), Phase 2 local semantic grouping.
+- `02-architecture.md` — two-phase pipeline diagram.
+- `03-constraints.md` — Dell Latitude 5490, i5 8th gen, 16 GB RAM, integrated GPU, CPU-first, dry-run-first, zero network after model setup.
+- `04-phase1-dedup.md` — exact funnel, perceptual hashes, keeper selection, quarantine.
+- `05-phase2-semantic.md` — video keyframes, local CLIP-family embeddings, incremental cache, HNSW, zero-shot buckets + clusters.
+- `06-references.md` — candidate repos and crates.
+
+Repo state at start: `Cargo.toml` minimal (`edition = "2024"`, no deps), `src/main.rs` is a hello-world stub, `source/` is gitignored and holds two clones.
+
+#### 2. Analyzed originally cloned repositories
+
+- **`source/RustDupe`** (`MasuRii/RustDupe`, MIT, `28ff5c6`)
+  - Exact dedup funnel: size bucket -> 4 KB pre-hash -> full `blake3`, bloom filters, SQLite hash cache, hardlink detection, Unicode path normalization, trash/script/HTML/JSON/CSV export.
+  - Perceptual: `image_hasher` pHash/dHash/aHash + `bk-tree` (`src/scanner/perceptual.rs`), default thresholds pHash 10, dHash 2, aHash 5.
+  - Scope mismatch: general-purpose duplicate file finder with TUI, PDF/DOCX SimHash, session manager, HTML reports. Much of the crate is not relevant to media.
+  - Worth borrowing: `src/scanner/hasher.rs` funnel, `src/cache/` schema, keeper/grouping patterns.
+- **`source/synology-dedup-photos`** (`LowLevelLogic/synology-dedup-photos`, MIT, `7900a8a`)
+  - Custom 127-bit dual-gradient dHash (`u128`), default threshold 10.
+  - Local CLIP ViT-B/32 quantized ONNX via `ort` (`src/semantic.rs`), ~88 MB model, embedding cache with i8 quantization.
+  - Scope mismatch: Synology DSM API, web dashboard, encrypted session storage, older CLIP model, mostly UI/NAS code.
+  - Worth borrowing: `semantic.rs` shape, compressed embedding cache, dry-run-first behavior.
+
+#### 3. Cloned additional reference repositories under `source/`
+
+| Repo | Upstream | Commit | License | Relevance |
+|---|---|---|---|---|
+| `source/czkawka` | `qarmin/czkawka` | `65cfd4f` | MIT (icons CC-BY-4.0) | Exact dup, similar images (BK-tree, multiple hash algorithms/sizes), similar videos via `ffmpeg` + `similario_core` |
+| `source/rupphash` | `Safari77/rupphash` | `da0b872` | `GPL-3.0-only AND Apache-2.0` | PDQ hash, MIH Hamming index, RAW/HEIC/JXL support — reference only, do not copy GPL code |
+| `source/img-fp` | `Danielnara24/img-fp` | `5bcacb3` | `MIT OR Apache-2.0` | Local-feature near-dup with geometric verification, packed cache, dynamic `libheif` |
+| `source/hoshihash` | `viyh/hoshihash` | `4c16e3b` | MIT | Star/blob keypoint hash with quad matching; matches rotate/crop/flip — experimental (v0.1.1) |
+| `source/fastembed-rs` | `Anush008/fastembed-rs` | `5c44c91` | Apache-2.0 | ONNX embedding ergonomics; default image model is older CLIP ViT-B/32 |
+| `source/videre` | `aegea-dev/videre` | `34ca0e7` | Apache-2.0 | Closest overall architecture: Rust CLI, SQLite library, dedup kinds, embeddings, zero-shot classify, HEIC/video handling |
+| `source/open-clip-inference-rs` | `RuurdBijlsma/open-clip-inference-rs` | `ae9d82a` | MIT | `open_clip_inference` crate: OpenCLIP-compatible ONNX inference, `MobileCLIP2-S2/S3` HF models, local-dir loading, `ort 2.0.0-rc.15` |
+| `source/vid-fp` | `Danielnara24/vid-fp` | `30b54d5` | `MIT OR Apache-2.0` | Perceptual keyframe video fingerprints, re-encode/trim/clip detection, JSON/CSV reports |
+
+Already present before this session:
+
+| Repo | Upstream | Commit | License |
+|---|---|---|---|
+| `source/RustDupe` | `MasuRii/RustDupe` | `28ff5c6` | MIT |
+| `source/synology-dedup-photos` | `LowLevelLogic/synology-dedup-photos` | `7900a8a` | MIT |
+
+All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`source/`).
+
+#### 4. Key findings from new references
+
+- **`videre` is the closest architectural match** (Apache-2.0):
+  - `crates/videre-core/src/image_decode.rs`: orientation-aware decode, 64-bit dHash, stored 64x64 luma `PixelSignature`, MAD comparison.
+  - `crates/videre/src/duplicates.rs`: explicit dedup kinds (`exact`, `resized`, `creation`, `similar`) with tested constants:
+    - `RESIZED_MAX_BITS = 4`, `RESIZED_MAX_MAD = 0.5`, `ASPECT_TOLERANCE = 0.01`, `SIMILAR_MAX_BITS = 10`.
+    - Same-size near pictures never group in `resized` (burst shots overlap).
+  - `crates/videre-core/src/embeddings.rs`: per-model embedding database; default model `google/siglip2-base-patch16-224`; `EMBEDDABLE_EXTS` includes jpg/jpeg/png/gif/webp/bmp/tiff/heic/mov/mp4.
+  - `crates/videre-ml/`: SigLIP2 via `candle` + `hf-hub`, batch clamping, zero-shot prompts with top-1/top-2 margin (`UNKNOWN_CATEGORY`), currently only 4 fixed categories.
+  - `crates/videre-core/src/video_probe.rs` / `video_meta.rs`: in-house MP4/MOV box parser (no ffprobe dependency) for video track, dimensions, dates.
+  - Weaknesses for sift: candle SigLIP2 model ~1.5 GB and heavier than MobileCLIP2; video frames rely on macOS QuickLook; large web gallery/MCP/face subsystems not needed.
+- **`open-clip-inference-rs` matches the Phase 2 plan directly**:
+  - `open_clip_inference` 0.5.0, `edition = "2024"`, `ort = "2.0.0-rc.15"`, `fast_image_resize` feature, `hf-hub` optional.
+  - `VisionEmbedder` / `TextEmbedder` support `from_local_dir`.
+  - Model benchmarks (upstream CPU measurements): MobileCLIP2-S2 ~75 ms vision / ~19 ms text (77.2% ImageNet zero-shot), S3 ~116 ms / ~35 ms (80.7%).
+- **`czkawka_core`** covers exact dup, similar images with gradient/double-gradient hashes and configurable hash size, similar videos with `ffmpeg`/`ffprobe` frame windows + subclip detection. Heavy API but is the most complete algorithm reference.
+- **`vid-fp`** solves harder video matching (re-encode, trim, clip inside longer video, letterbox/crop, mirrored, rotation flags) with cached fingerprints and JSON reports. Useful later if video dedup is extended beyond exact hashes.
+- **`img-fp` / `hoshihash`** show how to catch crops/rotations/collages via local features and geometric verification; both are heavier than perceptual hashes and better suited as optional deep-match stages.
+- **`rupphash`** has a clean PDQ implementation and multi-index hashing (`src/hamminghash.rs`, `MIHIndex`), but its license is GPL-3.0-only AND Apache-2.0, so treat as algorithm reference only.
+- Local toolchain check: `rustc 1.99.1`, `cargo 1.99.1`, `ffmpeg` and `ffprobe` present.
+
+### Decisions recorded (from user)
+
+1. **Licensing:** Project is Apache-2.0. Copying code from permissive open-source references (MIT/Apache-2.0) is acceptable with attribution. GPL-only code (e.g. `rupphash`) is reference only, not copied.
+2. **Platform:** Cross-platform (Linux, macOS, Windows), not Linux-only.
+3. **Scale:** Open question; see below.
+4. **Formats:** Support everything the source material contains, including HEIC and MOV. Do not restrict to a minimal JPEG/PNG set.
+5. **UI:** Headless CLI + JSON output only for now. No TUI and no web dashboard.
+
+### Open decisions
+
+- **Archive scale:** current count and expected growth (thousands vs tens of thousands vs 100k+) to size index choice (linear scan vs BK-tree/MIH vs HNSW) and cache format.
+- **Phase 1 reuse boundary:** build own crate with borrowed pieces (recommended) vs depend on `czkawka_core` directly.
+- **Phase 2 model/runtime:** `MobileCLIP2-S2` vs `S3` benchmarked on the i5-8250U; `open_clip_inference` vs direct `ort`; candle-based SigLIP2 only if quality demands it.
+- **Video embedding:** keyframe selection (1-3 frames via `ffmpeg`) and vector aggregation (mean vs max per label).
+- **Category taxonomy:** user-defined labels and thresholds; whether to keep videre's fixed 4 classes as a coarse pre-pass.
+- **Quarantine vs manifest:** exact JSON schema and whether `quarantine/` mirrors relative paths per scan root.
+- **HEIC/RAW decoding:** dynamic `libheif` vs pure-Rust vs optional system decoder; RAW formats to accept.
+
+### Next
+
+- Iterate the plan with the user, then finalize the docs before writing code.
+
+---
+
+## 2026-12-24 (continued) — Scope Finalized
+
+### User decisions
+1. **Scale:** 3x current local volume, about 33,600 files; design headroom to 50,000. Decisions sized for that.
+2. **Code reuse:** Copy from permissive repositories as needed (MIT/Apache-2.0), with attribution. GPL `rupphash` stays reference-only.
+3. **Validation:** Test each phase batch by batch on the local archive; update docs as behavior is confirmed.
+4. **Taxonomy:** User-supplied categories via an external `taxonomy.toml` (prompts and/or example images), generated by `sift taxonomy init` or authored by the user.
+5. **Output:** Default `/home/paul/Pictures/paul-archive/`, overridable via `--out`. **Copy/hardlink first; originals untouched.**
+
+### Completed
+- Rewrote and finalized all docs:
+  - `00-index.md`: updated reading order and finalized status.
+  - `01-scope.md`: finalized scope, scale (3x = ~33,600 files), output root, headless CLI+JSON.
+  - `02-architecture.md`: catalog schema, output layout, safety rules, module reuse boundaries.
+  - `03-constraints.md`: cross-platform, scale, supported formats (HEIC/MOV included), licensing, memory target.
+  - `04-phase1-dedup.md`: exact funnel, near-dup constants from `videre`, keeper rules, copy/hardlink quarantine.
+  - `05-phase2-semantic.md`: `MobileCLIP2-S2` candidate + S3 benchmark, ffmpeg keyframes, HNSW clustering, configurable taxonomy.
+  - `06-references.md`: all 10 upstream repos with commits, licenses, and reuse boundaries.
+  - `07-cli-and-config.md`: CLI commands, JSON envelope, taxonomy TOML schema, config resolution.
+  - `08-execution-batches.md`: Batch 0–10 execution plan with gates.
+
+### Decisions locked
+- Own thin crate; borrow selected modules from permissive upstreams. Do not copy GPL code.
+- Cross-platform; primary target Linux on i5-8250U.
+- Headless CLI + JSON only.
+- Non-destructive: copy/hardlink to output; no originals touched.
+- Default output root `/home/paul/Pictures/paul-archive/`.
+- Taxonomy is external config; no hard-coded final category list.
+- Default model benchmark deferred to Batch 5 (`MobileCLIP2-S2` vs `S3`).
+
+### Next
+- Commit finalized docs, then start Batch 1 (crate scaffold, catalog, scan).
