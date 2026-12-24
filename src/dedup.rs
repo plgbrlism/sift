@@ -946,17 +946,29 @@ mod tests {
 
     #[test]
     fn creation_groups_pair_edit_and_mark_review_only() {
+        let p = |parts: &[&str]| {
+            let mut b = if cfg!(windows) {
+                std::path::PathBuf::from(r"C:\p")
+            } else {
+                std::path::PathBuf::from("/p")
+            };
+            for part in parts {
+                b.push(part);
+            }
+            b.to_string_lossy().into_owned()
+        };
+        let (a, a_edit, b) = (p(&["a.jpg"]), p(&["a-edited.jpg"]), p(&["b.jpg"]));
         let rows = [
-            row("/p/a.jpg", "h1", 100, 2),
-            row("/p/a-edited.jpg", "h2", 90, 2),
-            row("/p/b.jpg", "h3", 100, 2),
+            row(&a, "h1", 100, 2),
+            row(&a_edit, "h2", 90, 2),
+            row(&b, "h3", 100, 2),
         ];
         let groups = creation_groups(&rows);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].keeper.path, "/p/a.jpg");
-        assert_eq!(groups[0].copies[0].path, "/p/a-edited.jpg");
+        assert_eq!(groups[0].keeper.path, a);
+        assert_eq!(groups[0].copies[0].path, a_edit);
         assert!(!groups[0].review_only);
         let edits: HashSet<String> = creation_pairs(&rows).into_iter().map(|(_, e)| e).collect();
-        assert!(edits.contains("/p/a-edited.jpg"));
+        assert!(edits.contains(&a_edit));
     }
 }

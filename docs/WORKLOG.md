@@ -909,3 +909,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config affects Windows MSVC only).
 - `python3 scripts/check_licenses.py --check --offline`: 508/508.
 - Windows link verification requires next CI push.
+
+
+---
+
+## 2026-12-25 — Windows test fixes (path normalization, JSON journal paths, test fixtures)
+
+### Achieved
+- `src/trash.rs` Windows backend: added `norm_path`/`same_path` (canonicalize via `fsutil::resolve_existing`, strip `\\?\`/UNC verbatim prefixes, normalize slashes, ASCII lowercase) for matching Recycle Bin items by original path; `move_to_trash` and `rollback_unfinished` now match correctly despite 8.3 short paths (`RUNNER~1`) / verbatim prefixes. Windows `rollback_unfinished` now restores the newest matching recycle item, verifies content hash, and re-trashes on mismatch.
+- `src/apply.rs` test: parse journal JSONL line and compare `src` value instead of raw substring (Windows backslash escaping).
+- `src/dedup.rs` creation test: build platform-native paths (`PathBuf` with `C:\\p` on Windows) instead of `/p/...` so `with_file_name` lookups match.
+- `src/clean.rs` tests: skip path.exists assertions on Windows because `CleanItem.trash` stores the Recycle Bin item id (not a filesystem path) on Windows; other assertions still verify moved/restored counts and bytes.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 on Linux.
+- `python3 scripts/check_licenses.py --check --offline`: 508/508.
+- Windows CI test confirmation pending push.

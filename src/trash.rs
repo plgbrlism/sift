@@ -309,6 +309,23 @@ mod platform {
         trash::os_limited::list().context("list recycle bin")
     }
 
+    fn norm_path(p: &Path) -> String {
+        let resolved = crate::fsutil::resolve_existing(p);
+        let s = resolved.to_string_lossy().into_owned();
+        let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            s
+        };
+        s.replace('/', "\\").to_lowercase()
+    }
+
+    fn same_path(a: &Path, b: &Path) -> bool {
+        norm_path(a) == norm_path(b)
+    }
+
     fn item_from_meta(meta: &str) -> Result<trash::TrashItem> {
         let m: WinMeta = serde_json::from_str(meta).context("parse trash metadata")?;
         Ok(trash::TrashItem {
@@ -330,7 +347,7 @@ mod platform {
             .into_iter()
             .filter(|i| {
                 !before.contains(&i.id.to_string_lossy().into_owned())
-                    && i.original_path() == src_abs
+                    && same_path(&i.original_path(), &src_abs)
             })
             .max_by_key(|i| i.time_deleted)
             .with_context(|| format!("find recycle item for {}", src.display()))?;
@@ -368,9 +385,30 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn rollback_unfinished(_src: &Path, _hash: &str) -> Result<Option<()>> {
-        // No content path in the Windows recycle bin; leave the intent failed and
-        // the file recoverable manually rather than risk restoring the wrong item.
-        Ok(None)
+    pub(super) fn rollback_unfinished(src: &Path, hash: &str) -> Result<Option<()>> {
+        let src_abs = crate::fsutil::resolve_existing(src);
+        let items: Vec<trash::TrashItem> = list_items()?
+            .into_iter()
+            .filter(|i| same_path(&i.original_path(), &src_abs))
+            .collect();
+        let Some(item) = items.into_iter().max_by_key(|i| i.time_deleted) else {
+            return Ok(None);
+        };
+        let meta = serde_json::to_string(&WinMeta {
+            id: item.id.to_string_lossy().into_owned(),
+            name: item.name.to_string_lossy().into_owned(),
+            original_parent: item.original_parent.to_string_lossy().into_owned(),
+            time_deleted: item.time_deleted,
+        })?;
+        restore_to(&item.id.to_string_lossy(), &meta, src)?;
+        if crate::scan::hash_file(src)? == hash {
+            Ok(Some(()))
+        } else {
+            let _ = trash::delete(src);
+            anyhow::bail!(
+                "rolled back recycle item hash mismatch for {}",
+                src.display()
+            );
+        }
     }
 }

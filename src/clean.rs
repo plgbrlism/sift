@@ -377,6 +377,7 @@ mod tests {
         assert!(a.exists(), "keeper untouched");
         assert!(!b.exists(), "duplicate moved");
         assert_eq!(rep.items[0].action, "trashed");
+        #[cfg(not(target_os = "windows"))]
         assert!(
             Path::new(&rep.items[0].trash).exists(),
             "copy sits in trash"
@@ -389,6 +390,7 @@ mod tests {
         assert!(a.exists());
         assert!(b.exists());
         assert_eq!(fs::read(&b).unwrap(), b"same");
+        #[cfg(not(target_os = "windows"))]
         assert!(!Path::new(&rep.items[0].trash).exists());
 
         let u2 = undo::undo(&mut cat, &out, &pg).unwrap();

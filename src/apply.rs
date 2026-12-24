@@ -547,7 +547,9 @@ mod tests {
         let journal = out.join("manifests").join("journal.jsonl");
         let text = fs::read_to_string(&journal).unwrap();
         assert_eq!(text.lines().count(), 1);
-        assert!(text.contains(&copy_path));
+        let journal_line: serde_json::Value =
+            serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(journal_line["src"], copy_path.as_str());
         assert!(out.join("manifests").join("dedup.apply.json").exists());
 
         let r2 = apply(&mut cat, &plan, &out, &pg2).unwrap();
