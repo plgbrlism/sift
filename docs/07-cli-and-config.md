@@ -24,20 +24,21 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] 
 sift scan <roots...>              Walk roots, record files, compute content hashes
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar,video (default all); writes manifests/dedup.plan.json, no changes
 sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
+sift clean [--plan <FILE>] [--apply]  Dry-run list verified duplicates; --apply moves them to OS trash/recycle; undo restores
 sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
 sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
-sift undo                          Remove sift-created files from journal (quarantine/organize/cluster), never originals
+sift undo                          Remove sift-created files from journal (quarantine/organize/cluster) and restore trashed clean copies; never originals
 sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
 sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
 ```
 
 ## Behavior Contract
 - Plan/classify commands never modify media files.
-- Apply/organize copy or hardlink only; never delete or move originals by default.
+- Apply/organize copy or hardlink only; never delete or move originals by default. `clean --apply` is the explicit reversible move to OS trash/recycle; `undo` restores.
 - `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
 - Long commands are resumable; re-run skips cached work.
@@ -65,8 +66,9 @@ Written under `<out>/manifests/`:
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
+- `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
-- `journal.jsonl`: append-only per created/removed file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `status`). `hash` is the blake3 content hash of the copy; `op_id` groups one journaled operation.
+- `journal.jsonl`: append-only per created/removed/restored file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata.
 - All manifest writes are atomic (temp + fsync + rename).
 - On startup, `reconcile` settles `intent` journal rows left by a crash and removes orphan `.sift-tmp-*` files under `<out>`; nothing else is deleted.
 

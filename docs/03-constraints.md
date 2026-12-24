@@ -32,8 +32,9 @@
 - Dry-run by default for planning commands.
 - No permanent `unlink`/`remove_file` calls during normal execution.
 - Copy/hardlink first. Originals untouched unless the user runs an explicit move command later.
+- `sift clean --apply` moves verified duplicate copies to OS trash/recycle (reversible); keepers untouched; dry-run by default; `sift undo` restores.
 - Quarantine mirrors relative paths under `_quarantine/<kind>/<root-id>/`.
-- Apply writes a durable intent journal (`synchronous=FULL`) before placing; undo only removes files created by sift whose content still matches the journaled hash.
+- Apply writes a durable intent journal (`synchronous=FULL`) before placing; clean writes intent before the trash move; undo only removes/restores files whose content still matches the journaled hash and never overwrites an occupied destination.
 - Output root must not overlap any scan root.
 
 ## Licensing

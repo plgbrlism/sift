@@ -684,3 +684,36 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Batch 17 Reversible Cleanup: verified duplicates to OS trash/recycle, crash-safe journal, restore via undo.
+
+---
+
+## 2026-12-24 — Batch 17: Reversible Cleanup
+
+### Achieved
+- Added `src/trash.rs` platform backends:
+  - Linux/Freedesktop (and other Unix except macOS): `trash` 5.4 (`os_limited::list` + delete), snapshots trash item ids before move, finds the new item for the canonical source path, derives exact trash file + `.trashinfo` paths; hash verified before journal ok; restore = no-replace move back + remove `.trashinfo`; rollback finds items by original path + journal hash.
+  - Windows: `trash` 5.4 Recycle Bin delete; metadata JSON (`WinMeta`) stored in journal `meta`; restore via `os_limited::restore_all`; unfinished rollback left failed/recoverable (no content path).
+  - macOS: `~/.Trash` unique name via no-replace move; rollback scans Trash by filename prefix + hash.
+- Added `fsutil::move_no_replace` (hardlink+unlink atomic no-replace, else exclusive-create synced copy + unlink + dir fsync).
+- Catalog schema v9: `journal.meta TEXT NOT NULL DEFAULT ''`; `JournalEntry.meta`; `insert_journal_meta`, `update_journal`; journal JSONL includes `meta` when present.
+- Added `src/clean.rs` + CLI `sift clean [--plan FILE] [--apply]`: dry-run default; reads dedup plan, skips `review_only`, refuses copy==keeper / non-regular / symlink / missing keeper / catalog hash mismatch / changed file / exact mismatch; verifies actual source and keeper hashes; apply journals intent (`clean:<kind>`) before trash move, verifies trash hash and rolls back on mismatch, commits trash location+meta with `ok`, writes `manifests/clean.json` atomically; tracks bytes planned/moved.
+- `undo` handles `clean:` entries: restores only when original path is free and trash/content hash matches, removes `.trashinfo`, marks entry `restored`, reports `restored` count; refuses occupied original path; existing sift-created removal path unchanged.
+- `apply::reconcile`: unfinished clean intents roll back (Linux/macOS hash match; Windows leaves failed note); startup message already reports reconcile changes.
+- Cargo: added `trash` 5.4 target-specific deps (MIT); license inventory regenerated 507 -> 508 crates (all allowlisted).
+- Docs updated: README, `02`, `03`, `04`, `07`, `08`, roadmap; 4 new tests in `clean.rs` plus existing suite.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 58/58 pass (new: dry-run/apply/undo restore, changed-since-scan refusal, unfinished-intent rollback, occupied-original undo conflict + retry).
+- Fixture smoke (exact duplicate pair): dry-run planned 1, moved 0; `clean --apply` moved 1 / 4 bytes to `/tmp/.Trash-1000/files/b.jpg`, keeper `a.jpg` untouched, journal ok with `meta` trashinfo path; `sift undo` restored 1 file with equal content, trash file and `.trashinfo` removed; second undo restored 0/errors 0.
+- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
+- Windows target compile not run locally (missing mingw for unrelated `aws-lc-sys` build); Linux path tested. macOS path compile-only by design.
+
+### Decisions
+- `clean` moves plan losers (duplicates) to OS trash; keepers are never touched, so originals remain.
+- Physical disk space returns when the OS trash is emptied; clean reports bytes moved and removes the files from media roots immediately.
+- Dry-run default for clean; `--apply` required for moves.
+- Journal intent is committed before the trash move; incomplete clean intents roll back on next startup instead of being adopted, keeping clean atomic per file.
+- If `undo` meets an occupied original path it refuses rather than overwriting; user clears the path and reruns undo.
+
+### Next
+- Batch 18 One-Command Workflow: `sift run <roots>` with sane defaults and bundled starter taxonomy.

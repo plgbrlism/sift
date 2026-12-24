@@ -54,6 +54,8 @@ struct JournalLine<'a> {
     src: &'a str,
     dst: &'a str,
     hash: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    meta: &'a str,
     status: &'a str,
 }
 
@@ -133,6 +135,18 @@ pub(crate) fn journal_start(
     Ok((id, op_id))
 }
 
+/// Journals a clean intent before the trash move (destination learned after moving).
+pub(crate) fn journal_start_clean(
+    cat: &mut Catalog,
+    op: &str,
+    src: &str,
+    hash: &str,
+) -> Result<(i64, String)> {
+    let op_id = new_op_id();
+    let id = cat.insert_journal_meta(&op_id, op, src, "", hash, "", "intent")?;
+    Ok((id, op_id))
+}
+
 /// Mark the intent row ok/failed and append the audit line.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn journal_finish(
@@ -148,6 +162,40 @@ pub(crate) fn journal_finish(
     status: &str,
 ) -> Result<()> {
     cat.set_journal_status(id, status)?;
+    append_journal_line(out, op_id, op, kind, src, dst, hash, "", status)
+}
+
+/// Finish a clean journal entry, recording the trash location/meta atomically with status.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn journal_finish_clean(
+    cat: &mut Catalog,
+    out: &Path,
+    id: i64,
+    op_id: &str,
+    op: &str,
+    kind: &str,
+    src: &str,
+    dst: &str,
+    meta: &str,
+    hash: &str,
+    status: &str,
+) -> Result<()> {
+    cat.update_journal(id, Some(dst), Some(meta), status)?;
+    append_journal_line(out, op_id, op, kind, src, dst, hash, meta, status)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_journal_line(
+    out: &Path,
+    op_id: &str,
+    op: &str,
+    kind: &str,
+    src: &str,
+    dst: &str,
+    hash: &str,
+    meta: &str,
+    status: &str,
+) -> Result<()> {
     let journal_path = out.join("manifests").join("journal.jsonl");
     append_jsonl(
         &journal_path,
@@ -159,6 +207,7 @@ pub(crate) fn journal_finish(
             src,
             dst,
             hash,
+            meta,
             status,
         },
     )?;
@@ -179,6 +228,39 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
     let mut report = ReconcileReport::default();
     let out_canon = fsutil::resolve_existing(out);
     for entry in cat.journal_intents()? {
+        if entry.op.starts_with("clean:") {
+            let src = resolve_journal_path(&entry.src);
+            if src.exists() {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
+                continue;
+            }
+            match crate::trash::rollback_unfinished(&src, &entry.hash) {
+                Ok(Some(())) => {
+                    cat.set_journal_status(entry.id, "failed")?;
+                    report.failed += 1;
+                    report
+                        .errors
+                        .push(format!("rolled back unfinished clean of {}", entry.src));
+                }
+                Ok(None) => {
+                    cat.set_journal_status(entry.id, "failed")?;
+                    report.failed += 1;
+                    report.errors.push(format!(
+                        "unfinished clean of {}; file may still be in trash",
+                        entry.src
+                    ));
+                }
+                Err(e) => {
+                    cat.set_journal_status(entry.id, "failed")?;
+                    report.failed += 1;
+                    report
+                        .errors
+                        .push(format!("unfinished clean rollback of {}: {e:#}", entry.src));
+                }
+            }
+            continue;
+        }
         if entry.dst.is_empty() {
             cat.set_journal_status(entry.id, "failed")?;
             report.failed += 1;

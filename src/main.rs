@@ -1,6 +1,7 @@
 mod apply;
 mod catalog;
 mod classify;
+mod clean;
 mod cluster;
 mod dedup;
 mod embed;
@@ -14,6 +15,7 @@ mod progress;
 mod scan;
 mod signature;
 mod taxonomy;
+mod trash;
 mod undo;
 mod video;
 
@@ -80,6 +82,15 @@ enum Command {
     Dedup {
         #[command(subcommand)]
         command: DedupCommand,
+    },
+    /// move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)
+    Clean {
+        /// dedup plan manifest; defaults to <out>/manifests/dedup.plan.json
+        #[arg(long)]
+        plan: Option<PathBuf>,
+        /// actually move duplicate copies to trash
+        #[arg(long)]
+        apply: bool,
     },
     /// measure dedup false-positive and miss rates against a labeled set
     Eval {
@@ -502,6 +513,53 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        Command::Clean { plan, apply } => {
+            let roots: Vec<PathBuf> = cat
+                .roots()?
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
+            let progress = Progress::new("clean", &out, cli.progress);
+            let report = clean::clean(
+                &mut cat,
+                &clean::CleanOptions {
+                    plan: plan_path,
+                    out: out.clone(),
+                    apply,
+                },
+                &progress,
+            )?;
+            progress.finish();
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("clean", report, errors);
+            emit(cli.json, &env, |r| {
+                println!(
+                    "{} groups: {} planned, {} moved to trash, {} skipped, {} bytes planned, {} bytes moved, {} errors{}",
+                    r.groups,
+                    r.planned,
+                    r.moved,
+                    r.skipped,
+                    r.bytes_planned,
+                    r.bytes_moved,
+                    r.errors.len(),
+                    if r.applied {
+                        ""
+                    } else {
+                        " [dry-run; pass --apply]"
+                    }
+                );
+            })?;
+        }
         Command::Models {
             command: ModelsCommand::Fetch { model },
         } => {
@@ -651,8 +709,9 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "removed {} sift-created files, {} skipped, {} errors in {} ms",
+                    "removed {} sift-created files, restored {} trashed files, {} skipped, {} errors in {} ms",
                     r.removed,
+                    r.restored,
                     r.skipped,
                     r.errors.len(),
                     r.elapsed_ms

@@ -44,7 +44,7 @@ Unicode-3.0, CC0-1.0, 0BSD, Unlicense, NCSA, CDLA-Permissive-2.0, MPL-2.0).
 MPL-2.0 is used only as an unmodified dependency. LGPL/GPL/AGPL are not
 accepted as the selected license.
 
-Total registry crates: 507.
+Total registry crates: 508.
 
 | Crate | Version | License |
 |---|---|---|
@@ -455,6 +455,7 @@ Total registry crates: 507.
 | `tracing-log` | 0.2.0 | MIT |
 | `tracing-serde` | 0.2.1 | MIT |
 | `tracing-subscriber` | 0.3.24 | MIT |
+| `trash` | 5.4.2 | MIT |
 | `try-lock` | 0.2.5 | MIT |
 | `twox-hash` | 2.1.5 | MIT |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 |

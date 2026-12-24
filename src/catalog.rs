@@ -22,6 +22,7 @@ pub struct JournalEntry {
     pub src: String,
     pub dst: String,
     pub hash: String,
+    pub meta: String,
 }
 
 pub struct Catalog {
@@ -277,6 +278,12 @@ impl Catalog {
                  PRAGMA user_version = 8;",
             )?;
         }
+        if version < 9 {
+            self.conn.execute_batch(
+                "ALTER TABLE journal ADD COLUMN meta TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version = 9;",
+            )?;
+        }
         Ok(())
     }
 
@@ -316,9 +323,24 @@ impl Catalog {
         hash: &str,
         status: &str,
     ) -> Result<i64> {
+        self.insert_journal_meta(op_id, op, src, dst, hash, "", status)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_journal_meta(
+        &mut self,
+        op_id: &str,
+        op: &str,
+        src: &str,
+        dst: &str,
+        hash: &str,
+        meta: &str,
+        status: &str,
+    ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO journal (op_id, op, src, dst, hash, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![op_id, op, src, dst, hash, status],
+            "INSERT INTO journal (op_id, op, src, dst, hash, meta, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![op_id, op, src, dst, hash, meta, status],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -331,9 +353,24 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn update_journal(
+        &mut self,
+        id: i64,
+        dst: Option<&str>,
+        meta: Option<&str>,
+        status: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE journal SET dst = COALESCE(?1, dst), meta = COALESCE(?2, meta), status = ?3
+             WHERE id = ?4",
+            params![dst, meta, status, id],
+        )?;
+        Ok(())
+    }
+
     pub fn journal_entries(&self) -> Result<Vec<JournalEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, '')
              FROM journal WHERE status = 'ok' ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -344,6 +381,7 @@ impl Catalog {
                 src: r.get(3)?,
                 dst: r.get(4)?,
                 hash: r.get(5)?,
+                meta: r.get(6)?,
             })
         })?;
         let mut out = Vec::new();
@@ -355,7 +393,7 @@ impl Catalog {
 
     pub fn journal_intents(&self) -> Result<Vec<JournalEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, '')
+            "SELECT id, op_id, op, COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, '')
              FROM journal WHERE status = 'intent' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -366,6 +404,7 @@ impl Catalog {
                 src: r.get(3)?,
                 dst: r.get(4)?,
                 hash: r.get(5)?,
+                meta: r.get(6)?,
             })
         })?;
         let mut out = Vec::new();

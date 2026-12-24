@@ -167,6 +167,42 @@ pub fn copy_create_new(src: &Path, dst: &Path) -> Result<()> {
     res
 }
 
+/// Move a regular file to a new path without replacing an existing destination.
+/// Uses hardlink+unlink on the same filesystem (atomic no-replace), else
+/// exclusive create copy + fsync + unlink source.
+pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
+    create_parent(dst)?;
+    let src_parent = src.parent().map(|p| p.to_path_buf());
+    match fs::hard_link(src, dst) {
+        Ok(()) => {
+            if let Some(p) = dst.parent() {
+                sync_dir(p)?;
+            }
+            fs::remove_file(src).with_context(|| format!("remove {}", src.display()))?;
+            if let Some(p) = &src_parent {
+                sync_dir(p)?;
+            }
+            return Ok(());
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(anyhow!("destination exists: {}", dst.display()));
+        }
+        Err(_) => {}
+    }
+    copy_create_new(src, dst)?;
+    if let Some(p) = dst.parent() {
+        sync_dir(p)?;
+    }
+    if let Err(e) = fs::remove_file(src) {
+        let _ = fs::remove_file(dst);
+        return Err(e).with_context(|| format!("remove {}", src.display()));
+    }
+    if let Some(p) = &src_parent {
+        sync_dir(p)?;
+    }
+    Ok(())
+}
+
 /// No-replace placement: hardlink first; copy fallback writes a synced temp,
 /// then links it into place without overwriting. Never replaces an existing dst.
 pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {

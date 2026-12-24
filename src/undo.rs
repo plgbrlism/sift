@@ -11,6 +11,7 @@ use crate::catalog::Catalog;
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
+use crate::trash::{self, TrashCheck};
 
 #[derive(Debug, Serialize)]
 pub struct UndoError {
@@ -22,6 +23,7 @@ pub struct UndoError {
 #[derive(Debug, Serialize)]
 pub struct UndoReport {
     pub removed: usize,
+    pub restored: usize,
     pub skipped: usize,
     pub errors: Vec<UndoError>,
     pub elapsed_ms: u128,
@@ -31,19 +33,170 @@ fn is_sift_created(op: &str) -> bool {
     op.starts_with("quarantine:") || op.starts_with("organize:") || op.starts_with("cluster:")
 }
 
+fn is_clean(op: &str) -> bool {
+    op.starts_with("clean:")
+}
+
 pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoReport> {
     let start = Instant::now();
     let out_canon = fsutil::resolve_existing(out);
     let entries = cat.journal_entries()?;
-    let total: u64 = entries.iter().filter(|e| is_sift_created(&e.op)).count() as u64;
+    let total: u64 = entries
+        .iter()
+        .filter(|e| is_sift_created(&e.op) || is_clean(&e.op))
+        .count() as u64;
     progress.set_phase("undo", total, "entries");
     let mut report = UndoReport {
         removed: 0,
+        restored: 0,
         skipped: 0,
         errors: Vec::new(),
         elapsed_ms: 0,
     };
     for entry in entries {
+        if is_clean(&entry.op) {
+            progress.inc(1);
+            if entry.src.is_empty() || entry.dst.is_empty() {
+                report.skipped += 1;
+                continue;
+            }
+            let original = resolve_journal_path(&entry.src);
+            if original.exists() {
+                match hash_file(&original) {
+                    Ok(h) if h == entry.hash => {
+                        report.skipped += 1;
+                        cat.set_journal_status(entry.id, "restored")?;
+                    }
+                    _ => report.errors.push(UndoError {
+                        path: entry.src.clone(),
+                        stage: "restore_conflict".into(),
+                        error:
+                            "original path is occupied by a different file; refusing to overwrite"
+                                .into(),
+                    }),
+                }
+                continue;
+            }
+            match trash::check_trashed(&entry.dst, &entry.meta) {
+                Ok(TrashCheck::Missing) => {
+                    report.skipped += 1;
+                    continue;
+                }
+                Ok(TrashCheck::PresentHash(h)) if h != entry.hash => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "modified".into(),
+                        error: "trashed file content differs from journaled hash".into(),
+                    });
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "trash_check".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            }
+            let (jid, op_id) = match journal_start(cat, "undo", &entry.dst, &entry.src, &entry.hash)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "journal_intent".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
+            match trash::restore_to(&entry.dst, &entry.meta, &original) {
+                Ok(()) => match hash_file(&original) {
+                    Ok(h) if h == entry.hash => {
+                        report.restored += 1;
+                        cat.set_journal_status(entry.id, "restored")?;
+                        if let Err(e) = journal_finish(
+                            cat,
+                            out,
+                            jid,
+                            &op_id,
+                            "undo",
+                            "undo",
+                            &entry.dst,
+                            &entry.src,
+                            &entry.hash,
+                            "ok",
+                        ) {
+                            report.errors.push(UndoError {
+                                path: entry.src.clone(),
+                                stage: "journal_finish".into(),
+                                error: format!("{e:#}"),
+                            });
+                        }
+                    }
+                    Ok(_) => {
+                        let _ = journal_finish(
+                            cat,
+                            out,
+                            jid,
+                            &op_id,
+                            "undo",
+                            "undo",
+                            &entry.dst,
+                            &entry.src,
+                            &entry.hash,
+                            "failed",
+                        );
+                        report.errors.push(UndoError {
+                            path: entry.src.clone(),
+                            stage: "hash_after_restore".into(),
+                            error: "restored file content differs from journaled hash".into(),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = journal_finish(
+                            cat,
+                            out,
+                            jid,
+                            &op_id,
+                            "undo",
+                            "undo",
+                            &entry.dst,
+                            &entry.src,
+                            &entry.hash,
+                            "failed",
+                        );
+                        report.errors.push(UndoError {
+                            path: entry.src.clone(),
+                            stage: "hash_after_restore".into(),
+                            error: format!("{e:#}"),
+                        });
+                    }
+                },
+                Err(e) => {
+                    let _ = journal_finish(
+                        cat,
+                        out,
+                        jid,
+                        &op_id,
+                        "undo",
+                        "undo",
+                        &entry.dst,
+                        &entry.src,
+                        &entry.hash,
+                        "failed",
+                    );
+                    report.errors.push(UndoError {
+                        path: entry.src.clone(),
+                        stage: "restore".into(),
+                        error: format!("{e:#}"),
+                    });
+                }
+            }
+            continue;
+        }
         if !is_sift_created(&entry.op) {
             continue;
         }

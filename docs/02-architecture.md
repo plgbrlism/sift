@@ -46,7 +46,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `classifications`: taxonomy_hash, model_id, hash, category, score, margin, source, classified_at
   - `text_embeddings`: model_id, text_hash, dim, dtype, vector (prompt cache)
   - `prototype_embeddings`: model_id, cache_key, dim, dtype, vector (example centroid cache)
-  - `journal`: id, op_id, ts, op, src, dst, hash, status (`intent`/`ok`/`failed`); `op_id` groups one operation; `hash` is the blake3 content hash of the sift-created copy; catalog uses WAL with `synchronous=FULL`
+  - `journal`: id, op_id, ts, op, src, dst, hash, meta, status (`intent`/`ok`/`failed`/`restored`); `op_id` groups one operation; `hash` is the blake3 content hash of the copy; `meta` stores platform trash metadata; catalog uses WAL with `synchronous=FULL`
   - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
@@ -69,6 +69,7 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
     scan.json
     dedup.plan.json
     dedup.apply.json
+    clean.json
     embed.json
     cluster.json
     classify.json
@@ -89,6 +90,13 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 - `sift undo` removes only journaled sift-created files inside `--out` and only
   when the file content still matches the journaled blake3 hash. A file changed
   or recreated by the user is refused.
+- `sift clean` (dry-run unless `--apply`) moves only applied-plan duplicate copies
+  to OS trash/recycle: keeper and copy must exist as regular files, match their
+  catalog hashes, and exact copies must hash-match the keeper. Intent is journaled
+  before the move; trash path/meta are recorded atomically with `ok`. Unfinished
+  clean intents are rolled back on startup (Linux: matched by hash in trash).
+  `sift undo` restores trashed files only if the original path is free and the
+  trashed content still matches the journaled hash; it never overwrites.
 - Manifests are written atomically (temp + fsync + rename + parent fsync).
 - Dry-run is the default for plan/classify commands. Apply commands require an
   explicit flag or manifest path.
@@ -106,6 +114,8 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 | Model cache `<model-dir>/...` | `models::fetch` | Regenerable cache; temp + rename; verified model dir |
 | User taxonomy file | `taxonomy::init` | Writes only with `--force` when the file exists |
 | File removal | `undo` | Canonical path inside `--out`, not the source, content hash matches journal, intent journal row before unlink, empty parent dirs pruned only inside `--out` |
+| Trash move (`clean`) | `clean` + `trash` platform backends | Catalog hash + actual file hash check, keeper exists and hash-checked, exact copies equal keeper; intent journal row before OS trash move; trash location/meta committed before `ok`; post-move hash verified where exposed (Linux/macOS) and rolled back on mismatch; Windows Recycle Bin via `IFileOperation` |
+| Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored` |
 
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from permissive upstreams (see `06-references.md`).

@@ -71,7 +71,8 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 - Placement tries `hard_link` first (same filesystem); on failure falls back to atomic copy-to-temp + rename. Item action records `hardlinked` or `copied`.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
 - Writes `manifests/dedup.apply.json` and appends to both `manifests/journal.jsonl` and the catalog `journal` table.
-- Never deletes or moves originals by default. `--move` is a separate explicit future option.
+- Never deletes or moves originals by default.
+- `sift clean [--plan FILE] [--apply]`: dry-run lists applied-plan duplicate copies that pass catalog + content hash verification and keeper checks; `--apply` moves them to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS), journals intent before the move, and records trash location/meta. `sift undo` restores them to their original paths without overwriting.
 
 ## CLI Sketch
 ```bash

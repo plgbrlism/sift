@@ -135,9 +135,16 @@ and are done.
 - Published in `docs/09-eval.md`: 115-file set, 63 items, 62 positive / 6,493 negative pairs; video truth 2/2 detected (0% miss), predicted video 2 groups / 2 pairs / 2 TP / 0 FP / 100% precision / 0% FPR; overall 62/62 detected (0% miss), 69 predicted pairs (62 TP, 7 FP from similar), precision 89.86%, FPR 0.1078%.
 - **Gate:** passed: re-encoded video copies caught (2/2), 0 video false positives, accuracy published; 54/54 tests green, clippy clean. Limitation: synthetic testsrc2 videos; grayscale signature cannot distinguish color-only edits.
 
-## Batch 17 — Reversible Cleanup
-- `sift clean`: verified duplicates to OS trash/recycle, crash-safe journal, restore via undo.
-- **Gate:** space reclaimed, every file restorable, originals untouched.
+## Batch 17 — Reversible Cleanup (done)
+- `src/trash.rs`: platform trash backends. Linux/other Unix (Freedesktop): `trash` 5.4 `os_limited` list + delete, derives exact trashed file path + `.trashinfo` path from the new trash item (id diff before/after), verifies trash hash, restores by no-replace move + removes `.trashinfo`, rollback finds by original path + journal hash. Windows: Recycle Bin via `trash::delete` + `os_limited::restore_all` with item metadata JSON. macOS: `~/.Trash` unique name via no-replace move.
+- `fsutil::move_no_replace`: hardlink + unlink (atomic no-replace), fallback exclusive-create copy + fsync + unlink source + dir fsync.
+- Schema v9 adds `journal.meta`; `JournalEntry` carries meta; new `insert_journal_meta`, `update_journal`; `JournalLine` includes meta when nonempty.
+- `src/clean.rs` + `sift clean [--plan FILE] [--apply]`: dry-run default. Reads dedup plan (default `manifests/dedup.plan.json`), skips `review_only` groups (`similar`), refuses copy==keeper, symlinks/non-files, missing keeper, catalog hash mismatch, file changed since scan, exact copy != keeper hash. Apply: catalog + actual source/keeper hash verification, journal intent (`clean:<kind>`) before OS trash move, post-move trash hash verification/rollback, atomically records trash location/meta + `ok`, writes `manifests/clean.json` (atomic). Tracks `bytes_planned` / `bytes_moved`.
+- `undo`: handles `clean:` entries by restoring from trash only when original path is free and trashed/content hashes match; never overwrites occupied path; marks clean entry `restored`; reports `restored` count. Non-clean undo behavior unchanged.
+- `apply::reconcile`: unfinished `clean:` intents roll back the trashed file to its source (Linux/macOS match by hash; Windows leaves intent failed with note, file recoverable from Recycle Bin).
+- Added Windows/Unix `trash` target deps (MIT); dependency inventory regenerated: 508 registry crates, all allowlisted.
+- Tests added (4): dry-run/apply/undo restore, changed-since-scan refusal, unfinished-intent rollback, occupied-original undo conflict + retry.
+- **Gate:** passed: verified duplicates moved to OS trash (4 bytes in fixture), keeper and originals untouched, undo restored identical bytes and removed `.trashinfo`, dry-run changed nothing, rollback recovered crash intent, undo refused occupied destination; 58/58 tests green, clippy clean. Physical disk space returns when OS trash is emptied (standard recycle behavior).
 
 ## Batch 18 — One-Command Workflow
 - `sift run <roots>`: sane defaults, bundled starter taxonomy, guided model fetch, dry-run summary then apply.

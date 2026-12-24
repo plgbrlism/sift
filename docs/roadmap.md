@@ -13,7 +13,7 @@ has a gate: do not start the next one until the gate passes.
 | Code audit of every write, copy and undo path | Critical | Done (Batch 13) | Write-path safety table in `02-architecture.md`. Write paths: `fsutil::place_no_replace` (shared by dedup, cluster, organize), durable intent journal, `undo.rs` hash check, atomic manifests, frame cache temp+rename, model cache, catalog. Defects in section 2 were fixed. |
 | Data safety tests: crash, full disk, name clash, symlink, hardlink, `--out` inside scan folder | Critical | Done (Batch 13) | 45 tests. Crash intents reconciled, orphan tmp removed, no-overwrite/concurrent/read-only/failed-copy cleanup, replaced/recreated file undo refusal, out/root overlap, scan out exclusion, symlink skip. Real ENOSPC approximated by read-only destination and failed-copy tests. |
 | Measured dedup accuracy on a labeled set | Critical | Done (Batches 15–16) | `sift eval --set`, synthetic 115-file set, rates in `docs/09-eval.md`: applied kinds exact/creation/resized/video 100% precision and recall (video 2/2); similar review-only 85.11% precision, 0.1078% FPR; overall 62/62 detected, precision 89.86%, FPR 0.1078%. Real-photo labeled set still recommended before public release. |
-| Actual cleanup: reversible move or recycle | Critical | Partial | Copy/hardlink only. No space is reclaimed. No trash/recycle integration. |
+| Actual cleanup: reversible move or recycle | Critical | Done (Batch 17) | `sift clean [--apply]` moves verified duplicate copies to OS trash/recycle (Freedesktop trash Linux, Recycle Bin Windows, `~/.Trash` macOS); journal intent + hash verify + crash rollback; `sift undo` restores. Space returns when OS trash is emptied. |
 | License check for code, models and dependencies | Critical | Done (Batch 14) | Default model switched to SigLIP2 SO400M (Apache-2.0); MobileCLIP2/DFN5B research-only behind `--allow-research-model`. 507 registry crates checked by `scripts/check_licenses.py`; inventory in `THIRD_PARTY_LICENSES.md`; CI gate. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Missing | Declared out of scope in README. |
@@ -114,7 +114,7 @@ Goal: published accuracy, not assumed accuracy.
 Gate: false-positive and miss rates published in the docs for each dedup kind,
 including video.
 
-### Phase 3: Reversible cleanup (Critical)
+### Phase 3: Reversible cleanup (Critical) — done in Batch 17
 
 Goal: users get disk space back safely.
 
