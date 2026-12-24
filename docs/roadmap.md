@@ -1,6 +1,6 @@
 # Roadmap to an Industry-Standard Release
 
-Status: v0.2.0 work in progress, audited 2026-12-24.
+Status: v0.2.0, audited 2026-12-24; real-archive validated 2026-12-25.
 
 This document maps the release-readiness table to the current codebase, records the
 critical defects found in the audit, and gives an ordered, doable plan. Each phase

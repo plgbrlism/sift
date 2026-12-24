@@ -906,3 +906,16 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
 - Output `/home/paul/Pictures/sift-archive`: manifests/run.json, sorted/ (10,892 files), _review/unknown + clusters, taxonomy.toml, review/audit available.
 - Cached `sift cluster` 6.6 s, `sift organize ... --apply` skip 0.12 s (all 11,185 already present).
+
+
+---
+
+## 2026-12-25 — Version bump 0.2.0
+
+### Achieved
+- `Cargo.toml` version `0.1.0` -> `0.2.0`; `cargo update` ran (no transitive updates needed beyond package version).
+- Release binary rebuilt; `sift --version` reports 0.2.0.
+- Roadmap status header updated to v0.2.0.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
