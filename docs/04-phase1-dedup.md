@@ -50,13 +50,13 @@ Later optional deep stage (not default):
 
 ## 4. Keeper Selection
 Deterministic priority:
-1. Highest pixel resolution (`width * height`).
+1. Highest pixel resolution (`width * height`), once image dimensions are decoded in Batch 3.
 2. Largest file size.
-3. Has EXIF metadata.
-4. Oldest mtime.
+3. Has EXIF metadata, once EXIF extraction lands.
+4. Oldest mtime (`mtime_ns`).
 5. Lexicographically smallest path.
 
-Configurable via `--keeper` if needed later.
+Exact copies in Batch 2 tie on size, so the keeper is the oldest copy, then smallest path.
 
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes.

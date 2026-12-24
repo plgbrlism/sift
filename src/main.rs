@@ -1,4 +1,5 @@
 mod catalog;
+mod dedup;
 mod media;
 mod scan;
 
@@ -50,6 +51,20 @@ enum Command {
     },
     /// show catalog counts
     Status,
+    /// deduplication commands
+    Dedup {
+        #[command(subcommand)]
+        command: DedupCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum DedupCommand {
+    /// compute duplicate groups and write a json plan; no files change
+    Plan {
+        #[arg(long, num_args = 1.., default_values_t = ["exact".to_string()])]
+        kinds: Vec<String>,
+    },
 }
 
 #[derive(Serialize)]
@@ -128,6 +143,27 @@ fn run(cli: Cli) -> Result<()> {
                     s.images,
                     s.videos,
                     s.unique_hashes
+                );
+            })?;
+        }
+        Command::Dedup {
+            command: DedupCommand::Plan { kinds },
+        } => {
+            let plan = dedup::plan(&cat, &kinds)?;
+            let manifest = cli.out.join("manifests").join("dedup.plan.json");
+            if let Some(parent) = manifest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let body = serde_json::to_string_pretty(&plan)?;
+            std::fs::write(&manifest, format!("{body}\n"))?;
+            let env = Envelope::new("dedup plan", plan, Vec::new());
+            emit(cli.json, &env, |p| {
+                println!(
+                    "{} duplicate groups, {} copies, {} bytes reclaimable -> {}",
+                    p.groups.len(),
+                    p.copies,
+                    p.bytes_reclaimable,
+                    manifest.display()
                 );
             })?;
         }

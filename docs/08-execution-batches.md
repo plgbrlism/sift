@@ -17,11 +17,11 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Unit tests for funnel, cache, extension classification, JSON envelope.
 - **Gate:** passed: 358-file subset scanned, JSON and catalog verified; rescan showed 358 reused, 0 hashed; 2 unit tests green; clippy clean.
 
-## Batch 2 — Exact Dedup Plan
-- Group by content hash; keeper selection rules.
-- `sift dedup plan --kinds exact` outputs `manifests/dedup.plan.json`.
-- No file changes.
-- **Gate:** run on subset, verify expected duplicate groups; confirm hardlinks skipped.
+## Batch 2 — Exact Dedup Plan (done)
+- Group by content hash; keeper order by size, oldest mtime, then smallest path.
+- `sift dedup plan --kinds exact` writes `manifests/dedup.plan.json` (`groups`, `files_in_groups`, `copies`, `bytes_reclaimable`).
+- No file changes; non-`exact` kinds rejected until later batches.
+- **Gate:** passed: scanned 2025-pic (1,087 files) with 0 exact dups; fixture with identical copies produced 1 group, keeper `a.jpg`, copy `b.jpg`, no files moved; 5/5 unit tests green, clippy clean.
 
 ## Batch 3 — Perceptual Near-Duplicate Plan
 - Orientation-aware decode, 64-bit dHash, 64x64 luma signature, aspect.

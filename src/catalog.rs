@@ -207,6 +207,25 @@ impl Catalog {
         })
     }
 
+    pub fn dedup_rows(&self) -> Result<Vec<crate::dedup::Row>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, hash, size, mtime_ns FROM files WHERE kind = 'image' OR kind = 'video'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(crate::dedup::Row {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+                size: r.get(2)?,
+                mtime_ns: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     #[cfg(test)]
     pub fn file_hash(&self, path: &str) -> Result<Option<String>> {
         use rusqlite::OptionalExtension;

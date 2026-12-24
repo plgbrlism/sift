@@ -160,3 +160,27 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Commit Batch 1, then Batch 2: exact dedup plan (groups by hash, keeper rules, `manifests/dedup.plan.json`, no file changes).
+
+---
+
+## 2026-12-24 — Batch 2: Exact Dedup Plan
+
+### Achieved
+- `src/dedup.rs`: groups catalog rows by full BLAKE3 hash; groups with >= 2 files become `exact` groups. Keeper order: largest size, oldest `mtime_ns`, then smallest path. Copies sorted deterministically by that order. Repeated-path/hardlink rows share a hash and group as exact copies; no special skip needed because the copy list includes distinct paths.
+- `Catalog::dedup_rows()`: reads image/video rows from catalog.
+- CLI: `sift dedup plan [--kinds exact]`; default `--kinds exact`; non-`exact` kinds rejected with clear error for now.
+- Writes `<out>/manifests/dedup.plan.json` with `kinds`, `groups` (`kind`, `hash`, `keeper`, `copies`), `files_in_groups`, `copies`, `bytes_reclaimable`; no media files touched.
+- Tests: keeper ordering, unique/empty hashes ignored, duplicate groups counted.
+
+### Verification
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 5/5 pass.
+- Gate scan: `clean/2025-pic` 1,087 files hashed, 0 exact duplicate groups (archive already hand-cleaned).
+- Gate fixture: 2 identical copies + 1 unique image -> 1 group, keeper `a.jpg` (oldest), copy `b.jpg`, `bytes_reclaimable: 10`; no quarantine/output files created.
+- `clean/` has no duplicates in 2026-pic (358) and 2025-pic (1,087); 2023-pic holds 6,385 files and 2024-pic 1,328, reserved for larger later checks.
+
+### Decisions
+- JSON manifest holds the plan directly (not wrapped in the CLI envelope); `--json` stdout uses the shared envelope.
+- Keeper priority currently size -> oldest mtime -> path; resolution and EXIF tie-breaks arrive in Batch 3 when signatures/EXIF exist.
+
+### Next
+- Commit Batch 2, then Batch 3: perceptual signatures + near-duplicate plan (`resized`, `similar`, `creation`).

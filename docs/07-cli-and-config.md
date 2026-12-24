@@ -12,7 +12,7 @@ sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] <command> ...
 ## Commands
 ```text
 sift scan <roots...>              Walk roots, record files, compute content hashes
-sift dedup plan [--kinds ...]     Compute duplicate groups; JSON plan only, no changes
+sift dedup plan [--kinds exact]   Compute duplicate groups; writes manifests/dedup.plan.json, no changes
 sift dedup apply --plan <FILE>    Copy/hardlink duplicates into _quarantine/
 sift models fetch [--model ...]   Download/verify model files into local model dir
 sift embed [--model ...]          Extract keyframes and generate embeddings
