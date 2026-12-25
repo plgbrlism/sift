@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -99,7 +99,7 @@ pub fn build(
             Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
             Err(_) => None,
         };
-    let dedup_copies: HashSet<String> = match &plan_opt {
+    let mut dedup_copies: HashSet<String> = match &plan_opt {
         Some(plan) => plan
             .groups
             .iter()
@@ -108,6 +108,16 @@ pub fn build(
             .collect(),
         None => HashSet::new(),
     };
+    let decisions_path = state.join("manifests").join("review.decisions.json");
+    if decisions_path.is_file() {
+        let Some(plan) = &plan_opt else {
+            bail!(
+                "{} exists but manifests/dedup.plan.json is missing; run `sift dedup plan` first",
+                decisions_path.display()
+            );
+        };
+        dedup_copies.extend(crate::review::approved_copies(&decisions_path, plan)?);
+    }
     let roots = cat.roots()?;
     let files = cat.dated_media()?;
     progress.set_phase("group", files.len() as u64, "files");

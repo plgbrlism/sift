@@ -122,7 +122,7 @@ Rules:
 - Taxonomy hash is stored with classifications so reruns are traceable.
 - Unknown keys are rejected; `description` is allowed as a note.
 - `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
-- `sift review` renders only `review_only` dedup groups (`similar`) with side-by-side keeper/copy previews. Decisions file format: `{version:1, groups:[{id, kind, keeper, copies, decision:"approve"|"reject"}]}`; save as `<data-dir>/manifests/review.decisions.json`. `sift organize` validates group ids/keeper/copies against the current dedup plan and skips approved copies; stale or malformed decisions fail organize.
+- `sift review` renders only `review_only` dedup groups (`similar`) with side-by-side keeper/copy previews. Decisions file format: `{version:1, groups:[{id, kind, keeper, copies, decision:"approve"|"reject"}]}`; save as `<data-dir>/manifests/review.decisions.json`. `sift dedup apply`, `sift dates`, and `sift organize` validate group ids/keeper/copies against the current dedup plan: apply moves approved copies to staging, dates skip them, organize skips them; stale or malformed decisions fail.
 - `sift run` needs no taxonomy and no model. Semantic commands remain explicit opt-in: `models fetch`, `embed`, `cluster`, `taxonomy init`, `classify`, `organize`; models are local-only. `sift dates` uses only catalog capture dates; run `scan` after upgrading an older catalog to populate `taken_at`/`taken_src`.
 
 ## Resolution Order

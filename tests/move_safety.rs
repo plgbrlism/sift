@@ -304,3 +304,69 @@ fn dedup_dup_moves_to_staging_and_undo_restores() {
     assert_eq!(fs::read(&b).unwrap(), b"same");
     assert!(files(&s.out.join("_staging")).is_empty());
 }
+
+#[test]
+fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
+    let s = Sandbox::new("review");
+    let a = write_dated(&s.root, "IMG_20240808_170000.jpg", b"keeper-data");
+    let b = write_dated(&s.root, "IMG_20240809_170000.jpg", b"copy-data");
+    s.ok(&["scan", &s.root_arg()]);
+    fs::create_dir_all(s.data.join("manifests")).unwrap();
+    // Compute review group id with the same formula as review::group_id.
+    let mut h = blake3::Hasher::new();
+    h.update(b"similar\n");
+    h.update(a.to_string_lossy().as_bytes());
+    h.update(b"\n");
+    h.update(b.to_string_lossy().as_bytes());
+    h.update(b"\n");
+    let id = format!("g-{}", &h.finalize().to_hex()[..12]);
+    let plan = serde_json::json!({
+        "groups": [{
+            "kind": "similar",
+            "hash": "x",
+            "keeper": {"path": a.to_string_lossy(), "size": 11, "mtime_ns": 0},
+            "copies": [{"path": b.to_string_lossy(), "size": 9, "mtime_ns": 0}],
+            "review_only": true
+        }],
+        "files_in_groups": 2,
+        "copies": 1,
+        "bytes_reclaimable": 0,
+        "errors": []
+    });
+    fs::write(
+        s.data.join("manifests").join("dedup.plan.json"),
+        serde_json::to_string(&plan).unwrap(),
+    )
+    .unwrap();
+    let decisions = serde_json::json!({
+        "version": 1,
+        "groups": [{
+            "id": id,
+            "kind": "similar",
+            "keeper": a.to_string_lossy(),
+            "copies": [b.to_string_lossy()],
+            "decision": "approve"
+        }]
+    });
+    fs::write(
+        s.data.join("manifests").join("review.decisions.json"),
+        serde_json::to_string(&decisions).unwrap(),
+    )
+    .unwrap();
+
+    s.ok(&["dates", "--apply"]);
+    assert!(!a.exists(), "keeper should move to dates");
+    assert!(b.exists(), "approved duplicate should be skipped by dates");
+    assert_eq!(files(&s.out).len(), 1);
+    s.ok(&["undo"]);
+    assert!(a.exists());
+
+    s.ok(&["dedup", "apply"]);
+    assert!(a.exists());
+    assert!(!b.exists(), "approved duplicate should move to staging");
+    let staged = files(&s.out.join("_staging"));
+    assert_eq!(staged.len(), 1);
+    assert_eq!(fs::read(&staged[0]).unwrap(), b"copy-data");
+    s.ok(&["undo"]);
+    assert_eq!(fs::read(&b).unwrap(), b"copy-data");
+}

@@ -1,6 +1,7 @@
 #![allow(non_upper_case_globals)]
 use anyhow::Result;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -363,15 +364,26 @@ pub fn apply(
     let roots = cat.roots()?;
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
+    let decisions_path = state.join("manifests").join("review.decisions.json");
+    let approved: HashSet<String> = if decisions_path.is_file() {
+        crate::review::approved_copies(&decisions_path, plan)?
+    } else {
+        HashSet::new()
+    };
 
     let mut hasher = blake3::Hasher::new();
     for group in &plan.groups {
-        if group.review_only {
+        let active: Vec<_> = group
+            .copies
+            .iter()
+            .filter(|c| !group.review_only || approved.contains(&c.path))
+            .collect();
+        if active.is_empty() {
             continue;
         }
         hasher.update(group.kind.as_bytes());
         hasher.update(b"\n");
-        for copy in &group.copies {
+        for copy in active {
             hasher.update(copy.path.as_bytes());
             hasher.update(b"\0");
         }
@@ -385,8 +397,12 @@ pub fn apply(
     let total: u64 = plan
         .groups
         .iter()
-        .filter(|g| !g.review_only)
-        .map(|g| g.copies.len() as u64)
+        .map(|g| {
+            g.copies
+                .iter()
+                .filter(|c| !g.review_only || approved.contains(&c.path))
+                .count() as u64
+        })
         .sum();
     progress.set_phase("staging", total, "files");
     let mut report = ApplyReport::default();
@@ -394,12 +410,17 @@ pub fn apply(
     let mut meta: std::collections::HashMap<String, (String, i64)> =
         std::collections::HashMap::new();
     for group in &plan.groups {
-        if group.review_only {
+        let active_copies: Vec<_> = group
+            .copies
+            .iter()
+            .filter(|c| !group.review_only || approved.contains(&c.path))
+            .collect();
+        if active_copies.is_empty() {
             continue;
         }
         report.groups += 1;
-        report.copies += group.copies.len();
-        for copy in &group.copies {
+        report.copies += active_copies.len();
+        for copy in active_copies {
             progress.inc(1);
             let src = Path::new(&copy.path);
             let Some((root_id, rel)) = locate(&roots, &copy.path) else {

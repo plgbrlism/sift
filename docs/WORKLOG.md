@@ -1036,3 +1036,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 78 unit + 8 integration tests pass.
 - Local Unix CI smoke updated and passing.
+
+---
+
+## 2026-12-25 — CLI finalization batch 5: minimal review-flow cleanup
+
+### Achieved
+- Review decisions now actually affect the default sorter:
+  - `dedup apply` reads `<data-dir>/manifests/review.decisions.json`, validates against plan, and moves approved review-only copies to staging with same move engine.
+  - `dates` reads decisions, validates, and skips approved copies (same as removable dedup copies).
+  - Stale/malformed decisions fail loudly.
+- Review thumbnails use a bounded 2-thread rayon pool to limit memory on ~1.1k review groups.
+- Review page copy updated: apply moves approved copies to staging; dates skips them; hint says run `sift dedup apply` or `sift dates --apply`.
+- Added integration test: approved review copy skipped by dates, staged + undo-restored by dedup apply.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 78 unit + 9 integration tests pass.

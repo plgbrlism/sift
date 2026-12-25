@@ -163,7 +163,7 @@ fn template() -> &'static str {
   <span class="muted">__DECISIONS_HINT__</span>
 </header>
 <main>
-  <div class="note">Side-by-side previews of review-only matches. Approve a match to mark the listed copies as duplicates (organize will skip them); reject to keep them as separate items. Decisions are stored in your browser until you download <code>review.decisions.json</code>; save it to the path above, then run <code>sift organize</code> again.</div>
+  <div class="note">Side-by-side previews of review-only matches. Approve a match to mark the listed copies as duplicates (dedup apply moves them to staging; dates sort skips them); reject to keep them as separate items. Decisions are stored in your browser until you download <code>review.decisions.json</code>; save it to the path above, then run <code>sift organize</code> again.</div>
   __CARDS__
   <div class="empty" id="empty" style="display:none">No review-only matches in the dedup plan.</div>
 </main>
@@ -293,14 +293,20 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
         }
     }
     progress.set_phase("previews", unique_paths.len() as u64, "images");
-    let thumbs: Vec<(String, Option<String>)> = unique_paths
-        .par_iter()
-        .map(|p| {
-            let res = ensure_thumb(Path::new(p), &thumbs_dir);
-            progress.inc(1);
-            (p.clone(), res)
-        })
-        .collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .context("thumbnail pool")?;
+    let thumbs: Vec<(String, Option<String>)> = pool.install(|| {
+        unique_paths
+            .par_iter()
+            .map(|p| {
+                let res = ensure_thumb(Path::new(p), &thumbs_dir);
+                progress.inc(1);
+                (p.clone(), res)
+            })
+            .collect()
+    });
     let thumb_map: HashMap<String, Option<String>> = thumbs.into_iter().collect();
     let mut thumbs_ok = 0usize;
     let mut thumbs_missing = 0usize;
@@ -359,7 +365,7 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
         .to_string();
     let decisions_path = opts.state.join("manifests").join("review.decisions.json");
     let hint = format!(
-        "Save decisions as {} then run <code>sift organize</code>",
+        "Save decisions as {} then run <code>sift dedup apply</code> (or <code>sift dates --apply</code>)",
         esc(&decisions_path.to_string_lossy())
     );
     let html = template()

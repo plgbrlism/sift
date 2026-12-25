@@ -137,8 +137,8 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 | Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored`. macOS stores a hidden sidecar recording the original path for exact rollback |
 
 ## Review and Audit
-- `sift review` reads `<data-dir>/manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<data-dir>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/`. Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<data-dir>/manifests/review.decisions.json`.
-- `sift organize` validates approved decisions against the current plan (group id = blake3 of kind + keeper + copies) and adds approved copies to its skip set.
+- `sift review` reads `<data-dir>/manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<data-dir>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/` (2-thread pool). Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<data-dir>/manifests/review.decisions.json`.
+- `sift dedup apply` moves approved copies to staging; `sift dates` skips approved copies; `sift organize` validates approved decisions against the current plan (group id = blake3 of kind + keeper + copies) and adds approved copies to its skip set. Stale/malformed decisions fail loudly.
 - `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, date bucket, clean/undo) and summarizes other manifests.
 
 ## Module Boundaries and Code Reuse
