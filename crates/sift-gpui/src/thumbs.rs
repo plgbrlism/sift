@@ -218,8 +218,10 @@ mod tests {
         assert!(large.is_file());
         assert_eq!(store.dimensions(&src), Some((32, 32)));
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut completed = 0;
         let completed = loop {
-            if store.take_completed() >= 2 {
+            completed += store.take_completed();
+            if completed >= 2 {
                 break true;
             }
             if Instant::now() >= deadline {
