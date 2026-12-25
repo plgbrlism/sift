@@ -1179,3 +1179,27 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Local stable toolchain updated to Rust 1.101.0 (same as CI stable) because `gpui-macros 0.3.0` uses `str::trim_prefix_suffix` stabilized there.
 - Root workspace `cargo test --locked` / clippy / release build now also compile `sift-gpui` on Linux (heavy first build; release build 7m14s locally); macOS/Windows compile only the stub.
 - CI Linux build deps extended with `libwayland-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libvulkan-dev`, `libfontconfig1-dev`, `libfreetype-dev` for GPUI; fontconfig dev headers were required by `yeslogic-fontconfig-sys`.
+
+---
+
+## 2026-12-25 - Phase 9: core service API, events/cancel, history, clap removal
+
+### Achieved
+- Added `crates/sift-core/src/service.rs`:
+  - `CoreConfig` (data/cache/out dirs, roots, optional catalog/model dir, jobs) with catalog/model/frames path helpers.
+  - `Engine::open` acquires data-dir lock, opens catalog, runs startup reconcile and journal JSONL repair; holds lock for session. `recovery()` exposes reconcile summary; `config()` accessor.
+  - Service methods: `scan`, `plan_dedup`, `apply_dedup`, `plan_dates`/`apply_dates`/`dates`, `review`, `clean`, `undo`, `run`, `audit`, `eval`, `doctor`, `history`, `taxonomy_init`; semantic wrappers `models_fetch`, `embed`, `cluster`, `classify`, `organize`. Methods write manifests atomically and return reports.
+  - `Engine::history` returns `HistoryEntry` rows from SQLite journal (`Catalog::journal_history`), newest first.
+- Progress/cancel:
+  - `CancelToken { new, cancel, is_cancelled }` and `ProgressEvent { op_id, phase, done, total, unit, message }`.
+  - `Progress::events` is event-only service mode (no stderr, no progress file, no TTY read); `new_with_cancel` for CLI/tests; `op_id`, `is_cancelled`, `check_cancel`; events emitted on phase/updates/finish.
+  - Cancellation checks added in scan walk/dates/hash, dedup plan stages, dates/timeline, mover batches, apply, undo batches/loop, review thumbnails, clean loop, run start, semantic entry points; new `ErrorCode::Cancelled` (`operation cancelled`).
+- Clap removed from `sift-core` dependency; CLI defines `CliProgressMode`, `CliGranularity`, `CliAuditFormat` ValueEnum wrappers converting to core enums.
+- CLI `main.rs` refactored to thin `Engine` consumer for scan, dedup plan/apply, dates, run, review, clean, undo, audit, eval, doctor, taxonomy, models fetch, classify, organize, cluster, embed; status remains read-only lock-aware path.
+- Docs updated: 02 architecture service layer/typed errors, 03 lock/service note, 07 CLI/service contract, 12 phase 9 complete/service prerequisite, WORKLOG.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` default and `--features semantic`: clean.
+- `cargo test --locked`: 80 core + 12 CLI integration + 4 GPUI tests pass; `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
+- New service tests: engine lock/release; scan/dates/undo flow with progress events + history; cancelled scan returns `cancelled`; progress event-only no progress.json and stable op_id; cancel token classification.
+- CLI smoke: `--help`, `dates --help`, `audit --help` parse CLI wrapper enums; integration tests cover scan/apply/undo/crash recovery through Engine path.

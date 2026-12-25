@@ -45,12 +45,19 @@ struct Entry {
     identity: Option<String>,
 }
 
-fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<ScanError>) {
+fn walk_roots(
+    roots: &[PathBuf],
+    out: Option<&Path>,
+    progress: &Progress,
+) -> (Vec<Entry>, usize, Vec<ScanError>) {
     let mut entries = Vec::new();
     let mut skipped = 0usize;
     let mut errors = Vec::new();
     let out_canon = out.map(fsutil::resolve_existing);
     for root in roots {
+        if progress.is_cancelled() {
+            break;
+        }
         if !root.is_dir() {
             errors.push(ScanError {
                 path: root.display().to_string(),
@@ -74,6 +81,9 @@ fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<
             None => Box::new(WalkDir::new(&scan_root).follow_links(false).into_iter()),
         };
         for item in iter {
+            if progress.is_cancelled() {
+                break;
+            }
             let entry = match item {
                 Ok(e) => e,
                 Err(e) => {
@@ -210,9 +220,11 @@ fn scan_impl(
     _jobs: Option<usize>,
     progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
+    progress.check_cancel()?;
     cat.add_roots(roots)?;
     progress.set_phase("walk", 0, "files");
-    let (entries, skipped, mut errors) = walk_roots(roots, out);
+    let (entries, skipped, mut errors) = walk_roots(roots, out, progress);
+    progress.check_cancel()?;
     let cached = cat.cached_files()?;
     let mut report = ScanReport {
         roots: roots.iter().map(|r| r.display().to_string()).collect(),
@@ -242,15 +254,22 @@ fn scan_impl(
         }
     }
     if !need_dates.is_empty() {
+        progress.check_cancel()?;
         progress.set_phase("dates", need_dates.len() as u64, "files");
         let extracted: Vec<(usize, (Option<String>, &'static str))> = need_dates
             .par_iter()
             .map(|&i| {
                 let e = &entries[i];
+                let out = if progress.is_cancelled() {
+                    (None, "")
+                } else {
+                    crate::dates::extract(Path::new(&e.path), e.kind)
+                };
                 progress.inc(1);
-                (i, crate::dates::extract(Path::new(&e.path), e.kind))
+                (i, out)
             })
             .collect();
+        progress.check_cancel()?;
         for (i, (date, src)) in extracted {
             report.dated += usize::from(date.is_some());
             dates[i] = (
@@ -306,16 +325,22 @@ fn scan_impl(
         to_hash.push(i);
     }
 
+    progress.check_cancel()?;
     progress.set_phase("hash", to_hash.len() as u64, "files");
     let results: Vec<(usize, Result<String, String>)> = to_hash
         .par_iter()
         .map(|&i| {
             let e = &entries[i];
-            let res = hash_file(Path::new(&e.path)).map_err(|err| err.to_string());
+            let res = if progress.is_cancelled() {
+                Err("operation cancelled".to_string())
+            } else {
+                hash_file(Path::new(&e.path)).map_err(|err| err.to_string())
+            };
             progress.inc(1);
             (i, res)
         })
         .collect();
+    progress.check_cancel()?;
 
     for (i, res) in results {
         match res {
@@ -392,6 +417,7 @@ fn scan_impl(
             )?;
         }
     }
+    progress.check_cancel()?;
     cat.upsert_files(&new_files)?;
     report.unique_hashes = cat.stats()?.unique_hashes as usize;
     Ok((report, errors))

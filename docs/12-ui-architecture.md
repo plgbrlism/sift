@@ -25,15 +25,14 @@ Invariants:
 - No cloud/network in normal operation; no semantic model in Android v1.
 - Typed error codes and versioned plan/report schemas are the UI contract.
 
-## 2. Core Service API Prerequisite
+## 2. Core Service API Prerequisite (Phase 9 completed)
 
-Before either UI, add a `sift-core` service layer:
-- `CoreConfig { data_dir, cache_dir, out_dir, roots, backend }`
-- Typed requests/reports: scan, plan dedup, plan dates, review, apply, undo, history.
-- `ProgressEvent { op_id, phase, done, total, unit, message }` callback/channel and `CancelToken`.
-- No stdout/stderr/env reads or clap in the service path. Move `ValueEnum` derives out of core.
-- Expose operation history from the SQLite journal for UI history screens.
-- Keep CLI as a thin consumer of this API so desktop CLI, GPUI, and Compose share behavior.
+Completed in Phase 9 (2026-12-25):
+- `sift-core::service::{CoreConfig, Engine}` owns data-dir lock + opened catalog and runs reconcile/JSONL repair in `open`.
+- Typed requests/reports: scan, plan dedup, plan dates, review, apply, undo, history (`Engine::history`), dates/clean/run/audit/eval/doctor, semantic wrappers.
+- `ProgressEvent { op_id, phase, done, total, unit, message }` via `Progress::events` callback; `CancelToken`; cancellation checked across scan, dedup, dates, moves, undo, review, clean, and semantic entry points; `ErrorCode::Cancelled`.
+- No clap in `sift-core`; CLI owns `ValueEnum` wrappers and formats/prints reports. CLI commands now call `Engine`; status remains read-only when lock busy.
+- Operation history from SQLite journal is exposed (`Engine::history` -> `HistoryEntry`).
 
 Undo batching (completed in batch 8) is part of this prerequisite: 11k undo dropped from 447.7 s to
 127.0 s by batching 256 entries, verifying each source hash once, syncing parent dirs per batch, and
@@ -85,15 +84,15 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 ## 5. Roadmap After CLI Finalization
 
 - Phase 8 (completed): undo batching + safety tests; 11k undo 127 s.
-- Phase 9: core service API (progress events, cancellation, history, typed errors) + move clap types to CLI.
-- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 gallery spike done (2026-12-25); real screens need core service API next.
+- Phase 9 (completed): core service API (`service::{CoreConfig, Engine}`), progress events, cancellation, history, typed errors, clap removed from core; CLI migrated to thin consumer.
+- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 gallery spike done (2026-12-25); core service API complete, wire real screens next.
 - Phase 11: Android MediaStore/SAF storage adapter + FFI bridge + instrumentation.
 - Phase 12: Compose MVP + signed APK/AAB + device gate.
 - Phase 13: release industrialization (CI Linux/macOS/Windows/Android, signed desktop/Android, 1M benchmark, pilots).
 
 ## 6. Open Questions for Review
 
-1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland Material Design 2 spike first; core service API before real mutating UI.
+1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland Material Design 2 spike first; core service API completed; wire real mutating UI next.
 2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
 3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
 4. Keep semantic UI out of GPUI v1 too?

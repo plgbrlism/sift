@@ -151,11 +151,12 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, date bucket, clean/undo) and summarizes other manifests.
 
 ## Workspace Layout
-- `crates/sift-core`: library engine (`catalog`, `scan`, `dates`, `dedup`, `mover`, `timeline`, `apply`, `clean`, `review`, `audit`, `undo`, `doctor`, `run`, typed `error`). Default features: none.
+- `crates/sift-core`: library engine (`catalog`, `scan`, `dates`, `dedup`, `mover`, `timeline`, `apply`, `clean`, `review`, `audit`, `undo`, `doctor`, `run`, `service::Engine`, typed `error`, `progress` events/cancel). Default features: none; no clap/stdout/env configuration reads in service path.
 - `crates/sift-cli`: thin clap CLI binary `sift`; depends on `sift-core`, owns flags, env, formatting, JSON envelopes, progress display.
 - `crates/sift-gpui`: experimental Linux Wayland gallery spike using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`) with Material Design 2 tokens; virtualized 10k image grid and bounded image cache. Other targets compile a stub.
 - Cargo feature `semantic` (default off): adds `models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize` and optional `hf-hub`/`open_clip_inference`/`usearch` dependencies. Android target builds without it.
-- Typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; CLI JSON envelope errors include `code` alongside path/stage/message; move/timeline errors serialize `code`.
+- Typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; CLI JSON envelope errors include `code` alongside path/stage/message; move/timeline errors serialize `code`; cancelled operations classify as `cancelled`, lock contention as `catalog_busy`.
+- Service layer (`sift_core::service`): `CoreConfig` (data/cache/out dirs, roots, optional catalog/model dir, jobs) and `Engine` (owns data-dir lock plus opened catalog, runs startup reconcile and JSONL repair in `open`). Methods: `scan`, `plan_dedup`, `plan_dates`, `apply_dedup`, `dates`/`apply_dates`, `review`, `clean`, `undo`, `run`, `audit`, `eval`, `doctor`, `history`, `taxonomy_init`, and semantic wrappers (`models_fetch`, `embed`, `cluster`, `classify`, `organize`). CLI commands are thin consumers of `Engine`; `status` remains a read-only path that may run while a job is active. Service progress uses `Progress::events` (no stderr, no progress file) with `ProgressEvent { op_id, phase, done, total, unit, message }` and `CancelToken`; no clap derives remain in core (CLI owns `ValueEnum` wrappers).
 
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from upstream references (see `06-references.md`).

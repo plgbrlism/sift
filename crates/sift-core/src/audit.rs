@@ -1,5 +1,4 @@
 use anyhow::Result;
-use clap::ValueEnum;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -9,7 +8,7 @@ use crate::catalog::Catalog;
 use crate::dedup::Plan;
 use crate::fsutil;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuditFormat {
     Csv,
     Html,

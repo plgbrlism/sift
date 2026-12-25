@@ -26,6 +26,21 @@ pub struct JournalEntry {
     pub status: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HistoryEntry {
+    pub id: i64,
+    pub ts: String,
+    pub ts_epoch: i64,
+    pub op_id: String,
+    pub op: String,
+    pub kind: String,
+    pub src: String,
+    pub dst: String,
+    pub hash: String,
+    pub meta: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct JournalRecord {
     pub ts_epoch: i64,
@@ -453,6 +468,36 @@ impl Catalog {
             params![dst, meta, kind, status, id],
         )?;
         Ok(())
+    }
+
+    /// Operation history for UI/service consumers, newest first.
+    pub fn journal_history(&self) -> Result<Vec<HistoryEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, ts, ts_epoch, op_id, op, COALESCE(kind, ''),
+                    COALESCE(src, ''), COALESCE(dst, ''), COALESCE(hash, ''),
+                    COALESCE(meta, ''), status
+             FROM journal ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(HistoryEntry {
+                id: r.get(0)?,
+                ts: r.get(1)?,
+                ts_epoch: r.get(2)?,
+                op_id: r.get(3)?,
+                op: r.get(4)?,
+                kind: r.get(5)?,
+                src: r.get(6)?,
+                dst: r.get(7)?,
+                hash: r.get(8)?,
+                meta: r.get(9)?,
+                status: r.get(10)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     /// Finished journal rows ordered oldest first for rebuilding journal.jsonl.

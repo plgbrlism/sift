@@ -14,7 +14,7 @@ use crate::fsutil;
 use crate::mover::{self, MoveError, MoveRequest};
 use crate::progress::Progress;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Granularity {
     Year,
     Month,
@@ -97,6 +97,7 @@ pub fn build(
     progress: &Progress,
 ) -> Result<TimelineReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let plan_opt: Option<Plan> =
         match fs::read_to_string(state.join("manifests").join("dedup.plan.json")) {
             Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
@@ -130,6 +131,7 @@ pub fn build(
     let mut sources: BTreeMap<String, usize> = BTreeMap::new();
     let mut buckets: BTreeMap<String, Vec<TimelineItem>> = BTreeMap::new();
     for file in files {
+        progress.check_cancel()?;
         progress.inc(1);
         if dedup_copies.contains(&file.path) {
             skipped_dedup += 1;
@@ -288,6 +290,7 @@ pub fn build(
     }
 
     if apply && !requests.is_empty() {
+        progress.check_cancel()?;
         let move_report = mover::execute_moves(cat, state, &requests, progress)?;
         report.placed = move_report.moved;
         report.copied = move_report.items.iter().filter(|i| i.via == "copy").count();

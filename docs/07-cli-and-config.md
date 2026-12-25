@@ -56,6 +56,7 @@ sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default;
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
 - Long commands are resumable; re-run skips cached work.
 - JSON payloads are deterministic (sorted keys/order where applicable).
+- Core service API: `sift_core::service::{CoreConfig, Engine}` owns the data-dir lock and catalog; CLI commands are thin consumers. `Progress::events` emits typed progress events to callbacks without stderr/progress files; `CancelToken` cancels operations (error code `cancelled`). `Engine::history` exposes SQLite journal rows for UI history. `clap` is a CLI-only dependency; core types use CLI wrapper enums for `--progress`, `--granularity`, and `--format`.
 
 ## JSON Envelope
 All `--json` command output uses one top-level object:

@@ -62,6 +62,7 @@ pub fn organize(
     progress: &Progress,
 ) -> Result<OrganizeReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let tax = taxonomy::load(&opts.taxonomy)?;
     let classifications = cat.load_classifications(&tax.hash, &opts.model)?;
     if classifications.is_empty() {

@@ -214,9 +214,11 @@ fn execute_moves_inner(
     progress: &Progress,
     failpoint: Option<&str>,
 ) -> Result<MoveReport> {
+    progress.check_cancel()?;
     progress.set_phase("move", requests.len() as u64, "files");
     let mut report = MoveReport::default();
     for chunk in requests.chunks(MOVE_BATCH) {
+        progress.check_cancel()?;
         let mut pending: Vec<&MoveRequest> = Vec::new();
         for req in chunk {
             match fs::symlink_metadata(&req.src) {
@@ -361,6 +363,7 @@ fn execute_moves_inner(
                 status,
             )?;
         }
+        progress.check_cancel()?;
     }
     Ok(report)
 }

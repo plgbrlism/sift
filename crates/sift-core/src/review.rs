@@ -274,6 +274,7 @@ pub fn approved_copies(path: &Path, plan: &Plan) -> Result<HashSet<String>> {
 /// Build the static review page and preview thumbnails for review-only groups.
 pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let text = fs::read_to_string(&opts.plan)
         .with_context(|| format!("read plan {}", opts.plan.display()))?;
     let plan: Plan = serde_json::from_str(&text)
@@ -301,12 +302,17 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
         unique_paths
             .par_iter()
             .map(|p| {
-                let res = ensure_thumb(Path::new(p), &thumbs_dir);
+                let res = if progress.is_cancelled() {
+                    None
+                } else {
+                    ensure_thumb(Path::new(p), &thumbs_dir)
+                };
                 progress.inc(1);
                 (p.clone(), res)
             })
             .collect()
     });
+    progress.check_cancel()?;
     let thumb_map: HashMap<String, Option<String>> = thumbs.into_iter().collect();
     let mut thumbs_ok = 0usize;
     let mut thumbs_missing = 0usize;

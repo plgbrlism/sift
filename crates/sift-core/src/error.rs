@@ -11,6 +11,7 @@ pub enum ErrorCode {
     DiskFull,
     Permission,
     CatalogBusy,
+    Cancelled,
     Io,
     #[default]
     Internal,
@@ -31,6 +32,8 @@ impl ErrorCode {
             ErrorCode::Permission
         } else if m.contains("catalog busy") || m.contains("locked by another") {
             ErrorCode::CatalogBusy
+        } else if m.contains("cancelled") || m.contains("canceled") {
+            ErrorCode::Cancelled
         } else if m.contains("not a regular file") || m.contains("same path") {
             ErrorCode::InvalidInput
         } else if m.contains("os error") || m.contains("io error") {
@@ -90,6 +93,10 @@ mod tests {
         assert_eq!(
             ErrorCode::classify("catalog busy: another sift process"),
             ErrorCode::CatalogBusy
+        );
+        assert_eq!(
+            ErrorCode::classify("operation cancelled"),
+            ErrorCode::Cancelled
         );
         assert_eq!(
             ErrorCode::classify("something unexpected"),

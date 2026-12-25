@@ -14,7 +14,6 @@ semantic = ["dep:hf-hub", "dep:open_clip_inference", "dep:usearch"]
 [dependencies]
 anyhow.workspace = true
 blake3.workspace = true
-clap.workspace = true
 half.workspace = true
 image.workspace = true
 indicatif.workspace = true

@@ -476,6 +476,7 @@ pub fn apply(
     state: &Path,
     progress: &Progress,
 ) -> Result<ApplyReport> {
+    progress.check_cancel()?;
     let roots = cat.roots()?;
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
@@ -525,6 +526,7 @@ pub fn apply(
     let mut meta: std::collections::HashMap<String, (String, i64)> =
         std::collections::HashMap::new();
     for group in &plan.groups {
+        progress.check_cancel()?;
         let active_copies: Vec<_> = group
             .copies
             .iter()

@@ -53,6 +53,7 @@ fn undo_move_entries(
     report: &mut UndoReport,
 ) -> Result<()> {
     for chunk in entries.chunks(UNDO_BATCH) {
+        progress.check_cancel()?;
         struct Candidate<'a> {
             entry: &'a JournalEntry,
             dst: PathBuf,
@@ -231,6 +232,7 @@ pub fn undo(
     progress: &Progress,
 ) -> Result<UndoReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let out_canon = fsutil::resolve_existing(out);
     let entries = cat.journal_entries()?;
     let total: u64 = entries
@@ -252,6 +254,7 @@ pub fn undo(
         .collect();
     undo_move_entries(cat, &out_canon, state, &move_entries, progress, &mut report)?;
     for entry in entries {
+        progress.check_cancel()?;
         if entry.op.starts_with("move:") {
             continue;
         }

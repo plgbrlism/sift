@@ -7331,7 +7331,6 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
- "clap",
  "half",
  "hf-hub",
  "image",

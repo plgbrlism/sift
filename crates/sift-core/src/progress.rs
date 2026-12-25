@@ -1,17 +1,60 @@
-use clap::ValueEnum;
+use anyhow::{Result, bail};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use serde::Serialize;
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressMode {
     Auto,
     Always,
     Never,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProgressEvent {
+    pub op_id: String,
+    pub phase: String,
+    pub done: u64,
+    pub total: u64,
+    pub unit: String,
+    pub message: String,
+}
+
+pub type ProgressEventHandler = Arc<dyn Fn(ProgressEvent) + Send + Sync + 'static>;
+
+static PROGRESS_OP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn next_op_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = PROGRESS_OP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}-{}", std::process::id(), nanos, seq)
 }
 
 #[derive(Debug, Serialize)]
@@ -46,11 +89,14 @@ struct State {
 
 struct Inner {
     command: String,
+    op_id: String,
     out: PathBuf,
     enabled: bool,
     bar: Option<ProgressBar>,
     plain: bool,
     started: Instant,
+    cancel: CancelToken,
+    events: Option<ProgressEventHandler>,
     state: Mutex<State>,
 }
 
@@ -93,33 +139,53 @@ fn bar_style() -> ProgressStyle {
 impl Progress {
     #[cfg(test)]
     pub fn noop() -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                command: String::new(),
-                out: PathBuf::new(),
-                enabled: false,
-                bar: None,
-                plain: false,
-                started: Instant::now(),
-                state: Mutex::new(State {
-                    phase: String::new(),
-                    done: 0,
-                    total: 0,
-                    unit: "items".into(),
-                    frames: 0,
-                    failed: 0,
-                    last_write: Instant::now(),
-                    last_plain: Instant::now(),
-                    last_msg: Instant::now(),
-                    last_bar_pos: 0,
-                }),
-            }),
-        }
+        Self::build(
+            "noop",
+            Path::new(""),
+            ProgressMode::Never,
+            CancelToken::new(),
+            None,
+        )
     }
 
     pub fn new(command: &str, state_dir: &Path, mode: ProgressMode) -> Self {
+        Self::build(command, state_dir, mode, CancelToken::new(), None)
+    }
+
+    pub fn new_with_cancel(
+        command: &str,
+        state_dir: &Path,
+        mode: ProgressMode,
+        cancel: CancelToken,
+    ) -> Self {
+        Self::build(command, state_dir, mode, cancel, None)
+    }
+
+    /// Event-only progress for service/GUI callers: no stderr, no progress file.
+    pub fn events(
+        command: &str,
+        state_dir: &Path,
+        cancel: CancelToken,
+        handler: impl Fn(ProgressEvent) + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(
+            command,
+            state_dir,
+            ProgressMode::Never,
+            cancel,
+            Some(Arc::new(handler)),
+        )
+    }
+
+    fn build(
+        command: &str,
+        state_dir: &Path,
+        mode: ProgressMode,
+        cancel: CancelToken,
+        events: Option<ProgressEventHandler>,
+    ) -> Self {
         let enabled = mode != ProgressMode::Never;
-        let tty = std::io::stderr().is_terminal();
+        let tty = enabled && std::io::stderr().is_terminal();
         let show_bar = enabled && matches!(mode, ProgressMode::Auto | ProgressMode::Always) && tty;
         let plain = enabled && !show_bar;
         let bar = if show_bar {
@@ -129,14 +195,18 @@ impl Progress {
         } else {
             None
         };
+        let initial = Instant::now();
         Self {
             inner: Arc::new(Inner {
                 command: command.to_string(),
+                op_id: next_op_id(),
                 out: state_dir.to_path_buf(),
                 enabled,
                 bar,
                 plain,
-                started: Instant::now(),
+                started: initial,
+                cancel,
+                events,
                 state: Mutex::new(State {
                     phase: "start".into(),
                     done: 0,
@@ -144,18 +214,50 @@ impl Progress {
                     unit: "items".into(),
                     frames: 0,
                     failed: 0,
-                    last_write: Instant::now()
+                    last_write: initial
                         .checked_sub(Duration::from_secs(10))
-                        .unwrap_or_else(Instant::now),
-                    last_plain: Instant::now()
+                        .unwrap_or(initial),
+                    last_plain: initial
                         .checked_sub(Duration::from_secs(10))
-                        .unwrap_or_else(Instant::now),
-                    last_msg: Instant::now()
+                        .unwrap_or(initial),
+                    last_msg: initial
                         .checked_sub(Duration::from_secs(10))
-                        .unwrap_or_else(Instant::now),
+                        .unwrap_or(initial),
                     last_bar_pos: 0,
                 }),
             }),
+        }
+    }
+
+    pub fn op_id(&self) -> &str {
+        &self.inner.op_id
+    }
+
+    pub fn cancel_token(&self) -> CancelToken {
+        self.inner.cancel.clone()
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancel.is_cancelled()
+    }
+
+    pub fn check_cancel(&self) -> Result<()> {
+        if self.is_cancelled() {
+            bail!("operation cancelled");
+        }
+        Ok(())
+    }
+
+    fn emit(&self, snapshot: &StateSnapshot) {
+        if let Some(handler) = &self.inner.events {
+            handler(ProgressEvent {
+                op_id: self.inner.op_id.clone(),
+                phase: snapshot.phase.clone(),
+                done: snapshot.done,
+                total: snapshot.total,
+                unit: snapshot.unit.clone(),
+                message: Self::message(snapshot),
+            });
         }
     }
 
@@ -234,9 +336,6 @@ impl Progress {
     }
 
     pub fn set_phase(&self, phase: &str, total: u64, unit: &str) {
-        if !self.inner.enabled {
-            return;
-        }
         let path = progress_path(&self.inner.out);
         let snapshot = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -261,7 +360,10 @@ impl Progress {
             bar.set_position(0);
             bar.set_message(Self::message(&snapshot));
         }
-        self.write_state(&snapshot, &path);
+        if self.inner.enabled {
+            self.write_state(&snapshot, &path);
+        }
+        self.emit(&snapshot);
     }
 
     fn refresh_bar(&self, st: &mut State, snapshot: &StateSnapshot) {
@@ -285,25 +387,27 @@ impl Progress {
     }
 
     fn update(&self, f: impl FnOnce(&mut State)) {
-        if !self.inner.enabled {
-            return;
-        }
         let path = progress_path(&self.inner.out);
-        let snapshot = {
+        let (snapshot, force) = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             f(&mut st);
             let snap = self.snapshot(&st);
-            self.refresh_bar(&mut st, &snap);
-            Self::maybe_plain(&mut st, &snap, self.inner.plain);
-            let force = st.last_write.elapsed() >= Duration::from_secs(2);
-            if force {
-                st.last_write = Instant::now();
+            if self.inner.enabled {
+                self.refresh_bar(&mut st, &snap);
+                Self::maybe_plain(&mut st, &snap, self.inner.plain);
+                let force = st.last_write.elapsed() >= Duration::from_secs(2);
+                if force {
+                    st.last_write = Instant::now();
+                }
+                (snap, force)
+            } else {
+                (snap, false)
             }
-            Some((snap, force))
         };
-        if let Some((snap, true)) = snapshot {
-            self.write_state(&snap, &path);
+        if force {
+            self.write_state(&snapshot, &path);
         }
+        self.emit(&snapshot);
     }
 
     pub fn inc(&self, n: u64) {
@@ -319,13 +423,19 @@ impl Progress {
     }
 
     pub fn finish(&self) {
-        if !self.inner.enabled {
-            return;
+        if self.inner.enabled {
+            if let Some(bar) = &self.inner.bar {
+                bar.finish_and_clear();
+            }
+            let _ = fs::remove_file(progress_path(&self.inner.out));
         }
-        if let Some(bar) = &self.inner.bar {
-            bar.finish_and_clear();
+        if self.inner.events.is_some() {
+            let snapshot = {
+                let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                self.snapshot(&st)
+            };
+            self.emit(&snapshot);
         }
-        let _ = fs::remove_file(progress_path(&self.inner.out));
     }
 }
 
@@ -401,6 +511,48 @@ mod tests {
         p.finish();
         assert!(read_state(&dir).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn events_emit_without_progress_file_and_keep_op_id() {
+        let dir = test_dir("events");
+        let cancel = CancelToken::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let p = Progress::events("scan", &dir, cancel, move |event| {
+            sink.lock().unwrap().push(event);
+        });
+        p.set_phase("hash", 2, "files");
+        p.inc(1);
+        p.inc(1);
+        p.finish();
+        assert!(
+            read_state(&dir).is_none(),
+            "event service must not write state"
+        );
+        let events = seen.lock().unwrap();
+        assert!(events.len() >= 4);
+        let op_id = events[0].op_id.clone();
+        assert!(!op_id.is_empty());
+        assert!(events.iter().all(|e| e.op_id == op_id));
+        assert_eq!(events[0].phase, "hash");
+        assert_eq!(events[0].total, 2);
+        assert_eq!(events[0].unit, "files");
+        assert_eq!(events.last().unwrap().done, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancel_token_stops_check_cancel_with_typed_message() {
+        let dir = test_dir("cancel");
+        let cancel = CancelToken::new();
+        let p = Progress::events("scan", &dir, cancel.clone(), |_| {});
+        assert!(p.check_cancel().is_ok());
+        cancel.cancel();
+        assert!(p.is_cancelled());
+        let err = p.check_cancel().unwrap_err().to_string();
+        assert!(err.contains("cancelled"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

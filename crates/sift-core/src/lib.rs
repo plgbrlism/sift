@@ -18,6 +18,7 @@ pub mod progress;
 pub mod review;
 pub mod run;
 pub mod scan;
+pub mod service;
 pub mod signature;
 pub mod taxonomy;
 pub mod timeline;

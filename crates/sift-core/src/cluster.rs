@@ -229,6 +229,7 @@ pub fn cluster(
     opts: &ClusterOptions,
     progress: &Progress,
 ) -> Result<ClusterReport> {
+    progress.check_cancel()?;
     if opts.k == 0 {
         anyhow::bail!("--k must be > 0");
     }

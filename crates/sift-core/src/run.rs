@@ -47,6 +47,7 @@ pub struct RunOptions {
 /// One-command workflow: scan -> dedup plan -> month date sort (dry-run unless apply).
 pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<RunReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     if opts.roots.is_empty() {
         bail!("run needs at least one scan root");
     }

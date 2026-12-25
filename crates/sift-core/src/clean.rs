@@ -72,6 +72,7 @@ fn catalog_hash(cat: &Catalog, path: &str) -> Result<String> {
 /// unless `opts.apply`. Originals selected as keepers are never touched.
 pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Result<CleanReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let text = fs::read_to_string(&opts.plan)
         .with_context(|| format!("read plan {}", opts.plan.display()))?;
     let plan: Plan = serde_json::from_str(&text)
@@ -110,6 +111,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
         report.groups += 1;
         let keeper = Path::new(&group.keeper.path);
         for copy in &group.copies {
+            progress.check_cancel()?;
             progress.inc(1);
             let src = Path::new(&copy.path);
             if !seen.insert(copy.path.clone()) {

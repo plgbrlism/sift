@@ -201,6 +201,7 @@ fn decode_item(
 }
 
 pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Result<EmbedReport> {
+    progress.check_cancel()?;
     if opts.batch_size == 0 {
         anyhow::bail!("--batch-size must be > 0");
     }

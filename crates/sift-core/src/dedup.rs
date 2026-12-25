@@ -651,6 +651,7 @@ pub fn plan(
     frames_dir: &Path,
     progress: &Progress,
 ) -> Result<Plan> {
+    progress.check_cancel()?;
     let known = ["exact", "creation", "resized", "similar", "video"];
     let mut wanted: Vec<String> = Vec::new();
     for k in kinds {
@@ -701,6 +702,7 @@ pub fn plan(
     } else {
         (HashMap::new(), Vec::new())
     };
+    progress.check_cancel()?;
     errors.extend(sig_errors);
 
     let reps = if need_sigs {
@@ -722,6 +724,7 @@ pub fn plan(
         let video_rows = cat.video_rows()?;
         let (video_sigs, video_errors) =
             ensure_video_signatures(cat, &video_rows, frames_dir, progress)?;
+        progress.check_cancel()?;
         errors.extend(video_errors);
         video_groups(&video_rows, &video_sigs, &exact)
     } else {

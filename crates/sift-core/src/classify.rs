@@ -298,6 +298,7 @@ pub fn classify(
     progress: &Progress,
 ) -> Result<ClassifyReport> {
     let start = Instant::now();
+    progress.check_cancel()?;
     let tax = taxonomy::load(&opts.taxonomy)?;
     let dir = ensure_model(&opts.model_dir, &opts.model)?;
     let scales_path = dir.join("model_config.json");
