@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 usage: install.sh [--prefix DIR]
-  --prefix DIR   install root (default: /usr/local if writable, else ~/.local)
+  --prefix DIR   install root (default: /usr/local)
   PREFIX=DIR also accepted
 EOF
 }
@@ -39,11 +39,7 @@ cd "$repo"
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo not found; install Rust from https://rustup.rs" >&2; exit 1; }
 
 if [ -z "$prefix" ]; then
-    if [ -w /usr/local/bin ] 2>/dev/null || [ "$(id -u)" = 0 ]; then
-        prefix="/usr/local"
-    else
-        prefix="$HOME/.local"
-    fi
+    prefix="/usr/local"
 fi
 
 if [ "$(id -u)" = 0 ]; then

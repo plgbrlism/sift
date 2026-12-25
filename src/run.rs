@@ -1,29 +1,19 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::catalog::Catalog;
-use crate::classify::{self, ClassifyOptions};
-use crate::cluster::{self, ClusterOptions};
 use crate::dedup;
-use crate::embed::{self, EmbedOptions};
 use crate::fsutil;
-use crate::models;
-use crate::organize::{self, OrganizeOptions};
 use crate::progress::Progress;
 use crate::scan::scan_with_out;
-use crate::taxonomy;
+use crate::timeline::{self, Granularity};
 
 #[derive(Debug, Serialize)]
 pub struct RunReport {
     pub applied: bool,
     pub out: String,
-    pub model: String,
-    pub model_dir: String,
-    pub model_fetched: bool,
-    pub taxonomy: String,
-    pub taxonomy_created: bool,
     pub roots: Vec<String>,
     pub files_scanned: usize,
     pub images: usize,
@@ -33,82 +23,37 @@ pub struct RunReport {
     pub duplicate_copies: usize,
     pub bytes_reclaimable: i64,
     pub dedup_errors: usize,
-    pub embedded: usize,
-    pub embed_failed: usize,
-    pub pending_after_embed: usize,
-    pub clusters: usize,
-    pub clustered_vectors: usize,
-    pub classified: usize,
-    pub unknown: usize,
-    pub organize_planned: usize,
-    pub organize_placed: usize,
-    pub organize_copied: usize,
-    pub organize_hardlinked: usize,
-    pub organize_skipped: usize,
-    pub organize_errors: usize,
+    pub total_files: usize,
+    pub dated: usize,
+    pub undated: usize,
+    pub date_groups: usize,
+    pub placed: usize,
+    pub copied: usize,
+    pub hardlinked: usize,
+    pub skipped: usize,
+    pub skipped_dedup: usize,
+    pub dates_manifest: String,
     pub elapsed_ms: u128,
 }
 
 pub struct RunOptions {
     pub roots: Vec<PathBuf>,
     pub out: PathBuf,
-    pub model: String,
-    pub model_dir: PathBuf,
-    pub taxonomy: Option<PathBuf>,
-    pub allow_research_model: bool,
-    pub fetch_model: bool,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub apply: bool,
 }
 
-/// Use the user taxonomy if given, else `<out>/taxonomy.toml`; create it from the
-/// bundled starter when absent so a first run needs no TOML.
-pub(crate) fn resolve_taxonomy(out: &Path, explicit: Option<&Path>) -> Result<(PathBuf, bool)> {
-    if let Some(path) = explicit {
-        if !path.is_file() {
-            bail!("taxonomy file not found: {}", path.display());
-        }
-        return Ok((path.to_path_buf(), false));
-    }
-    let path = out.join("taxonomy.toml");
-    if path.is_file() {
-        return Ok((path, false));
-    }
-    taxonomy::init(&path, false)?;
-    Ok((path, true))
-}
-
-/// One-command workflow: scan -> dedup plan -> model check/fetch -> embed ->
-/// cluster -> classify with starter taxonomy -> organize (dry-run or apply).
+/// One-command workflow: scan -> dedup plan -> month date sort (dry-run unless apply).
 pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<RunReport> {
     let start = Instant::now();
     if opts.roots.is_empty() {
         bail!("run needs at least one scan root");
     }
     fsutil::ensure_out_outside_roots(&opts.out, &opts.roots)?;
-    models::check_usable(&opts.model, opts.allow_research_model)?;
-
-    let mut model_fetched = false;
-    if let Err(check) = models::ensure_model(&opts.model_dir, &opts.model) {
-        if !opts.fetch_model {
-            bail!(
-                "{check:#}\nre-run with --fetch-model to download it now (default SigLIP2 SO400M is ~4.6 GB), or run `sift models fetch --model {}` first",
-                opts.model
-            );
-        }
-        models::fetch(
-            &opts.model_dir,
-            &opts.model,
-            opts.allow_research_model,
-            progress,
-        )?;
-        model_fetched = true;
-    }
-
-    let (taxonomy_path, taxonomy_created) = resolve_taxonomy(&opts.out, opts.taxonomy.as_deref())?;
-    taxonomy::load(&taxonomy_path)?;
 
     let (scan_report, scan_errs) = scan_with_out(cat, &opts.roots, &opts.out, None, progress)?;
-    let scan_manifest = opts.out.join("manifests").join("scan.json");
+    let scan_manifest = opts.data_dir.join("manifests").join("scan.json");
     fsutil::atomic_write(
         &scan_manifest,
         format!(
@@ -121,104 +66,30 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         .as_bytes(),
     )?;
 
-    let frames_dir = opts.out.join(".sift").join("frames");
+    let frames_dir = opts.cache_dir.join("frames");
     let kinds: Vec<String> = ["exact", "creation", "resized", "similar", "video"]
         .iter()
         .map(|s| s.to_string())
         .collect();
     let plan = dedup::plan(cat, &kinds, &frames_dir, progress)?;
-    let plan_manifest = opts.out.join("manifests").join("dedup.plan.json");
+    let plan_manifest = opts.data_dir.join("manifests").join("dedup.plan.json");
     fsutil::atomic_write(
         &plan_manifest,
         format!("{}\n", serde_json::to_string_pretty(&plan)?).as_bytes(),
     )?;
 
-    let embed_report = embed::embed(
+    let dates = timeline::build(
         cat,
-        &EmbedOptions {
-            model: opts.model.clone(),
-            model_dir: opts.model_dir.clone(),
-            frames_dir: frames_dir.clone(),
-            out: opts.out.clone(),
-            limit: None,
-            batch_size: 4,
-        },
+        &opts.out,
+        &opts.data_dir,
+        Granularity::Month,
+        opts.apply,
         progress,
-    )
-    .context("embed")?;
-
-    let cluster_report = cluster::cluster(
-        cat,
-        &ClusterOptions {
-            model: opts.model.clone(),
-            k: 10,
-            threshold: 0.80,
-            out: opts.out.clone(),
-        },
-        progress,
-    )
-    .context("cluster")?;
-
-    let classify_report = classify::classify(
-        cat,
-        &ClassifyOptions {
-            taxonomy: taxonomy_path.clone(),
-            model: opts.model.clone(),
-            model_dir: opts.model_dir.clone(),
-            frames_dir,
-            out: opts.out.clone(),
-        },
-        progress,
-    )
-    .context("classify")?;
-
-    let organize_plan = organize::organize(
-        cat,
-        &OrganizeOptions {
-            taxonomy: taxonomy_path.clone(),
-            model: opts.model.clone(),
-            out: opts.out.clone(),
-            apply: false,
-        },
-        progress,
-    )
-    .context("organize plan")?;
-
-    let organize_apply = if opts.apply {
-        Some(
-            organize::organize(
-                cat,
-                &OrganizeOptions {
-                    taxonomy: taxonomy_path.clone(),
-                    model: opts.model.clone(),
-                    out: opts.out.clone(),
-                    apply: true,
-                },
-                progress,
-            )
-            .context("organize apply")?,
-        )
-    } else {
-        None
-    };
-
-    let (organize_placed, organize_copied, organize_hardlinked) = match &organize_apply {
-        Some(r) => (r.placed, r.copied, r.hardlinked),
-        None => (0, 0, 0),
-    };
-    let organize_errors = match &organize_apply {
-        Some(r) => r.errors.len(),
-        None => organize_plan.errors.len(),
-    };
+    )?;
 
     let report = RunReport {
         applied: opts.apply,
         out: opts.out.to_string_lossy().into_owned(),
-        model: opts.model.clone(),
-        model_dir: opts.model_dir.to_string_lossy().into_owned(),
-        model_fetched,
-        taxonomy: taxonomy_path.to_string_lossy().into_owned(),
-        taxonomy_created,
         roots: opts.roots.iter().map(|r| r.display().to_string()).collect(),
         files_scanned: scan_report.files_found,
         images: scan_report.images,
@@ -228,22 +99,19 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         duplicate_copies: plan.copies,
         bytes_reclaimable: plan.bytes_reclaimable,
         dedup_errors: plan.errors.len(),
-        embedded: embed_report.embedded,
-        embed_failed: embed_report.failed,
-        pending_after_embed: embed_report.pending,
-        clusters: cluster_report.clusters.len(),
-        clustered_vectors: cluster_report.clustered_vectors,
-        classified: classify_report.classified,
-        unknown: classify_report.unknown,
-        organize_planned: organize_plan.planned_files,
-        organize_placed,
-        organize_copied,
-        organize_hardlinked,
-        organize_skipped: organize_plan.skipped + organize_plan.skipped_dedup,
-        organize_errors,
+        total_files: dates.total_files,
+        dated: dates.dated,
+        undated: dates.undated,
+        date_groups: dates.groups.len(),
+        placed: dates.placed,
+        copied: dates.copied,
+        hardlinked: dates.hardlinked,
+        skipped: dates.skipped,
+        skipped_dedup: dates.skipped_dedup,
+        dates_manifest: dates.manifest,
         elapsed_ms: start.elapsed().as_millis(),
     };
-    let manifest = opts.out.join("manifests").join("run.json");
+    let manifest = opts.data_dir.join("manifests").join("run.json");
     fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -270,56 +138,64 @@ mod tests {
     }
 
     #[test]
-    fn resolve_taxonomy_bootstraps_starter_and_reuses_it() {
-        let dir = tmpdir("tax");
+    fn run_scans_dedups_and_plans_date_sort_without_a_model() {
+        let dir = tmpdir("dates");
+        let root = dir.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("IMG_20240101_011233.jpg"), b"x").unwrap();
         let out = dir.join("out");
-        let (p, created) = resolve_taxonomy(&out, None).unwrap();
-        assert!(created);
-        assert_eq!(p, out.join("taxonomy.toml"));
-        assert!(p.is_file());
-        assert!(taxonomy::load(&p).is_ok());
-
-        let custom =
-            "version = 1\n\n[[categories]]\nname = \"mine\"\nprompts = [\"a photo of x\"]\n";
-        fs::write(&p, custom).unwrap();
-        let (p2, created2) = resolve_taxonomy(&out, None).unwrap();
-        assert!(!created2);
-        assert_eq!(p2, p);
-        assert_eq!(fs::read_to_string(&p2).unwrap(), custom);
-
-        let explicit = dir.join("custom.toml");
-        fs::write(&explicit, custom).unwrap();
-        let (p3, created3) = resolve_taxonomy(&out, Some(&explicit)).unwrap();
-        assert!(!created3);
-        assert_eq!(p3, explicit);
-        assert!(resolve_taxonomy(&out, Some(&dir.join("missing.toml"))).is_err());
+        let state = dir.join("state");
+        let cache = dir.join("cache");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        let opts = RunOptions {
+            roots: vec![root],
+            out: out.clone(),
+            data_dir: state.clone(),
+            cache_dir: cache,
+            apply: false,
+        };
+        let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert_eq!(report.dated, 1);
+        assert_eq!(report.date_groups, 1);
+        assert_eq!(report.placed, 0);
+        assert!(state.join("manifests").join("run.json").is_file());
+        assert!(state.join("manifests").join("dates.json").is_file());
+        assert!(!out.exists());
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn run_guides_missing_model_before_scanning() {
-        let dir = tmpdir("model");
+    fn run_apply_hardlinks_into_dated_folder_and_undo_removes() {
+        let dir = tmpdir("apply");
         let root = dir.join("root");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.jpg"), b"x").unwrap();
+        fs::write(root.join("IMG_20240101_011233.jpg"), b"x").unwrap();
         let out = dir.join("out");
-        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let state = dir.join("state");
+        let cache = dir.join("cache");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
         let opts = RunOptions {
-            roots: vec![root],
+            roots: vec![root.clone()],
             out: out.clone(),
-            model: models::default_model.to_string(),
-            model_dir: dir.join("models"),
-            taxonomy: None,
-            allow_research_model: false,
-            fetch_model: false,
-            apply: false,
+            data_dir: state.clone(),
+            cache_dir: cache,
+            apply: true,
         };
-        let err = run(&mut cat, &opts, &Progress::noop())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("--fetch-model"), "{err}");
-        assert!(err.contains("not ready"), "{err}");
-        assert!(!out.join("manifests").join("run.json").exists());
+        let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
+        assert_eq!(report.placed, 1);
+        let placed: Vec<_> = walkdir::WalkDir::new(&out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .collect();
+        assert_eq!(placed.len(), 1);
+        assert!(placed[0].path().starts_with(out.join("2024-01")));
+        assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
+        assert!(!out.join("manifests").exists());
+        let u = crate::undo::undo(&mut cat, &out, &state, &Progress::noop()).unwrap();
+        assert_eq!(u.removed, 1);
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -333,12 +209,9 @@ mod tests {
         let opts = RunOptions {
             roots: vec![root.clone()],
             out: root.join("out"),
-            model: models::default_model.to_string(),
-            model_dir: dir.join("models"),
-            taxonomy: None,
-            allow_research_model: false,
-            fetch_model: false,
-            apply: false,
+            data_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            apply: true,
         };
         let err = run(&mut cat, &opts, &Progress::noop())
             .unwrap_err()

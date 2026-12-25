@@ -2,42 +2,48 @@
 
 ## Global Flags
 ```text
-sift [--out <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] [--allow-research-model] <command> ...
+sift [--out <DIR>] [--data-dir <DIR>] [--cache-dir <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] <command> ...
 ```
-- `--out`: output root. Default platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`); env `SIFT_OUT`.
-- `--catalog`: catalog path. Default `<out>/.sift/catalog.sqlite`.
+- `--out`: media output root only, for dated hardlinks/copies. Default platform pictures `sift-sorted`; env `SIFT_OUT`.
+- `--data-dir`: state directory for catalog, manifests, journal, review, doctor. Default platform data dir `sift` (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows); env `SIFT_DATA_DIR`.
+- `--cache-dir`: cache directory for frames, HNSW index, models. Default platform cache `sift` (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS); env `SIFT_CACHE_DIR`.
+- `--catalog`: catalog path. Default `<data-dir>/catalog.sqlite`.
 - `--json`: emit machine-readable JSON on stdout. Human logs and progress go to stderr.
 - `--jobs`: worker threads. Default number of logical CPUs.
-- `--model-dir`: local model directory. Default platform cache `sift/models`; env `SIFT_MODEL_DIR`; legacy `<out>/.sift/models` used when present.
+- `--model-dir`: local model directory. Default `<cache-dir>/models`; env `SIFT_MODEL_DIR`.
 - `--progress`: `auto` (default: TTY bar on stderr, plain 10s lines otherwise), `always` (forced progress on stderr), `never` (silent, no progress file).
-- `--allow-research-model`: allow weights not cleared for commercial use (MobileCLIP2 / DFN5B, Apple AMLR). Env `SIFT_ALLOW_RESEARCH_MODEL`; default refuses those models.
 
 ## Live Progress
 - Long commands (`scan`, `dedup plan`, `dedup apply`, `embed`, `cluster`, `classify`, `organize`, `models fetch`, `undo`) update stderr progress: phase, done/total, %, rate, ETA, frames/failed, RSS (Linux).
 - stdout stays clean: JSON envelope or final human summary unchanged.
-- `<out>/.sift/progress.json` written atomically, throttled to ~2s and phase changes; removed on finish/exit. Fields: `pid`, `command`, `phase`, `done`, `total`, `unit`, `frames`, `failed`, `rate_per_sec`, `eta_sec`, `elapsed_ms`, `rss_bytes`, `updated_at`.
+- `<data-dir>/progress.json` written atomically, throttled to ~2s and phase changes; removed on finish/exit. Fields: `pid`, `command`, `phase`, `done`, `total`, `unit`, `frames`, `failed`, `rate_per_sec`, `eta_sec`, `elapsed_ms`, `rss_bytes`, `updated_at`.
 - A stale file means a crashed/killed job.
 - `sift status` shows catalog counts plus models (embeddings/frames/pending), classifications per taxonomy/model (done/unknown), and active job from `progress.json`.
 
 ## Commands
 ```text
-sift scan <roots...>              Walk roots, record files, compute content hashes
-sift run <roots...>               One-command workflow with bundled starter taxonomy; --fetch-model downloads missing model, --apply writes sorted/, --taxonomy/--model override
+sift scan <roots...>              Walk roots, record files, capture dates, compute content hashes
+sift run <roots...> [--apply]     Default workflow: scan, dedup plan, month date sort (dry-run unless --apply; no model)
+sift dates [--granularity month|year|week] [--apply]  Date sort manifest; --apply hardlinks into <out>/<key>/<root-id>/<rel>
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar,video (default all); writes manifests/dedup.plan.json, no changes
-sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into _quarantine/; default plan is manifests/dedup.plan.json
+sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into <out>/_quarantine/; default plan is <data-dir>/manifests/dedup.plan.json
 sift clean [--plan <FILE>] [--apply]  Dry-run list verified duplicates; --apply moves them to OS trash/recycle; undo restores
 sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
-sift models fetch [--model ID]    Download/verify model files into local model dir (default SigLIP2 SO400M, Apache-2.0); prints license and writes SIFT_MODEL_LICENSE.json
-sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch; default batch-size 4
+sift review [--plan FILE]          Static HTML review page for review-only matches; writes <data-dir>/review/index.html + thumbs/
+sift audit [--format html|csv] [--file FILE]  Export audit report from journal + manifests (default <data-dir>/manifests/audit.<ext>)
+sift doctor [--model ID]           Write support bundle (<data-dir>/doctor/report.json, summary.txt, journal-tail.jsonl) and print tool/model/root checks
+sift undo                          Remove sift-created files from journal (quarantine/dates/organize/cluster) and restore trashed clean copies; never originals
+sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
+```
+
+Experimental semantic commands (opt-in, require model/taxonomy):
+```text
+sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
+sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
 sift cluster [--model ID] [--threshold 0.80] [--k 10]  Build HNSW index, mutual-neighbor clusters, copy/hardlink to _review/clusters/
+sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml
 sift classify --taxonomy <FILE> [--model ID]  Zero-shot / prototype classify against taxonomy
 sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default; --apply copies/hardlinks into sorted/ and _review/unknown/
-sift review [--plan FILE]          Static HTML review page for review-only matches; writes review/index.html + thumbs/
-sift audit [--format html|csv] [--file FILE]  Export audit report from journal + manifests (default manifests/audit.<ext>)
-sift doctor [--model ID]           Write support bundle (<out>/doctor/report.json, summary.txt, journal-tail.jsonl) and print tool/model/root checks
-sift undo                          Remove sift-created files from journal (quarantine/organize/cluster) and restore trashed clean copies; never originals
-sift taxonomy init [--file FILE] [--force]  Write starter taxonomy.toml (--file avoids clashing with global --out)
-sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
 ```
 
 ## Behavior Contract
@@ -63,8 +69,9 @@ All `--json` command output uses one top-level object:
 `data` shape is command-specific. Errors include path, stage, and error kind.
 
 ## Manifests
-Written under `<out>/manifests/`:
-- `scan.json`: `{report, errors}`.
+Written under `<data-dir>/manifests/`:
+- `scan.json`: `{report, errors}`; report includes `dated` count.
+- `dates.json`: `granularity`, `applied`, `total_files`, `dated`, `undated`, `sources` (`exif`/`video`/`filename` counts), `placed`/`copied`/`hardlinked`/`skipped`/`skipped_dedup`, `groups` (`key`, `count`, `bytes`, `items` with `hash`, `path`, `kind`, `size`, `taken_at`, `taken_src`, `dst`, `action`, `status`), `errors`, `manifest`, `elapsed_ms`. Group order newest first, `undated` last.
 - `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`. Kinds: `exact`, `creation`, `resized`, `similar` (review-only), `video`.
 - `dedup.apply.json`: groups, copies, placed/skipped/conflicts, hardlinked/copied, bytes, items, errors.
 - `embed.json`: model, total_media, already_embedded, pending, attempted, embedded, images_embedded, videos_embedded, frames_embedded, failed, batches, elapsed_ms, errors.
@@ -73,8 +80,8 @@ Written under `<out>/manifests/`:
 - `organize.json`: taxonomy, taxonomy_hash, model, applied, classified_hashes, unknown_hashes, planned_files, placed/copied/hardlinked/skipped/skipped_dedup, errors, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`).
 - `review.json`: plan, html, decisions_path, groups, copies, thumbs_ok, thumbs_missing, elapsed_ms.
 - `audit.csv` / `audit.html`: exported journal actions with reasons + manifest summaries; generated on demand by `sift audit`.
-- `run.json`: summary for the one-command workflow (applied, model/model_fetched, taxonomy/taxonomy_created, scan counts, dedup counts, embed/cluster/classify counts, organize planned/placed/copied/hardlinked/skipped, errors, elapsed_ms).
-- `<out>/doctor/`: support bundle from `sift doctor` — `report.json`, `summary.txt`, `journal-tail.jsonl` (last 200 lines if journal exists), `progress.json` (if active).
+- `run.json`: default workflow summary (applied, out, roots, scan counts/errors, dedup groups/copies/bytes/errors, date total/dated/undated/groups, placed/copied/hardlinked/skipped/skipped_dedup, dates_manifest, elapsed_ms).
+- `<data-dir>/doctor/`: support bundle from `sift doctor` — `report.json`, `summary.txt`, `journal-tail.jsonl` (last 200 lines if journal exists), `progress.json` (if active).
 - `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
 - `journal.jsonl`: append-only per created/removed/restored file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata.
@@ -115,14 +122,12 @@ Rules:
 - Taxonomy hash is stored with classifications so reruns are traceable.
 - Unknown keys are rejected; `description` is allowed as a note.
 - `sift taxonomy init --file <FILE>` writes a starter taxonomy (does not overwrite without `--force`).
-- `sift review` renders only `review_only` dedup groups (`similar`) with side-by-side keeper/copy previews. Decisions file format: `{version:1, groups:[{id, kind, keeper, copies, decision:"approve"|"reject"}]}`; save as `<out>/manifests/review.decisions.json`. `sift organize` validates group ids/keeper/copies against the current dedup plan and skips approved copies; stale or malformed decisions fail organize.
-- `sift run` without `--taxonomy` uses `<out>/taxonomy.toml`, creating it from the bundled starter on first run; `--taxonomy FILE` must exist. Missing model fails with a `--fetch-model` / `models fetch` hint unless `--fetch-model` is passed.
+- `sift review` renders only `review_only` dedup groups (`similar`) with side-by-side keeper/copy previews. Decisions file format: `{version:1, groups:[{id, kind, keeper, copies, decision:"approve"|"reject"}]}`; save as `<data-dir>/manifests/review.decisions.json`. `sift organize` validates group ids/keeper/copies against the current dedup plan and skips approved copies; stale or malformed decisions fail organize.
+- `sift run` needs no taxonomy and no model. Semantic commands remain explicit opt-in: `models fetch`, `embed`, `cluster`, `taxonomy init`, `classify`, `organize`; models are local-only. `sift dates` uses only catalog capture dates; run `scan` after upgrading an older catalog to populate `taken_at`/`taken_src`.
 
 ## Resolution Order
 1. CLI flags
-2. Environment: `SIFT_OUT`, `SIFT_MODEL_DIR`
-3. Platform defaults: `Pictures/sift-archive` for output, platform cache `sift/models` for models
-4. Legacy fallback: `<out>/.sift/models` if it already exists
+2. Environment: `SIFT_OUT`, `SIFT_DATA_DIR`, `SIFT_CACHE_DIR`, `SIFT_MODEL_DIR`
+3. Platform defaults: `Pictures/sift-sorted` for media output; platform data dir for state; platform cache dir for frames/indices/models
 
 Model files are local-only; no network unless `sift models fetch` is invoked.
-Model licenses: default `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` is Apache-2.0; MobileCLIP2 and DFN5B are research-only (Apple AMLR) and require `--allow-research-model`. Unknown model ids run with a warning and `commercial_use: null` in fetch output.

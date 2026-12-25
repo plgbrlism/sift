@@ -55,6 +55,8 @@ pub struct ClusterOptions {
     pub k: usize,
     pub threshold: f32,
     pub out: PathBuf,
+    pub state: PathBuf,
+    pub cache_dir: PathBuf,
 }
 
 type F16Vec = Vec<half::f16>;
@@ -254,10 +256,7 @@ pub fn cluster(
             }
         })
         .collect();
-    let index_path = opts
-        .out
-        .join(".sift")
-        .join(format!("hnsw-{safe_model}.usearch"));
+    let index_path = opts.cache_dir.join(format!("hnsw-{safe_model}.usearch"));
     let groups = find_components(&items, opts.k, opts.threshold, Some(&index_path), progress)?;
     let total_paths: u64 = groups
         .iter()
@@ -283,6 +282,7 @@ pub fn cluster(
         errors: Vec::new(),
     };
 
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
     for mut members in groups {
         if members.len() < 2 {
             continue;
@@ -377,14 +377,25 @@ pub fn cluster(
                 };
                 match place(src, &dst) {
                     Ok(action) => {
+                        if let Some(parent) = dst.parent() {
+                            synced_dirs.insert(parent.to_path_buf());
+                        }
                         if action == "hardlinked" {
                             report.hardlinked += 1;
                         } else {
                             report.copied += 1;
                         }
                         if let Err(e) = journal_finish(
-                            cat, &opts.out, jid, &op_id, &op, "cluster", src_path, &dst_str,
-                            &m.hash, "ok",
+                            cat,
+                            &opts.state,
+                            jid,
+                            &op_id,
+                            &op,
+                            "cluster",
+                            src_path,
+                            &dst_str,
+                            &m.hash,
+                            "ok",
                         ) {
                             report.errors.push(ClusterError {
                                 path: src_path.clone(),
@@ -395,8 +406,16 @@ pub fn cluster(
                     }
                     Err(e) => {
                         let _ = journal_finish(
-                            cat, &opts.out, jid, &op_id, &op, "cluster", src_path, &dst_str,
-                            &m.hash, "failed",
+                            cat,
+                            &opts.state,
+                            jid,
+                            &op_id,
+                            &op,
+                            "cluster",
+                            src_path,
+                            &dst_str,
+                            &m.hash,
+                            "failed",
                         );
                         report.errors.push(ClusterError {
                             path: src_path.clone(),
@@ -420,7 +439,8 @@ pub fn cluster(
     report.clusters.sort_by(|a, b| a.id.cmp(&b.id));
     report.singletons = report.vectors - report.clustered_vectors;
 
-    let manifest = opts.out.join("manifests").join("cluster.json");
+    crate::fsutil::sync_dirs(&synced_dirs)?;
+    let manifest = opts.state.join("manifests").join("cluster.json");
     report.elapsed_ms = start.elapsed().as_millis();
     crate::fsutil::atomic_write(
         &manifest,

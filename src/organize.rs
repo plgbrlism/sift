@@ -52,6 +52,7 @@ pub struct OrganizeOptions {
     pub taxonomy: PathBuf,
     pub model: String,
     pub out: PathBuf,
+    pub state: PathBuf,
     pub apply: bool,
 }
 
@@ -74,7 +75,7 @@ pub fn organize(
     let paths = cat.paths_by_hash()?;
     let roots = cat.roots()?;
     let plan_opt: Option<Plan> =
-        match fs::read_to_string(opts.out.join("manifests").join("dedup.plan.json")) {
+        match fs::read_to_string(opts.state.join("manifests").join("dedup.plan.json")) {
             Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
             Err(_) => None,
         };
@@ -87,7 +88,7 @@ pub fn organize(
             .collect(),
         None => HashSet::new(),
     };
-    let decisions_path = opts.out.join("manifests").join("review.decisions.json");
+    let decisions_path = opts.state.join("manifests").join("review.decisions.json");
     if decisions_path.is_file() {
         let Some(plan) = &plan_opt else {
             bail!(
@@ -126,6 +127,7 @@ pub fn organize(
         elapsed_ms: 0,
     };
 
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
     for (hash, category, _score, _margin, _source) in &classifications {
         let is_unknown = category == "unknown";
         let (output, dest_base) = if is_unknown {
@@ -221,6 +223,9 @@ pub fn organize(
             };
             match place(src, &dst) {
                 Ok(action) => {
+                    if let Some(parent) = dst.parent() {
+                        synced_dirs.insert(parent.to_path_buf());
+                    }
                     if action == "hardlinked" {
                         report.hardlinked += 1;
                     } else {
@@ -228,7 +233,16 @@ pub fn organize(
                     }
                     report.placed += 1;
                     if let Err(e) = journal_finish(
-                        cat, &opts.out, jid, &op_id, &op, category, src_path, &dst_str, hash, "ok",
+                        cat,
+                        &opts.state,
+                        jid,
+                        &op_id,
+                        &op,
+                        category,
+                        src_path,
+                        &dst_str,
+                        hash,
+                        "ok",
                     ) {
                         report.errors.push(OrganizeError {
                             path: src_path.clone(),
@@ -248,7 +262,15 @@ pub fn organize(
                 }
                 Err(e) => {
                     let _ = journal_finish(
-                        cat, &opts.out, jid, &op_id, &op, category, src_path, &dst_str, hash,
+                        cat,
+                        &opts.state,
+                        jid,
+                        &op_id,
+                        &op,
+                        category,
+                        src_path,
+                        &dst_str,
+                        hash,
                         "failed",
                     );
                     report.errors.push(OrganizeError {
@@ -262,7 +284,8 @@ pub fn organize(
     }
 
     report.elapsed_ms = start.elapsed().as_millis();
-    let manifest = opts.out.join("manifests").join("organize.json");
+    crate::fsutil::sync_dirs(&synced_dirs)?;
+    let manifest = opts.state.join("manifests").join("organize.json");
     crate::fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),

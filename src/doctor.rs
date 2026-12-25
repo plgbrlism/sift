@@ -31,13 +31,11 @@ pub struct DoctorReport {
     pub os: String,
     pub arch: String,
     pub out: String,
+    pub data_dir: String,
     pub catalog: String,
-    pub catalog_schema: i64,
     pub model: String,
     pub model_dir: String,
     pub model_installed: bool,
-    pub model_license: String,
-    pub model_commercial_use: Option<bool>,
     pub tools: Vec<ToolCheck>,
     pub roots: Vec<RootCheck>,
     pub stats: crate::catalog::Stats,
@@ -74,13 +72,14 @@ pub fn diagnose(
     cat: &Catalog,
     catalog_path: &Path,
     out: &Path,
+    state: &Path,
     model: &str,
     model_dir_base: &Path,
 ) -> Result<DoctorReport> {
     let start = Instant::now();
     let out_abs = fsutil::resolve_existing(out);
+    let state_abs = fsutil::resolve_existing(state);
     let catalog = catalog_path.to_string_lossy().into_owned();
-    let schema = cat.schema_version()?;
 
     let ffmpeg = tool_version("ffmpeg");
     let ffprobe = tool_version("ffprobe");
@@ -97,11 +96,6 @@ pub fn diagnose(
 
     let dir = models::model_dir(model_dir_base, model);
     let installed = open_clip_inference::model_manager::verify_model_dir(&dir).is_ok();
-    let info = models::info(model);
-    let model_license = info
-        .map(|m| m.license.to_string())
-        .unwrap_or_else(|| "unknown".into());
-    let model_commercial_use = info.map(|m| m.commercial_use);
 
     let mut warnings = Vec::new();
     let mut roots = Vec::new();
@@ -134,13 +128,8 @@ pub fn diagnose(
     }
     if !installed {
         warnings.push(format!(
-            "model {model} not downloaded at {}; run `sift models fetch --model {model}`",
+            "optional semantic model {model} not downloaded at {}; run `sift models fetch --model {model}` only if you want experimental embed/cluster/classify",
             dir.display()
-        ));
-    }
-    if matches!(model_commercial_use, Some(false)) {
-        warnings.push(format!(
-            "model {model} is {model_license} (research only; do not use commercially)"
         ));
     }
 
@@ -150,13 +139,14 @@ pub fn diagnose(
         "dedup.apply.json",
         "clean.json",
         "review.json",
+        "dates.json",
         "embed.json",
         "cluster.json",
         "classify.json",
         "organize.json",
         "run.json",
     ];
-    let manifests_dir = out_abs.join("manifests");
+    let manifests_dir = state_abs.join("manifests");
     let manifests: Vec<String> = manifest_names
         .iter()
         .filter(|n| manifests_dir.join(n).is_file())
@@ -164,19 +154,17 @@ pub fn diagnose(
         .collect();
 
     let stats = cat.stats()?;
-    let bundle_dir = out_abs.join("doctor");
+    let bundle_dir = state_abs.join("doctor");
     let report = DoctorReport {
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         out: out_abs.to_string_lossy().into_owned(),
+        data_dir: state_abs.to_string_lossy().into_owned(),
         catalog,
-        catalog_schema: schema,
         model: model.into(),
         model_dir: dir.to_string_lossy().into_owned(),
         model_installed: installed,
-        model_license,
-        model_commercial_use,
         tools,
         roots,
         stats,
@@ -185,7 +173,7 @@ pub fn diagnose(
         bundle: bundle_dir.to_string_lossy().into_owned(),
         elapsed_ms: 0,
     };
-    write_bundle(&bundle_dir, out, &report)?;
+    write_bundle(&bundle_dir, &state_abs, &report)?;
     let mut report = report;
     report.elapsed_ms = start.elapsed().as_millis();
     fsutil::atomic_write(
@@ -198,15 +186,14 @@ pub fn diagnose(
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nout: {}\ncatalog: {} (schema v{})\nmodel: {} [{}]\n  dir: {} installed: {}\n",
+        "sift {} ({}/{})\nout: {}\ndata: {}\ncatalog: {}\nmodel: {}\n  dir: {} installed: {}\n",
         r.version,
         r.os,
         r.arch,
         r.out,
+        r.data_dir,
         r.catalog,
-        r.catalog_schema,
         r.model,
-        r.model_license,
         r.model_dir,
         r.model_installed
     ));
@@ -254,12 +241,12 @@ fn summary_text(r: &DoctorReport) -> String {
     s
 }
 
-fn write_bundle(dir: &Path, out: &Path, report: &DoctorReport) -> Result<()> {
+fn write_bundle(dir: &Path, state: &Path, report: &DoctorReport) -> Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     fsutil::atomic_write(&dir.join("report.json"), b"{}\n")?;
     fsutil::atomic_write(&dir.join("summary.txt"), summary_text(report).as_bytes())?;
     // last 200 journal lines (if any)
-    let journal = out.join("manifests").join("journal.jsonl");
+    let journal = state.join("manifests").join("journal.jsonl");
     if journal.is_file() {
         let text = fs::read_to_string(&journal).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
@@ -271,7 +258,7 @@ fn write_bundle(dir: &Path, out: &Path, report: &DoctorReport) -> Result<()> {
         };
         fsutil::atomic_write(&dir.join("journal-tail.jsonl"), tail.as_bytes())?;
     }
-    let progress = out.join(".sift").join("progress.json");
+    let progress = state.join("progress.json");
     if progress.is_file() {
         let bytes = fs::read(&progress).unwrap_or_default();
         fsutil::atomic_write(&dir.join("progress.json"), &bytes)?;
@@ -299,19 +286,20 @@ mod tests {
     fn doctor_writes_bundle_and_flags_offline_root_and_missing_model() {
         let dir = tmpdir("bundle");
         let out = dir.join("out");
-        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let state = dir.join("state");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
         let missing_root = dir.join("unplugged-drive");
         cat.add_roots(std::slice::from_ref(&missing_root)).unwrap();
-        let catalog_path = out.join(".sift").join("catalog.sqlite");
+        let catalog_path = state.join("catalog.sqlite");
         let report = diagnose(
             &cat,
             &catalog_path,
             &out,
+            &state,
             models::default_model,
             &dir.join("models"),
         )
         .unwrap();
-        assert_eq!(report.catalog_schema, 9);
         assert!(report.roots.iter().any(|r| !r.available));
         assert!(report.warnings.iter().any(|w| w.contains("root offline")));
         assert!(report.warnings.iter().any(|w| w.contains("not downloaded")));

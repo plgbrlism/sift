@@ -4,6 +4,7 @@ mod catalog;
 mod classify;
 mod clean;
 mod cluster;
+mod dates;
 mod dedup;
 mod doctor;
 mod embed;
@@ -19,6 +20,7 @@ mod run;
 mod scan;
 mod signature;
 mod taxonomy;
+mod timeline;
 mod trash;
 mod undo;
 mod video;
@@ -41,11 +43,19 @@ use crate::scan::{ScanError, scan_with_out};
     about = "Local zero-token photo and video sorter"
 )]
 struct Cli {
-    /// output root for catalog and organized media (default: platform Pictures/sift-archive)
+    /// media output root only, for dated hardlinks (default: platform Pictures/sift-sorted)
     #[arg(long, global = true, env = "SIFT_OUT")]
     out: Option<PathBuf>,
 
-    /// catalog sqlite path
+    /// state directory for catalog, manifests, journal, review, doctor (default: platform data dir)
+    #[arg(long, global = true, env = "SIFT_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+
+    /// cache directory for frames and indices (default: platform cache dir)
+    #[arg(long, global = true, env = "SIFT_CACHE_DIR")]
+    cache_dir: Option<PathBuf>,
+
+    /// catalog sqlite path (overrides <data-dir>/catalog.sqlite)
     #[arg(long, global = true)]
     catalog: Option<PathBuf>,
 
@@ -57,17 +67,13 @@ struct Cli {
     #[arg(long, global = true)]
     jobs: Option<usize>,
 
-    /// local model directory (default: platform cache sift/models; falls back to <out>/.sift/models if present)
+    /// local model directory (default: <cache-dir>/models)
     #[arg(long, global = true, env = "SIFT_MODEL_DIR")]
     model_dir: Option<PathBuf>,
 
     /// progress display on stderr (stdout json stays clean)
     #[arg(long, global = true, value_enum, default_value_t = ProgressMode::Auto)]
     progress: ProgressMode,
-
-    /// allow models whose weights are research-only (e.g. MobileCLIP2, Apple AMLR)
-    #[arg(long, global = true, env = "SIFT_ALLOW_RESEARCH_MODEL")]
-    allow_research_model: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -89,45 +95,45 @@ enum Command {
     },
     /// write static HTML review page with side-by-side previews of review-only matches
     Review {
-        /// dedup plan manifest; defaults to <out>/manifests/dedup.plan.json
+        /// dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
         plan: Option<PathBuf>,
     },
     /// write a support diagnostics bundle and print environment/root/model checks
     Doctor {
-        /// model id to check (default SigLIP2 SO400M)
+        /// optional model id to check
         #[arg(long)]
         model: Option<String>,
+    },
+    /// sort media into dated folders (hardlink first); dry-run unless --apply; default month
+    Dates {
+        /// group granularity
+        #[arg(long, value_enum, default_value_t = timeline::Granularity::Month)]
+        granularity: timeline::Granularity,
+        /// create hardlinks/copies in <out>/<date-key>/<root-id>/<relative-path>
+        #[arg(long)]
+        apply: bool,
     },
     /// export audit report (CSV or HTML) from journal and manifests
     Audit {
         /// output format
         #[arg(long, value_enum, default_value = "html")]
         format: audit::AuditFormat,
-        /// output file; defaults to <out>/manifests/audit.<csv|html>
+        /// output file; defaults to <data-dir>/manifests/audit.<csv|html>
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// one-command workflow: scan, dedup plan, model check, embed, cluster, classify, organize
+    /// one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
-        /// taxonomy TOML; default uses bundled starter at <out>/taxonomy.toml
-        #[arg(long)]
-        taxonomy: Option<PathBuf>,
-        /// model id (default SigLIP2 SO400M)
-        #[arg(long)]
-        model: Option<String>,
-        /// download the model now if missing (~4.6 GB for default)
-        #[arg(long)]
-        fetch_model: bool,
-        /// write organized copies/hardlinks into sorted/ (default dry-run summary)
+        /// create hardlinks/copies in <out>/<date-key>/<root-id>/<relative-path>
         #[arg(long)]
         apply: bool,
     },
     /// move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)
     Clean {
-        /// dedup plan manifest; defaults to <out>/manifests/dedup.plan.json
+        /// dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
         plan: Option<PathBuf>,
         /// actually move duplicate copies to trash
@@ -140,24 +146,24 @@ enum Command {
         #[arg(long)]
         set: PathBuf,
     },
-    /// model files management (network only on fetch)
+    /// experimental: local model files management (network only on fetch)
     Models {
         #[command(subcommand)]
         command: ModelsCommand,
     },
-    /// taxonomy config helpers
+    /// experimental: taxonomy config helpers
     Taxonomy {
         #[command(subcommand)]
         command: TaxonomyCommand,
     },
-    /// classify embedded media against a taxonomy using prompts/examples
+    /// experimental: classify embedded media against a taxonomy using prompts/examples
     Classify {
         #[arg(long)]
         taxonomy: PathBuf,
         #[arg(long)]
         model: Option<String>,
     },
-    /// copy/hardlink classified media into sorted/<category>/ and _review/unknown/
+    /// experimental: copy/hardlink classified media into sorted/<category>/ and _review/unknown/
     Organize {
         #[arg(long)]
         taxonomy: PathBuf,
@@ -167,9 +173,9 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
-    /// remove files created by sift (journaled quarantine/organize/cluster copies)
+    /// remove files created by sift (journaled quarantine/dates/organize/cluster copies)
     Undo,
-    /// build HNSW index and mutual-neighbor visual clusters
+    /// experimental: build HNSW index and mutual-neighbor visual clusters
     Cluster {
         #[arg(long)]
         model: Option<String>,
@@ -180,14 +186,14 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         k: usize,
     },
-    /// embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
+    /// experimental: embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
     Embed {
         #[arg(long)]
         model: Option<String>,
         /// max images this run (useful for samples)
         #[arg(long)]
         limit: Option<usize>,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 8)]
         batch_size: usize,
     },
 }
@@ -225,7 +231,7 @@ enum DedupCommand {
     },
     /// copy/hardlink duplicate copies into _quarantine/; originals untouched
     Apply {
-        /// plan manifest; defaults to <out>/manifests/dedup.plan.json
+        /// plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
         plan: Option<PathBuf>,
     },
@@ -274,20 +280,26 @@ fn emit<T: Serialize>(json: bool, env: &Envelope<T>, human: impl FnOnce(&T)) -> 
 fn default_out() -> Result<PathBuf> {
     if let Some(dirs) = UserDirs::new() {
         if let Some(pictures) = dirs.picture_dir() {
-            return Ok(pictures.join("sift-archive"));
+            return Ok(pictures.join("sift-sorted"));
         }
-        return Ok(dirs.home_dir().join("Pictures").join("sift-archive"));
+        return Ok(dirs.home_dir().join("Pictures").join("sift-sorted"));
     }
     if let Some(proj) = ProjectDirs::from("", "", "sift") {
-        return Ok(proj.data_dir().join("sift-archive"));
+        return Ok(proj.data_dir().join("sift-sorted"));
     }
-    Ok(Path::new("sift-archive").to_path_buf())
+    Ok(Path::new("sift-sorted").to_path_buf())
 }
 
-fn default_model_dir() -> PathBuf {
+fn default_data_dir() -> PathBuf {
     ProjectDirs::from("", "", "sift")
-        .map(|p| p.cache_dir().join("models"))
-        .unwrap_or_else(|| PathBuf::from("sift-models"))
+        .map(|p| p.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("sift-data"))
+}
+
+fn default_cache_dir() -> PathBuf {
+    ProjectDirs::from("", "", "sift")
+        .map(|p| p.cache_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("sift-cache"))
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -300,21 +312,16 @@ fn run(cli: Cli) -> Result<()> {
             .build_global()?;
     }
     let out = cli.out.clone().map(Ok).unwrap_or_else(default_out)?;
+    let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
+    let cache_dir = cli.cache_dir.clone().unwrap_or_else(default_cache_dir);
     let catalog_path = cli
         .catalog
         .clone()
-        .unwrap_or_else(|| default_catalog_path(&out));
-    let model_base = match cli.model_dir.clone() {
-        Some(dir) => dir,
-        None => {
-            let legacy = out.join(".sift").join("models");
-            if legacy.is_dir() {
-                legacy
-            } else {
-                default_model_dir()
-            }
-        }
-    };
+        .unwrap_or_else(|| default_catalog_path(&data_dir));
+    let model_base = cli
+        .model_dir
+        .clone()
+        .unwrap_or_else(|| cache_dir.join("models"));
     let mut cat = Catalog::open(&catalog_path)?;
     match apply::reconcile(&mut cat, &out) {
         Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
@@ -333,10 +340,10 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Scan { roots } => {
             fsutil::ensure_out_outside_roots(&out, &roots)?;
-            let progress = Progress::new("scan", &out, cli.progress);
+            let progress = Progress::new("scan", &data_dir, cli.progress);
             let (report, errors) = scan_with_out(&mut cat, &roots, &out, cli.jobs, &progress)?;
             progress.finish();
-            let manifest = out.join("manifests").join("scan.json");
+            let manifest = data_dir.join("manifests").join("scan.json");
             fsutil::atomic_write(
                 &manifest,
                 format!(
@@ -364,7 +371,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Status => {
             let stats = cat.stats()?;
-            let active = progress::read_state(&out);
+            let active = progress::read_state(&data_dir);
             let data = StatusData {
                 catalog: stats,
                 progress: active,
@@ -436,15 +443,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Plan { kinds },
         } => {
-            let progress = Progress::new("dedup plan", &out, cli.progress);
-            let plan = dedup::plan(
-                &mut cat,
-                &kinds,
-                &out.join(".sift").join("frames"),
-                &progress,
-            )?;
+            let progress = Progress::new("dedup plan", &data_dir, cli.progress);
+            let plan = dedup::plan(&mut cat, &kinds, &cache_dir.join("frames"), &progress)?;
             progress.finish();
-            let manifest = out.join("manifests").join("dedup.plan.json");
+            let manifest = data_dir.join("manifests").join("dedup.plan.json");
             let body = serde_json::to_string_pretty(&plan)?;
             fsutil::atomic_write(&manifest, format!("{body}\n").as_bytes())?;
             let env = Envelope::new("dedup plan", plan, Vec::new());
@@ -468,13 +470,14 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
-            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
+            let plan_path =
+                plan.unwrap_or_else(|| data_dir.join("manifests").join("dedup.plan.json"));
             let text = std::fs::read_to_string(&plan_path)
                 .with_context(|| format!("read plan {}", plan_path.display()))?;
             let parsed: Plan = serde_json::from_str(&text)
                 .with_context(|| format!("parse plan {}", plan_path.display()))?;
-            let progress = Progress::new("dedup apply", &out, cli.progress);
-            let report = apply::apply(&mut cat, &parsed, &out, &progress)?;
+            let progress = Progress::new("dedup apply", &data_dir, cli.progress);
+            let report = apply::apply(&mut cat, &parsed, &out, &data_dir, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
@@ -495,10 +498,10 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Eval { set } => {
             fsutil::ensure_out_outside_roots(&out, std::slice::from_ref(&set))?;
-            let progress = Progress::new("eval", &out, cli.progress);
+            let progress = Progress::new("eval", &data_dir, cli.progress);
             let report = eval::evaluate(&set, &progress)?;
             progress.finish();
-            let manifest = out.join("manifests").join("eval.json");
+            let manifest = data_dir.join("manifests").join("eval.json");
             fsutil::atomic_write(
                 &manifest,
                 format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -556,12 +559,13 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Review { plan } => {
-            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
-            let progress = Progress::new("review", &out, cli.progress);
+            let plan_path =
+                plan.unwrap_or_else(|| data_dir.join("manifests").join("dedup.plan.json"));
+            let progress = Progress::new("review", &data_dir, cli.progress);
             let report = review::review(
                 &review::ReviewOptions {
                     plan: plan_path,
-                    out: out.clone(),
+                    state: data_dir.clone(),
                 },
                 &progress,
             )?;
@@ -578,15 +582,54 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
-        Command::Doctor { model } => {
-            let model = model.unwrap_or_else(|| models::default_model.to_string());
-            let report = doctor::diagnose(&cat, &catalog_path, &out, &model, &model_base)?;
-            let env = Envelope::new("doctor", report, Vec::new());
+        Command::Dates { granularity, apply } => {
+            let progress = Progress::new("dates", &data_dir, cli.progress);
+            let report = timeline::build(&mut cat, &out, &data_dir, granularity, apply, &progress)?;
+            progress.finish();
+            let errors: Vec<ScanError> = report
+                .errors
+                .iter()
+                .map(|e| ScanError {
+                    path: e.path.clone(),
+                    stage: e.stage.clone(),
+                    error: e.error.clone(),
+                })
+                .collect();
+            let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "sift {} ({}/{}) catalog schema v{}",
-                    r.version, r.os, r.arch, r.catalog_schema
+                    "dates ({}) {}: {} files, {} dated, {} undated, {} groups, {} placed ({} copied, {} hardlinked), {} skipped, {} dedup skipped, {} errors -> {}",
+                    r.granularity,
+                    if r.applied { "applied" } else { "dry-run" },
+                    r.total_files,
+                    r.dated,
+                    r.undated,
+                    r.groups.len(),
+                    r.placed,
+                    r.copied,
+                    r.hardlinked,
+                    r.skipped,
+                    r.skipped_dedup,
+                    r.errors.len(),
+                    r.manifest
                 );
+                if !r.applied {
+                    println!(
+                        "  [dry-run; pass --apply to create dated hardlinks in {}]",
+                        out.display()
+                    );
+                }
+            })?;
+        }
+        Command::Doctor { model } => {
+            let model = model.unwrap_or_else(|| models::default_model.to_string());
+            let report =
+                doctor::diagnose(&cat, &catalog_path, &out, &data_dir, &model, &model_base)?;
+            let env = Envelope::new("doctor", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!("sift {} ({}/{})", r.version, r.os, r.arch);
+                println!("  output: {}", r.out);
+                println!("  data: {}", r.data_dir);
                 for t in &r.tools {
                     println!(
                         "  {}: {}{}",
@@ -600,14 +643,13 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
                 println!(
-                    "  model {}: {} [{}]",
+                    "  model {}: {}",
                     r.model,
                     if r.model_installed {
                         "installed"
                     } else {
                         "not downloaded"
-                    },
-                    r.model_license
+                    }
                 );
                 for root in &r.roots {
                     println!(
@@ -631,7 +673,7 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Audit { format, file } => {
-            let report = audit::export(&cat, &out, format, file)?;
+            let report = audit::export(&cat, &data_dir, format, file)?;
             let env = Envelope::new("audit", report, Vec::new());
             emit(cli.json, &env, |r| {
                 println!(
@@ -640,26 +682,16 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
-        Command::Run {
-            roots,
-            taxonomy,
-            model,
-            fetch_model,
-            apply,
-        } => {
+        Command::Run { roots, apply } => {
             fsutil::ensure_out_outside_roots(&out, &roots)?;
-            let model = model.unwrap_or_else(|| models::default_model.to_string());
-            let progress = Progress::new("run", &out, cli.progress);
+            let progress = Progress::new("run", &data_dir, cli.progress);
             let report = run::run(
                 &mut cat,
                 &run::RunOptions {
                     roots,
                     out: out.clone(),
-                    model,
-                    model_dir: model_base.clone(),
-                    taxonomy,
-                    allow_research_model: cli.allow_research_model,
-                    fetch_model,
+                    data_dir: data_dir.clone(),
+                    cache_dir: cache_dir.clone(),
                     apply,
                 },
                 &progress,
@@ -668,37 +700,31 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("run", report, Vec::new());
             emit(cli.json, &env, |r| {
                 println!(
-                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), embedded {} ({} failed), {} clusters, classified {} ({} unknown), organize {} planned{}",
-                    r.applied,
+                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} placed ({} copied, {} hardlinked), {} skipped, {} dedup skipped",
+                    if r.applied { "applied" } else { "dry-run" },
                     r.files_scanned,
                     r.images,
                     r.videos,
                     r.duplicate_groups,
                     r.duplicate_copies,
                     r.bytes_reclaimable,
-                    r.embedded,
-                    r.embed_failed,
-                    r.clusters,
-                    r.classified,
-                    r.unknown,
-                    r.organize_planned,
-                    if r.applied {
-                        format!(
-                            ", {} placed ({} copied, {} hardlinked)",
-                            r.organize_placed, r.organize_copied, r.organize_hardlinked
-                        )
-                    } else {
-                        " [dry-run; pass --apply to write sorted/]".to_string()
-                    }
+                    r.total_files,
+                    r.dated,
+                    r.undated,
+                    r.date_groups,
+                    r.placed,
+                    r.copied,
+                    r.hardlinked,
+                    r.skipped,
+                    r.skipped_dedup
                 );
-                if r.model_fetched {
-                    println!("  model {} downloaded into {}", r.model, r.model_dir);
+                if !r.applied {
+                    println!(
+                        "  [dry-run; pass --apply to create dated hardlinks in {}]",
+                        r.out
+                    );
                 }
-                println!(
-                    "  taxonomy {} (starter created: {})",
-                    r.taxonomy, r.taxonomy_created
-                );
-                println!("  manifest: {}/manifests/run.json", r.out);
+                println!("  manifest: {}", r.dates_manifest);
             })?;
         }
         Command::Clean { plan, apply } => {
@@ -708,13 +734,14 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
-            let plan_path = plan.unwrap_or_else(|| out.join("manifests").join("dedup.plan.json"));
-            let progress = Progress::new("clean", &out, cli.progress);
+            let plan_path =
+                plan.unwrap_or_else(|| data_dir.join("manifests").join("dedup.plan.json"));
+            let progress = Progress::new("clean", &data_dir, cli.progress);
             let report = clean::clean(
                 &mut cat,
                 &clean::CleanOptions {
                     plan: plan_path,
-                    out: out.clone(),
+                    state: data_dir.clone(),
                     apply,
                 },
                 &progress,
@@ -752,19 +779,14 @@ fn run(cli: Cli) -> Result<()> {
             command: ModelsCommand::Fetch { model },
         } => {
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            let progress = Progress::new("models fetch", &out, cli.progress);
-            let report = models::fetch(&model_base, &model, cli.allow_research_model, &progress)?;
+            let progress = Progress::new("models fetch", &data_dir, cli.progress);
+            let report = models::fetch(&model_base, &model, &progress)?;
             progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
             emit(cli.json, &env, |r| {
-                let use_note = match r.commercial_use {
-                    Some(true) => "commercial use OK",
-                    Some(false) => "research only",
-                    None => "license unknown",
-                };
                 println!(
-                    "{}: {} files in {} ({} fetched, {} existing, {} bytes) license {} [{}]",
-                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes, r.license, use_note
+                    "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
+                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
                 );
             })?;
         }
@@ -788,15 +810,14 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = classify::ClassifyOptions {
                 taxonomy,
                 model,
                 model_dir: model_base,
-                frames_dir: out.join(".sift").join("frames"),
-                out: out.clone(),
+                frames_dir: cache_dir.join("frames"),
+                state: data_dir.clone(),
             };
-            let progress = Progress::new("classify", &out, cli.progress);
+            let progress = Progress::new("classify", &data_dir, cli.progress);
             let report = classify::classify(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -840,14 +861,14 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = organize::OrganizeOptions {
                 taxonomy,
                 model,
                 out: out.clone(),
+                state: data_dir.clone(),
                 apply,
             };
-            let progress = Progress::new("organize", &out, cli.progress);
+            let progress = Progress::new("organize", &data_dir, cli.progress);
             let report = organize::organize(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -882,8 +903,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Undo => {
-            let progress = Progress::new("undo", &out, cli.progress);
-            let report = undo::undo(&mut cat, &out, &progress)?;
+            let progress = Progress::new("undo", &data_dir, cli.progress);
+            let report = undo::undo(&mut cat, &out, &data_dir, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
                 .errors
@@ -918,14 +939,15 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = cluster::ClusterOptions {
                 model,
                 k,
                 threshold,
                 out: out.clone(),
+                state: data_dir.clone(),
+                cache_dir: cache_dir.clone(),
             };
-            let progress = Progress::new("cluster", &out, cli.progress);
+            let progress = Progress::new("cluster", &data_dir, cli.progress);
             let report = cluster::cluster(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -965,16 +987,15 @@ fn run(cli: Cli) -> Result<()> {
                 .collect();
             fsutil::ensure_out_outside_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
-            models::check_usable(&model, cli.allow_research_model)?;
             let opts = embed::EmbedOptions {
                 model,
                 model_dir: model_base,
-                frames_dir: out.join(".sift").join("frames"),
-                out: out.clone(),
+                frames_dir: cache_dir.join("frames"),
+                state: data_dir.clone(),
                 limit,
                 batch_size,
             };
-            let progress = Progress::new("embed", &out, cli.progress);
+            let progress = Progress::new("embed", &data_dir, cli.progress);
             let report = embed::embed(&mut cat, &opts, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report

@@ -1,14 +1,13 @@
 [package]
 name = "sift-media"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["sift contributors"]
-description = "Local zero-token photo and video sorter: dedup, embed, cluster, classify, organize"
+description = "Local zero-token photo and video sorter: dedup, date timeline, optional semantic grouping"
 repository = "https://github.com/plgbrlism/sift"
 readme = "README.md"
-license = "Apache-2.0"
 categories = ["command-line-utilities", "multimedia::images"]
-keywords = ["cli", "photos", "dedup", "embeddings", "hnsw"]
+keywords = ["cli", "photos", "dedup", "timeline", "exif"]
 exclude = ["source/**", ".github/**", "dist/**"]
 
 [[bin]]
@@ -24,6 +23,7 @@ half = "2"
 hf-hub = { version = "1", features = ["blocking"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 indicatif = "0.17"
+kamadak-exif = "0.6"
 libloading = "0.8"
 ndarray = "0.17"
 open_clip_inference = { version = "0.5", default-features = false, features = ["download-binaries", "copy-dylibs", "fast_image_resize"] }

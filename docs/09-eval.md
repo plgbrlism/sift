@@ -2,7 +2,7 @@
 
 `sift eval --set <DIR>` measures dedup false-positive and miss rates against a
 labeled set. Results are written to stdout/JSON and
-`<out>/manifests/eval.json`.
+`<data-dir>/manifests/eval.json`.
 
 ## Labeled Set Format
 
@@ -56,7 +56,7 @@ Command:
 
 ```bash
 python3 scripts/make_eval_set.py --out /tmp/sift-eval
-sift --out /tmp/sift-eval-out eval --set /tmp/sift-eval
+sift --data-dir /tmp/sift-eval-state --out /tmp/sift-eval-out eval --set /tmp/sift-eval
 ```
 
 Set: 115 files, 63 label items, 62 positive pairs, 6,493 negative pairs.

@@ -45,7 +45,7 @@ struct DecisionsFile {
 
 pub struct ReviewOptions {
     pub plan: PathBuf,
-    pub out: PathBuf,
+    pub state: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -279,7 +279,7 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
     let plan: Plan = serde_json::from_str(&text)
         .with_context(|| format!("parse plan {}", opts.plan.display()))?;
     let groups: Vec<&Group> = plan.groups.iter().filter(|g| g.review_only).collect();
-    let review_dir = opts.out.join("review");
+    let review_dir = opts.state.join("review");
     let thumbs_dir = review_dir.join("thumbs");
     fs::create_dir_all(&review_dir).with_context(|| format!("create {}", review_dir.display()))?;
 
@@ -354,10 +354,10 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
         cards.push_str(r#"</div><div class="actions"><button class="approve">Approve duplicate</button><button class="reject">Reject</button></div></section>"#);
     }
     let data_json = serde_json::to_string(&data)?;
-    let key_hex = blake3::hash(opts.out.to_string_lossy().as_bytes())
+    let key_hex = blake3::hash(opts.state.to_string_lossy().as_bytes())
         .to_hex()
         .to_string();
-    let decisions_path = opts.out.join("manifests").join("review.decisions.json");
+    let decisions_path = opts.state.join("manifests").join("review.decisions.json");
     let hint = format!(
         "Save decisions as {} then run <code>sift organize</code>",
         esc(&decisions_path.to_string_lossy())
@@ -379,7 +379,7 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
         thumbs_missing,
         elapsed_ms: start.elapsed().as_millis(),
     };
-    let manifest = opts.out.join("manifests").join("review.json");
+    let manifest = opts.state.join("manifests").join("review.json");
     fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -508,7 +508,7 @@ mod tests {
         let rep = review(
             &ReviewOptions {
                 plan: plan_path,
-                out: out.clone(),
+                state: out.clone(),
             },
             &Progress::noop(),
         )

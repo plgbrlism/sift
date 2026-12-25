@@ -49,7 +49,7 @@ pub struct CleanReport {
 
 pub struct CleanOptions {
     pub plan: PathBuf,
-    pub out: PathBuf,
+    pub state: PathBuf,
     pub apply: bool,
 }
 
@@ -208,7 +208,15 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                 Ok(p) => p,
                 Err(e) => {
                     let _ = journal_finish(
-                        cat, &opts.out, jid, &op_id, &op, "clean", &copy.path, "", &copy_hash,
+                        cat,
+                        &opts.state,
+                        jid,
+                        &op_id,
+                        &op,
+                        "clean",
+                        &copy.path,
+                        "",
+                        &copy_hash,
                         "failed",
                     );
                     report.errors.push(CleanError {
@@ -242,7 +250,16 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                     verify_err.push_str(&format!("; rollback failed: {e:#}"));
                 }
                 let _ = journal_finish(
-                    cat, &opts.out, jid, &op_id, &op, "clean", &copy.path, "", &copy_hash, "failed",
+                    cat,
+                    &opts.state,
+                    jid,
+                    &op_id,
+                    &op,
+                    "clean",
+                    &copy.path,
+                    "",
+                    &copy_hash,
+                    "failed",
                 );
                 report.errors.push(CleanError {
                     path: copy.path.clone(),
@@ -253,7 +270,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
             }
             if let Err(e) = journal_finish_clean(
                 cat,
-                &opts.out,
+                &opts.state,
                 jid,
                 &op_id,
                 &op,
@@ -287,7 +304,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
     }
 
     report.elapsed_ms = start.elapsed().as_millis();
-    let manifest = opts.out.join("manifests").join("clean.json");
+    let manifest = opts.state.join("manifests").join("clean.json");
     fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -346,7 +363,7 @@ mod tests {
             &mut cat,
             &CleanOptions {
                 plan: plan_path.clone(),
-                out: out.clone(),
+                state: out.clone(),
                 apply: false,
             },
             &pg,
@@ -365,7 +382,7 @@ mod tests {
             &mut cat,
             &CleanOptions {
                 plan: plan_path,
-                out: out.clone(),
+                state: out.clone(),
                 apply: true,
             },
             &pg,
@@ -383,7 +400,7 @@ mod tests {
             "copy sits in trash"
         );
 
-        let u = undo::undo(&mut cat, &out, &pg).unwrap();
+        let u = undo::undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u.restored, 1);
         assert_eq!(u.removed, 0);
         assert_eq!(u.errors.len(), 0);
@@ -393,7 +410,7 @@ mod tests {
         #[cfg(not(target_os = "windows"))]
         assert!(!Path::new(&rep.items[0].trash).exists());
 
-        let u2 = undo::undo(&mut cat, &out, &pg).unwrap();
+        let u2 = undo::undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u2.restored, 0);
         assert_eq!(u2.errors.len(), 0);
         drop(cat);
@@ -411,7 +428,7 @@ mod tests {
             &mut cat,
             &CleanOptions {
                 plan: plan_path,
-                out: out.clone(),
+                state: out.clone(),
                 apply: true,
             },
             &pg,
@@ -468,7 +485,7 @@ mod tests {
             &mut cat,
             &CleanOptions {
                 plan: plan_path,
-                out: out.clone(),
+                state: out.clone(),
                 apply: true,
             },
             &pg,
@@ -476,13 +493,13 @@ mod tests {
         .unwrap();
         assert_eq!(rep.moved, 1);
         fs::write(&b, b"user-new-file").unwrap();
-        let u = undo::undo(&mut cat, &out, &pg).unwrap();
+        let u = undo::undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u.restored, 0);
         assert_eq!(u.errors.len(), 1);
         assert_eq!(u.errors[0].stage, "restore_conflict");
         assert_eq!(fs::read(&b).unwrap(), b"user-new-file");
         fs::remove_file(&b).unwrap();
-        let u2 = undo::undo(&mut cat, &out, &pg).unwrap();
+        let u2 = undo::undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u2.restored, 1);
         assert_eq!(fs::read(&b).unwrap(), b"same");
         drop(cat);

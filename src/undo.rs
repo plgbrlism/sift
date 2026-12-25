@@ -30,14 +30,22 @@ pub struct UndoReport {
 }
 
 fn is_sift_created(op: &str) -> bool {
-    op.starts_with("quarantine:") || op.starts_with("organize:") || op.starts_with("cluster:")
+    op.starts_with("quarantine:")
+        || op.starts_with("organize:")
+        || op.starts_with("cluster:")
+        || op.starts_with("dates:")
 }
 
 fn is_clean(op: &str) -> bool {
     op.starts_with("clean:")
 }
 
-pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoReport> {
+pub fn undo(
+    cat: &mut Catalog,
+    out: &Path,
+    state: &Path,
+    progress: &Progress,
+) -> Result<UndoReport> {
     let start = Instant::now();
     let out_canon = fsutil::resolve_existing(out);
     let entries = cat.journal_entries()?;
@@ -119,7 +127,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
                         cat.set_journal_status(entry.id, "restored")?;
                         if let Err(e) = journal_finish(
                             cat,
-                            out,
+                            state,
                             jid,
                             &op_id,
                             "undo",
@@ -139,7 +147,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
                     Ok(_) => {
                         let _ = journal_finish(
                             cat,
-                            out,
+                            state,
                             jid,
                             &op_id,
                             "undo",
@@ -158,7 +166,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
                     Err(e) => {
                         let _ = journal_finish(
                             cat,
-                            out,
+                            state,
                             jid,
                             &op_id,
                             "undo",
@@ -178,7 +186,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
                 Err(e) => {
                     let _ = journal_finish(
                         cat,
-                        out,
+                        state,
                         jid,
                         &op_id,
                         "undo",
@@ -281,7 +289,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
                 report.removed += 1;
                 if let Err(e) = journal_finish(
                     cat,
-                    out,
+                    state,
                     jid,
                     &op_id,
                     "undo",
@@ -311,7 +319,7 @@ pub fn undo(cat: &mut Catalog, out: &Path, progress: &Progress) -> Result<UndoRe
             Err(e) => {
                 let _ = journal_finish(
                     cat,
-                    out,
+                    state,
                     jid,
                     &op_id,
                     "undo",
@@ -363,7 +371,7 @@ mod tests {
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
-        let r = apply::apply(&mut cat, &plan, &out, &pg).unwrap();
+        let r = apply::apply(&mut cat, &plan, &out, &out, &pg).unwrap();
         assert_eq!(r.placed, 1);
         (root, out, cat, r)
     }
@@ -375,13 +383,13 @@ mod tests {
         let dst = r.items[0].dst.clone();
         assert!(Path::new(&dst).exists());
         let pg = crate::progress::Progress::noop();
-        let u = undo(&mut cat, &out, &pg).unwrap();
+        let u = undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u.removed, 1);
         assert_eq!(u.errors.len(), 0);
         assert!(!Path::new(&dst).exists());
         assert!(root.join("a.jpg").exists());
         assert!(root.join("b.jpg").exists());
-        let u2 = undo(&mut cat, &out, &pg).unwrap();
+        let u2 = undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u2.removed, 0);
         assert_eq!(u2.skipped, 1);
         drop(cat);
@@ -396,7 +404,7 @@ mod tests {
         // User replaces sift copy with their own data at the same path.
         fs::write(&dst, b"user-own-data").unwrap();
         let pg = crate::progress::Progress::noop();
-        let u = undo(&mut cat, &out, &pg).unwrap();
+        let u = undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u.removed, 0);
         assert_eq!(u.errors.len(), 1);
         assert_eq!(u.errors[0].stage, "modified");
@@ -411,12 +419,12 @@ mod tests {
         let (_root, out, mut cat, r) = setup(&dir);
         let dst = r.items[0].dst.clone();
         let pg = crate::progress::Progress::noop();
-        assert_eq!(undo(&mut cat, &out, &pg).unwrap().removed, 1);
+        assert_eq!(undo(&mut cat, &out, &out, &pg).unwrap().removed, 1);
         assert!(!Path::new(&dst).exists());
         // User later creates a new file at the old journaled path.
         fs::create_dir_all(Path::new(&dst).parent().unwrap()).unwrap();
         fs::write(&dst, b"new-user-file").unwrap();
-        let u2 = undo(&mut cat, &out, &pg).unwrap();
+        let u2 = undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u2.removed, 0);
         assert_eq!(u2.errors.len(), 1);
         assert_eq!(u2.errors[0].stage, "modified");

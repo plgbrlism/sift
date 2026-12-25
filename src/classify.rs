@@ -49,7 +49,7 @@ pub struct ClassifyOptions {
     pub model: String,
     pub model_dir: PathBuf,
     pub frames_dir: PathBuf,
-    pub out: PathBuf,
+    pub state: PathBuf,
 }
 
 struct PreparedCategory {
@@ -452,7 +452,7 @@ pub fn classify(
         elapsed_ms: 0,
     };
     report.elapsed_ms = start.elapsed().as_millis();
-    let manifest = opts.out.join("manifests").join("classify.json");
+    let manifest = opts.state.join("manifests").join("classify.json");
     crate::fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -566,8 +566,8 @@ mod tests {
             taxonomy: tax_path,
             model: model_id.into(),
             model_dir: model_base,
-            frames_dir: out.join(".sift").join("frames"),
-            out: out.clone(),
+            frames_dir: dir.join("frames"),
+            state: out.clone(),
         };
         let pg = Progress::noop();
         let r = classify(&mut catalog, &opts, &pg).unwrap();

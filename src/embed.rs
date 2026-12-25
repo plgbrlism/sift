@@ -58,13 +58,13 @@ pub struct EmbedOptions {
     pub model: String,
     pub model_dir: PathBuf,
     pub frames_dir: PathBuf,
-    pub out: PathBuf,
+    pub state: PathBuf,
     pub limit: Option<usize>,
     pub batch_size: usize,
 }
 
-fn write_manifest(out: &Path, report: &EmbedReport) -> Result<()> {
-    let manifest = out.join("manifests").join("embed.json");
+fn write_manifest(state: &Path, report: &EmbedReport) -> Result<()> {
+    let manifest = state.join("manifests").join("embed.json");
     crate::fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(report)?).as_bytes(),
@@ -240,7 +240,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
     };
     if selected.is_empty() {
         report.elapsed_ms = start.elapsed().as_millis();
-        write_manifest(&opts.out, &report)?;
+        write_manifest(&opts.state, &report)?;
         return Ok(report);
     }
 
@@ -358,7 +358,7 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
         progress.add_failed((report.failed - failed_before) as u64);
     }
     report.elapsed_ms = start.elapsed().as_millis();
-    write_manifest(&opts.out, &report)?;
+    write_manifest(&opts.state, &report)?;
     Ok(report)
 }
 
@@ -417,7 +417,7 @@ mod tests {
                 model: "m".into(),
                 model_dir: dir.join("models"),
                 frames_dir: dir.join("frames"),
-                out: out.clone(),
+                state: out.clone(),
                 limit: None,
                 batch_size: 4,
             },

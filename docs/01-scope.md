@@ -1,16 +1,19 @@
 # Project Scope
 
 ## Problem
-Manually sorting thousands of accumulated photos and videos takes too much time. Simple rule-based sorting (filenames, dates, color histograms) cannot understand image content. Cloud AI/LLM sorting consumes tokens, runs slowly, and sends private media off-device.
+Manually sorting thousands of accumulated photos and videos takes too much time. Cloud AI/LLM sorting consumes tokens, runs slowly, and sends private media off-device. Real-archive testing showed that automatic categories are slow and collapse into broad buckets, while users mainly manage media by date.
 
 ## Goal
-Build a fast, local, CLI-driven Rust tool that:
+Build a fast, local, CLI-driven Rust sorter that:
 1. Cuts down the total volume of files by isolating duplicates first.
-2. Groups and categorizes the remaining unique media accurately on CPU using local vision embeddings and vector search.
+2. Recovers trusted capture dates (EXIF, video creation time, validated filename dates) and hardlinks/copies media into year/month/week folders without moving originals.
+3. Keeps semantic grouping and classification as experimental, opt-in commands, not part of the default workflow or Android target.
 
 ## In Scope
 - **Phase 1 (Deduplication):** Recursive scan, exact duplicate detection (images and videos), near-duplicate detection (images), automatic keeper selection, and non-destructive output (JSON manifest plus copy/hardlink into quarantine tree).
-- **Phase 2 (Semantic Grouping):** Video keyframe extraction, local CPU vision embedding generation, incremental on-disk vector caching, HNSW similarity indexing, visual clustering, and taxonomy-driven zero-shot classification.
+- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` hardlinks/copies into `<out>/<key>/<root-id>/<relative-path>`; undated bucket; no model. Android later reads MediaStore `DATE_TAKEN`.
+- **Path Split:** `--out` holds media only. Reports/catalog/journal/review/doctor go to platform data dir; frames/indices/models go to platform cache dir.
+- **Phase 2 (Experimental Semantic Grouping):** Video keyframe extraction, local CPU vision embedding generation, incremental on-disk vector caching, HNSW similarity indexing, visual clustering, and taxonomy-driven zero-shot classification. Kept opt-in after real-archive results showed broad categories and heavy runtime.
 - **CLI Workflow:** Headless, scriptable, composable commands with JSON output. Dry-run defaults.
 - **Configurable taxonomy:** User-supplied categories from prompts and/or example media, defined in an external TOML file.
 - **Non-destructive output:** Copy or hardlink first. Originals stay untouched unless an explicit move command is requested later.
@@ -28,7 +31,7 @@ Build a fast, local, CLI-driven Rust tool that:
 - Structures chosen for this target: content-hash keyed SQLite catalog, `rayon` parallel hashing, multi-index banding perceptual lookup, f16 embedding storage, `usearch` HNSW index.
 
 ## Output
-- Default output root: platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`), overridable with `--out` or `SIFT_OUT`.
+- Default media output root: platform pictures directory + `sift-sorted` (for example `~/Pictures/sift-sorted`), overridable with `--out` or `SIFT_OUT`. Data and cache dirs use platform `ProjectDirs` (`sift`) with `--data-dir`/`SIFT_DATA_DIR` and `--cache-dir`/`SIFT_CACHE_DIR` overrides.
 - First pass copies or hardlinks into the output tree. Source files are not modified.
 - Layout is defined in `02-architecture.md`.
 

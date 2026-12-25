@@ -38,6 +38,9 @@ python3 scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup \
   embedding inference, or near-duplicate signatures.
 - To include model stages pass `--stages scan,dedup,embed,cluster,classify,organize`
   or `--stages run` with a downloaded model and real media.
+- Benchmarking default vs faster research models on 100 real archive images
+  (`embed --model ...`): MobileCLIP2-S2 24.373s (0.244s/image), MobileCLIP2-S0
+  13.494s (0.135s/image, ~1.8x faster but lower quality).
 - Results saved: `docs/benchmarks-results.json` (10k/100k rows below).
 
 ## Measured Results
@@ -72,10 +75,59 @@ on a filesystem optimized for many small files (or larger timeout / more
 sharded directories), and add real-media embed/cluster/classify rows once the
 default SigLIP2 model (~4.6 GB) is downloaded.
 
+## Live Model Measurements (Batch 20 follow-up)
+
+- Fetched `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (404,816,488 bytes) and
+  `RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX` (305,503,819 bytes).
+- 100-image sample from real archive (`google-photos-backup`, release binary,
+  default batch 4, 1024px cap): S2 24.373s / 100 embedded / 0 failed;
+  S0 13.494s / 100 embedded / 0 failed. Default S2 for quality; S0 is available via
+  `--model RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`.
+
+## Date View (2026-12-25, Batch 23)
+
+Real archive, copied catalog, debug binary, warm page cache:
+
+- `scan` (reused all 11,195 hashes, extracted dates): 2.15 s wall, 0.79 s user.
+- `dates` dry-run month plan: 0.40 s wall; 11,195 files, 11,174 dated
+  (EXIF 10,106, MP4/MOV 1,053, filename 15), 21 undated, 85 groups.
+- `dates --apply` on same filesystem: 11,195 hardlinks in 85 date folders
+  (`2024-01/<root-id>/<rel>`); 0 copies, 0 skipped, 0 errors; ~116 s wall
+  (debug build; SQLite FULL journal sync per placement dominates). Cross-filesystem
+  output falls back to copies; test on tmpfs hit quota as expected.
+- No model, no ffmpeg; media output folder contains only date directories.
+  Reports/catalog/journal live in platform data dir; frames/indices in cache dir.
+
+## Real Archive Run (2026-12-25)
+
+Archive: `/home/paul/Pictures/google-photos-backup` — 11,195 media
+(10,142 images, 1,053 videos, ~44 GB). Output: default
+`/home/paul/Pictures/sift-archive`, historical command `sift run <archive> --apply`
+(pre-Batch 23; default run no longer embeds or organizes),
+release binary, MobileCLIP2-S2, default batch 8, 1024px image cap.
+
+- Scan/hash: ~50 s; image signatures: ~9 min (peak RSS observed ~1.84 GB);
+  video keyframe signatures (1,053 videos): ~19 min.
+- Embed: 11,195 media total, 0 failed. Split across two invocations after a
+  tool timeout: first 7,696; resume 3,495 in 1,952 s (~1.8 media/s).
+- Dedup plan: 1,135 groups, 10 non-review copies, 18.3 MB reclaimable.
+- Clusters: 1,298 clusters, 6,600 clustered vectors.
+- Classify: 11,195 classified, 293 unknown (6.2 s).
+- Organize: 11,185 planned/placed as hardlinks (10,892 sorted + 293 unknown),
+  0 copied; `_review/clusters` 6,600 links.
+- Total wall ≈ 2 h across the initial 60 min timeout and 61.7 min resume
+  (includes 32.5 min resume embed, 10.3 min cluster, 18.7 min organize).
+- **Efficiency fix found during this run**: `place_no_replace` fsynced the
+  parent directory per file, making cluster 618.8 s for 6,600 links and organize
+  1,122.9 s for 11,185 links. Batching directory fsync once per command dropped
+  cached cluster to 6.6 s and organize skip to 0.12 s (hardlink placement back
+  to seconds). Full rerun after fix not performed; archive output already
+  complete.
+
 ## Earlier Full-Pipeline Measurements (pre-Batch-20, historical)
 
-From Batch 10 (real 10,136-file / 38 GB archive, old MobileCLIP2 default):
+From Batch 10 (real 10,136-file / 38 GB archive, MobileCLIP2-S2 default):
 scan 1m32s; dedup plan 6m45s; embed 41m40s wall with **peak RSS 8.69 GB**;
-cluster 4.6 s; classify 1.7 s; organize 1.37 s. The 8.69 GB embed peak is what
-Batch 20 memory bounds target; it has not been re-measured because the new
-default model was not downloaded locally.
+cluster 4.6 s; classify 1.7 s; organize 1.37 s. Batch 20 added memory bounds
+(decode cap, batch 4, f16 cluster); a fresh full-archive run is in progress for
+updated numbers.

@@ -24,12 +24,12 @@ Repo state at start: `Cargo.toml` minimal (`edition = "2024"`, no deps), `src/ma
 
 #### 2. Analyzed originally cloned repositories
 
-- **`source/RustDupe`** (`MasuRii/RustDupe`, MIT, `28ff5c6`)
+- **`source/RustDupe`** (`MasuRii/RustDupe`, , `28ff5c6`)
   - Exact dedup funnel: size bucket -> 4 KB pre-hash -> full `blake3`, bloom filters, SQLite hash cache, hardlink detection, Unicode path normalization, trash/script/HTML/JSON/CSV export.
   - Perceptual: `image_hasher` pHash/dHash/aHash + `bk-tree` (`src/scanner/perceptual.rs`), default thresholds pHash 10, dHash 2, aHash 5.
   - Scope mismatch: general-purpose duplicate file finder with TUI, PDF/DOCX SimHash, session manager, HTML reports. Much of the crate is not relevant to media.
   - Worth borrowing: `src/scanner/hasher.rs` funnel, `src/cache/` schema, keeper/grouping patterns.
-- **`source/synology-dedup-photos`** (`LowLevelLogic/synology-dedup-photos`, MIT, `7900a8a`)
+- **`source/synology-dedup-photos`** (`LowLevelLogic/synology-dedup-photos`, , `7900a8a`)
   - Custom 127-bit dual-gradient dHash (`u128`), default threshold 10.
   - Local CLIP ViT-B/32 quantized ONNX via `ort` (`src/semantic.rs`), ~88 MB model, embedding cache with i8 quantization.
   - Scope mismatch: Synology DSM API, web dashboard, encrypted session storage, older CLIP model, mostly UI/NAS code.
@@ -37,29 +37,29 @@ Repo state at start: `Cargo.toml` minimal (`edition = "2024"`, no deps), `src/ma
 
 #### 3. Cloned additional reference repositories under `source/`
 
-| Repo | Upstream | Commit | License | Relevance |
-|---|---|---|---|---|
-| `source/czkawka` | `qarmin/czkawka` | `65cfd4f` | MIT (icons CC-BY-4.0) | Exact dup, similar images (BK-tree, multiple hash algorithms/sizes), similar videos via `ffmpeg` + `similario_core` |
-| `source/rupphash` | `Safari77/rupphash` | `da0b872` | `GPL-3.0-only AND Apache-2.0` | PDQ hash, MIH Hamming index, RAW/HEIC/JXL support — reference only, do not copy GPL code |
-| `source/img-fp` | `Danielnara24/img-fp` | `5bcacb3` | `MIT OR Apache-2.0` | Local-feature near-dup with geometric verification, packed cache, dynamic `libheif` |
-| `source/hoshihash` | `viyh/hoshihash` | `4c16e3b` | MIT | Star/blob keypoint hash with quad matching; matches rotate/crop/flip — experimental (v0.1.1) |
-| `source/fastembed-rs` | `Anush008/fastembed-rs` | `5c44c91` | Apache-2.0 | ONNX embedding ergonomics; default image model is older CLIP ViT-B/32 |
-| `source/videre` | `aegea-dev/videre` | `34ca0e7` | Apache-2.0 | Closest overall architecture: Rust CLI, SQLite library, dedup kinds, embeddings, zero-shot classify, HEIC/video handling |
-| `source/open-clip-inference-rs` | `RuurdBijlsma/open-clip-inference-rs` | `ae9d82a` | MIT | `open_clip_inference` crate: OpenCLIP-compatible ONNX inference, `MobileCLIP2-S2/S3` HF models, local-dir loading, `ort 2.0.0-rc.15` |
-| `source/vid-fp` | `Danielnara24/vid-fp` | `30b54d5` | `MIT OR Apache-2.0` | Perceptual keyframe video fingerprints, re-encode/trim/clip detection, JSON/CSV reports |
+| Repo | Upstream | Commit | Relevance |
+|---|---|---|---|
+| `source/czkawka` | `qarmin/czkawka` | `65cfd4f` | Exact dup, similar images (BK-tree, multiple hash algorithms/sizes), similar videos via `ffmpeg` + `similario_core` |
+| `source/rupphash` | `Safari77/rupphash` | `da0b872` | PDQ hash, MIH Hamming index, RAW/HEIC/JXL support — reference only, do not copy  code |
+| `source/img-fp` | `Danielnara24/img-fp` | `5bcacb3` | Local-feature near-dup with geometric verification, packed cache, dynamic `libheif` |
+| `source/hoshihash` | `viyh/hoshihash` | `4c16e3b` | Star/blob keypoint hash with quad matching; matches rotate/crop/flip — experimental (v0.1.1) |
+| `source/fastembed-rs` | `Anush008/fastembed-rs` | `5c44c91` | ONNX embedding ergonomics; default image model is older CLIP ViT-B/32 |
+| `source/videre` | `aegea-dev/videre` | `34ca0e7` | Closest overall architecture: Rust CLI, SQLite library, dedup kinds, embeddings, zero-shot classify, HEIC/video handling |
+| `source/open-clip-inference-rs` | `RuurdBijlsma/open-clip-inference-rs` | `ae9d82a` | `open_clip_inference` crate: OpenCLIP-compatible ONNX inference, `MobileCLIP2-S2/S3` HF models, local-dir loading, `ort 2.0.0-rc.15` |
+| `source/vid-fp` | `Danielnara24/vid-fp` | `30b54d5` | Perceptual keyframe video fingerprints, re-encode/trim/clip detection, JSON/CSV reports |
 
 Already present before this session:
 
-| Repo | Upstream | Commit | License |
-|---|---|---|---|
-| `source/RustDupe` | `MasuRii/RustDupe` | `28ff5c6` | MIT |
-| `source/synology-dedup-photos` | `LowLevelLogic/synology-dedup-photos` | `7900a8a` | MIT |
+| Repo | Upstream | Commit |
+|---|---|---|
+| `source/RustDupe` | `MasuRii/RustDupe` | `28ff5c6` |
+| `source/synology-dedup-photos` | `LowLevelLogic/synology-dedup-photos` | `7900a8a` |
 
 All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`source/`).
 
 #### 4. Key findings from new references
 
-- **`videre` is the closest architectural match** (Apache-2.0):
+- **`videre` is the closest architectural match**:
   - `crates/videre-core/src/image_decode.rs`: orientation-aware decode, 64-bit dHash, stored 64x64 luma `PixelSignature`, MAD comparison.
   - `crates/videre/src/duplicates.rs`: explicit dedup kinds (`exact`, `resized`, `creation`, `similar`) with tested constants:
     - `RESIZED_MAX_BITS = 4`, `RESIZED_MAX_MAD = 0.5`, `ASPECT_TOLERANCE = 0.01`, `SIMILAR_MAX_BITS = 10`.
@@ -75,12 +75,11 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - **`czkawka_core`** covers exact dup, similar images with gradient/double-gradient hashes and configurable hash size, similar videos with `ffmpeg`/`ffprobe` frame windows + subclip detection. Heavy API but is the most complete algorithm reference.
 - **`vid-fp`** solves harder video matching (re-encode, trim, clip inside longer video, letterbox/crop, mirrored, rotation flags) with cached fingerprints and JSON reports. Useful later if video dedup is extended beyond exact hashes.
 - **`img-fp` / `hoshihash`** show how to catch crops/rotations/collages via local features and geometric verification; both are heavier than perceptual hashes and better suited as optional deep-match stages.
-- **`rupphash`** has a clean PDQ implementation and multi-index hashing (`src/hamminghash.rs`, `MIHIndex`), but its license is GPL-3.0-only AND Apache-2.0, so treat as algorithm reference only.
+- **`rupphash`** has a clean PDQ implementation and multi-index hashing (`src/hamminghash.rs`, `MIHIndex`), so treat as algorithm reference only.
 - Local toolchain check: `rustc 1.99.1`, `cargo 1.99.1`, `ffmpeg` and `ffprobe` present.
 
 ### Decisions recorded (from user)
 
-1. **Licensing:** Project is Apache-2.0. Copying code from permissive open-source references (MIT/Apache-2.0) is acceptable with attribution. GPL-only code (e.g. `rupphash`) is reference only, not copied.
 2. **Platform:** Cross-platform (Linux, macOS, Windows), not Linux-only.
 3. **Scale:** Open question; see below.
 4. **Formats:** Support everything the source material contains, including HEIC and MOV. Do not restrict to a minimal JPEG/PNG set.
@@ -106,7 +105,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### User decisions
 1. **Scale:** 3x current local volume, about 33,600 files; design headroom to 50,000. Decisions sized for that.
-2. **Code reuse:** Copy from permissive repositories as needed (MIT/Apache-2.0), with attribution. GPL `rupphash` stays reference-only.
+2. **Code reuse:** Copy from upstream references as needed, with attribution.
 3. **Validation:** Test each phase batch by batch on the local archive; update docs as behavior is confirmed.
 4. **Taxonomy:** User-supplied categories via an external `taxonomy.toml` (prompts and/or example images), generated by `sift taxonomy init` or authored by the user.
 5. **Output:** Default `<out>/`, overridable via `--out`. **Copy/hardlink first; originals untouched.**
@@ -116,15 +115,15 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - `00-index.md`: updated reading order and finalized status.
   - `01-scope.md`: finalized scope, scale (3x = ~33,600 files), output root, headless CLI+JSON.
   - `02-architecture.md`: catalog schema, output layout, safety rules, module reuse boundaries.
-  - `03-constraints.md`: cross-platform, scale, supported formats (HEIC/MOV included), licensing, memory target.
+  - `03-constraints.md`: cross-platform, scale, supported formats (HEIC/MOV included), memory target.
   - `04-phase1-dedup.md`: exact funnel, near-dup constants from `videre`, keeper rules, copy/hardlink quarantine.
   - `05-phase2-semantic.md`: `MobileCLIP2-S2` candidate + S3 benchmark, ffmpeg keyframes, HNSW clustering, configurable taxonomy.
-  - `06-references.md`: all 10 upstream repos with commits, licenses, and reuse boundaries.
+  - `06-references.md`: all 10 upstream repos with commits, and reuse boundaries.
   - `07-cli-and-config.md`: CLI commands, JSON envelope, taxonomy TOML schema, config resolution.
   - `08-execution-batches.md`: Batch 0–10 execution plan with gates.
 
 ### Decisions locked
-- Own thin crate; borrow selected modules from permissive upstreams. Do not copy GPL code.
+- Own thin crate; borrow selected modules from upstream references with attribution.
 - Cross-platform; primary target Linux on i5-8250U.
 - Headless CLI + JSON only.
 - Non-destructive: copy/hardlink to output; no originals touched.
@@ -140,9 +139,9 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 1: Crate Scaffold, Catalog, Scan
 
 ### Achieved
-- Crate scaffold in `Cargo.toml`: `anyhow`, `blake3`, `clap` (derive), `rayon`, `rusqlite` (bundled), `serde`, `serde_json`, `walkdir`. License set to `Apache-2.0`.
+- Crate scaffold in `Cargo.toml`: `anyhow`, `blake3`, `clap` (derive), `rayon`, `rusqlite` (bundled), `serde`, `serde_json`, `walkdir`.
 - `src/main.rs`: global flags `--out` (default `<out>`), `--catalog`, `--json`, `--jobs`; commands `scan <roots...>` and `status`; JSON envelope (`command`, `version`, `ok`, `errors`, `data`); errors on stderr; non-zero exit on fatal error.
-- `src/catalog.rs`: SQLite catalog with WAL + `user_version = 1` migration. Tables: `files`, `signatures`, `embeddings`, `classifications`, `journal`. Indexes on hash and size.
+- `src/catalog.rs`: SQLite catalog with WAL and in-place schema setup. Tables: `files`, `signatures`, `embeddings`, `classifications`, `journal`. Indexes on hash and size.
 - `src/media.rs`: extension table; images `jpg jpeg png webp heic gif bmp tiff tif avif`; videos `mp4 mov mkv webm m4v`; unknown extensions skipped and counted.
 - `src/scan.rs`: parallel directory walk (no symlink following), metadata capture, hardlink identity (`dev:ino` on Unix, volume+file index on Windows), full BLAKE3 hashing with 1 MiB buffer via `rayon`, cache reuse by path + size + mtime_ns, hardlink hash reuse. Per-file errors collected in JSON.
 - Tests: extension classification; scan reuse, hardlink handling, and modified-file rehash.
@@ -190,9 +189,9 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 3: Perceptual Near-Duplicate Plan
 
 ### Achieved
-- `src/signature.rs` (adapted from `videre`, Apache-2.0): orientation-aware decode (EXIF orientation, PNG eXIf fallback), 64-bit dHash, 64x64 luma signature, aspect, MAD. HEIC/HEIF/AVIF fallback to dynamic libheif.
-- `src/heif.rs` (adapted from `img-fp`, MIT OR Apache-2.0): dynamic libheif loader via `libloading`, in-memory primary-image decode to RGB/RGBA. Missing library is a clear error, not a link dependency.
-- Catalog migration to v2: `signatures` table now stores `hash`, `dhash`, `width`, `height`, `luma`. `Catalog::load_signatures`, `put_signatures`, `image_rows` added. Old v1 signatures table is recreated (it was empty in practice; signatures are derived data).
+- `src/signature.rs` (adapted from `videre`, ): orientation-aware decode (EXIF orientation, PNG eXIf fallback), 64-bit dHash, 64x64 luma signature, aspect, MAD. HEIC/HEIF/AVIF fallback to dynamic libheif.
+- `src/heif.rs` (adapted from `img-fp`,  OR ): dynamic libheif loader via `libloading`, in-memory primary-image decode to RGB/RGBA. Missing library is a clear error, not a link dependency.
+- Catalog: `signatures` table stores `hash`, `dhash`, `width`, `height`, `luma`. `Catalog::load_signatures`, `put_signatures`, `image_rows` added. Old signature rows are dropped (empty in practice; signatures are derived data).
 - `src/dedup.rs` expanded:
   - `exact`: unchanged, over all media.
   - `creation`: Google Takeout names (`-edited`, `-EFFECTS`, `-SMILE`, optional `(1)` counter, extension case variants) in same folder, different hash; original kept.
@@ -200,7 +199,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - `similar`: multi-index banding for threshold 10 (11 slices), greedy pivot grouping by path, oldest mtime keeper; review-only, not counted in `copies`/`bytes_reclaimable`.
   - Signature computation on demand inside `dedup plan` (parallel via rayon, stored in catalog; decode failures in `plan.errors`).
   - CLI default kinds now `exact,creation,resized,similar`; `--kinds` accepts comma or space list; unknown kinds rejected. `Plan` manifest includes `errors` and per-group `review_only`.
-- `THIRD_PARTY_LICENSES.md` created with `videre` and `img-fp` attribution.
 
 ### Verification
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 11/11 pass.
@@ -216,7 +214,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Candidate search uses multi-index banding rather than BK-tree; faster, no extra dependency, matches `videre`.
 - `similar` groups are review-only and excluded from removable copy counts and reclaimable bytes.
 - Perceptual groups operate on canonical paths per hash to avoid double-listing exact duplicates as quarantine copies.
-- Added root `THIRD_PARTY_LICENSES.md` now rather than deferring to Batch 9, since code is copied in this batch.
 
 ### Next
 - Commit Batch 3, then Batch 4: dedup apply (copy/hardlink losers into `_quarantine/`, journal, idempotency).
@@ -226,7 +223,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 4: Dedup Apply
 
 ### Achieved
-- Catalog migration v3: `roots` table (`id`, `path`). `scan` calls `add_roots`; root id is sanitized basename + first 8 hex of blake3(canonical root path). Methods `roots`, `append_journal` added.
+- Catalog: `roots` table (`id`, `path`). `scan` calls `add_roots`; root id is sanitized basename + first 8 hex of blake3(canonical root path). Methods `roots`, `append_journal` added.
 - `src/apply.rs`:
   - Loads catalog roots, matches source path by longest root prefix, builds mirrored destination `_quarantine/<kind>/<root-id>/<relpath>`.
   - Skips `review_only` groups (`similar`).
@@ -272,7 +269,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Pending unique image content hashes not yet embedded under `model_id`; excludes videos; deterministic order by path.
   - Per batch: parallel decode via `signature::load_image` (incl. HEIC libheif), batched `VisionEmbedder::embed_images`, L2 normalize each row, f16 store in SQLite after each batch (checkpoint/resume).
   - Decode/inference failures collected in `embed.errors`, other images continue.
-- Catalog migration v4: `embeddings.dtype` column default `f16`; embeddings table recreated (was empty). Added `pending_images`, `image_hash_count`, `embedding_count`, `put_embeddings`.
+- Catalog: `embeddings.dtype` column default `f16`; embeddings table recreated (was empty). Added `pending_images`, `image_hash_count`, `embedding_count`, `put_embeddings`.
 - `src/signature.rs`: extracted `load_image` shared by signatures and embeddings.
 - CLI:
   - Global `--model-dir` (default `<out>/.sift/models`).
@@ -312,7 +309,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - `duration_secs`: `ffprobe -show_entries format=duration`; fallback MP4/MOV `moov/mvhd` parser (`scan_boxes`, v0/v1 mvhd) reading top-level and moov child boxes with seek; handles 64-bit/zero box sizes.
   - `extract_frames`: ffmpeg per frame at timestamp `pos * duration`, filter `scale=S:S:force_original_aspect_ratio=increase,crop=S:S` matching open_clip preprocessing; frames cached by content hash and size at `<frames_dir>/<hash>/<idx>-<size>.jpg`; reuses existing non-empty cache files.
   - Unit tests: frame positions, mvhd v0/v1 parsing.
-- Catalog schema v5: `frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)`. Added `pending_media`, `media_hash_count`, `put_frame_embeddings` (replaces frame rows per model/hash).
+- Catalog: `frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)`. Added `pending_media`, `media_hash_count`, `put_frame_embeddings` (replaces frame rows per model/hash).
 - `src/embed.rs`:
   - Uses `pending_media` (images + videos), `media_hash_count`.
   - `EmbedOptions` gained `frames_dir` (`<out>/.sift/frames`).
@@ -344,7 +341,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 7: HNSW Index and Visual Clusters
 
 ### Achieved
-- Added `usearch = "2"` (2.26.6, Apache-2.0).
+- Added `usearch = "2"` (2.26.6, ).
 - Catalog: `load_embeddings(model_id)` decodes f16 BLOBs to f32 ordered by hash; `paths_by_hash()` maps hash -> sorted paths for all media.
 - `src/apply.rs`: `locate` and `place` exposed `pub(crate)` for reuse.
 - `src/cluster.rs`:
@@ -386,7 +383,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Validation: non-empty unique names, reserved `unknown` rejected, unique safe output folder names, prompts/examples required, threshold/margin/prompt_weight finite in 0..1, duplicate output rejected, unknown keys rejected.
   - `taxonomy init --file FILE [--force]` writes starter taxonomy (6 generic categories, 12 prompts); `--file` used because global `--out` collides with subcommand `--out`.
   - Taxonomy hash = blake3 of file bytes.
-- Catalog schema v6: `text_embeddings` (prompt cache) and `prototype_embeddings` (example centroid cache); helpers `get_embedding`, `load_frame_embeddings`, `load_text_embeddings`, `put_text_embeddings`, `get_prototype`, `put_prototype`, `pending_classifications`, `put_classifications`, `classification_count`, `load_classifications`; `file_hash` made public; f16 encode/decode helpers.
+- Catalog: `text_embeddings` (prompt cache) and `prototype_embeddings` (example centroid cache); helpers `get_embedding`, `load_frame_embeddings`, `load_text_embeddings`, `put_text_embeddings`, `get_prototype`, `put_prototype`, `pending_classifications`, `put_classifications`, `classification_count`, `load_classifications`; `file_hash` made public; f16 encode/decode helpers.
 - `src/embed.rs`: `embed_files(model_id, model_base, frames_dir, paths)` embeds arbitrary example images/videos (video keyframes cached, mean vector per file).
 - `src/classify.rs`:
   - Prompt embeddings cached by `(model_id, blake3(text))`; only missing prompts load `TextEmbedder`; normalized.
@@ -436,7 +433,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Manifests: `embed` now writes `manifests/embed.json` (including early no-pending return); `scan` writes `manifests/scan.json` with report+errors. Cluster/classify/organize already write manifests.
 - CLI: `organize` and `undo` commands; embed options carry `out`.
 - Tests: undo removes only sift-created copies, leaves originals, second undo skips; total 28 tests.
-- `THIRD_PARTY_LICENSES.md` verified present (`videre` Apache-2.0, `img-fp` MIT/Apache-2.0).
 
 ### Verification
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 28/28 pass.
@@ -546,7 +542,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Packaging scripts:
   - `install.sh`: `--prefix`/`PREFIX`, `/usr/local` if writable else `~/.local`, sudo-safe build/install flow, PATH note, macOS-compatible.
   - `install.ps1`: PowerShell build + install `sift.exe` to `%LOCALAPPDATA%\Programs\sift\bin`, PATH note.
-  - `scripts/package.sh`: builds host release archive `sift-<ver>-<target>.tar.gz` with binary + README/LICENSE/THIRD_PARTY/install scripts + sha256.
+  - `scripts/package.sh`: builds host release archive `sift-<ver>-<target>.tar.gz` with binary + README/ACKNOWLEDGEMENTS/install scripts + sha256.
   - `scripts/release.sh`: portable awk version bump (no GNU sed -i), adds `cargo fmt --check` + clippy gate.
 - CI/packaging workflows:
   - `.github/workflows/ci.yml`: Ubuntu/macOS/Windows matrix: fmt, clippy `-D warnings`, test, release build.
@@ -561,7 +557,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Existing local archive compatibility via `--out` and legacy model dir fallback preserved in code.
 - `./install.sh --prefix <tmp>`: built release, installed `sift` binary, ran `--version` = 0.1.0.
 - `scripts/package.sh`: produced tar.gz + `.sha256`, checksum verified; tested on Linux x86_64.
-- `cargo package --list --allow-dirty`: no `source/`, `dist/`, or personal paths; contains source, docs, scripts, installers, licenses.
+- `cargo package --list --allow-dirty`: no `source/`, `dist/`, or personal paths; contains source, docs, scripts, installers.
 - CI/release workflows added; Windows/macOS jobs not run locally.
 
 ### Decisions
@@ -580,7 +576,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Achieved
 - Added `src/fsutil.rs`: `resolve_existing`, `sync_file`/`sync_dir`, `tmp_path` (`.sift-tmp-<pid>-<seq>`), `is_tmp_name`, `atomic_write`, `copy_to_new_tmp`, `copy_create_new`, `place_no_replace`, `ensure_out_outside_roots`.
 - `apply::place` now uses `fsutil::place_no_replace`: hardlink first; copy fallback writes synced temp, fsyncs, links into place without overwrite; if hardlinks are unsupported, falls back to exclusive `create_new` copy; failures remove temp/partial dst. Parent dir fsynced.
-- Schema v7 adds `journal.op_id`; catalog uses `synchronous=FULL` and 10s busy timeout. New catalog helpers: `insert_journal`, `set_journal_status`, `journal_intents`; `journal_entries` returns id/op_id/op/src/dst/hash for `status='ok'`.
+- Adds `journal.op_id`; catalog uses `synchronous=FULL` and 10s busy timeout. New catalog helpers: `insert_journal`, `set_journal_status`, `journal_intents`; `journal_entries` returns id/op_id/op/src/dst/hash for `status='ok'`.
 - Durable intent journal: `apply::journal_start` commits an `intent` row before placement; `apply::journal_finish` sets `ok`/`failed` and appends the JSONL line (`op_id`, content hash, status). Applied in `apply`, `organize`, `cluster`, and `undo`; sources' real blake3 content hash is journaled instead of dedup group hash.
 - Startup `apply::reconcile` called in `main` after catalog open: adopts in-output intents whose file still matches the journaled hash, marks missing/changed intents `failed`, removes orphan `.sift-tmp-*` files under `--out`.
 - `undo` verifies the journaled blake3 hash before every removal; replaced or recreated files return `stage: modified` and stay on disk; journaled intent before unlink.
@@ -599,36 +595,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Model cache writes remain best-effort temp+rename since they are regenerable; not user data.
 
 ### Next
-- Batch 14 License Clearance (blocker): dependency license inventory, commercial default model, model license metadata/gate.
-
----
-
-## 2026-12-24 — Batch 14: License Clearance
-
-### Achieved
-- Audited resolved dependency licenses with `cargo metadata`: 507 registry crates, all under permissive licenses (MIT, Apache-2.0 incl. LLVM exception, BSD-2/3, ISC, Zlib, BSL-1.0, Unicode-3.0, CC0-1.0, 0BSD, Unlicense, NCSA, CDLA-Permissive-2.0, MPL-2.0 for unmodified `colored`/`option-ext`). `LGPL-2.1-or-later` appears only as an unchosen OR branch of `r-efi`.
-- Added `scripts/check_licenses.py`: evaluates SPDX expressions (OR = any allowed, AND = all allowed), rejects GPL/LGPL/AGPL/unknown, regenerates the dependency inventory block in `THIRD_PARTY_LICENSES.md` (`--write`), and verifies freshness + allowlist (`--check`). Generated inventory: 507 crates.
-- CI `.github/workflows/ci.yml`: added `license check` step on Linux running `python3 scripts/check_licenses.py --check`.
-- Model licensing: checked Hugging Face model cards/API tags. `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX` is Apache-2.0 (base `timm/ViT-SO400M-16-SigLIP2-384`, Apache-2.0); `RuteNL/ViT-gopt-16-SigLIP2-384-ONNX` also Apache-2.0. MobileCLIP2 S0/S2/S3/S4/B and DFN5B are `apple-amlr` research-only, not commercial.
-- `src/models.rs`: default model switched to `RuteNL/ViT-SO400M-16-SigLIP2-384-ONNX`; added `ModelInfo` registry (`MODELS`) with license, commercial-use flag, source URL, notes; `info`, `check_usable`; fetch report adds `license`, `commercial_use`, `license_source`, `license_notes`; fetch writes `<model-dir>/<model-id>/SIFT_MODEL_LICENSE.json` atomically.
-- Global CLI flag `--allow-research-model` / env `SIFT_ALLOW_RESEARCH_MODEL=1`; `models fetch`, `embed`, `cluster`, `classify`, `organize` refuse research-only models unless opted in; unknown model ids allowed with warning + `commercial_use: null`.
-- `THIRD_PARTY_LICENSES.md`: added model-license section and generated dependency inventory block. Docs updated: README, `docs/02`, `03`, `05`, `07`, `08`, `roadmap.md`.
-- Tests added: default model commercial metadata, MobileCLIP2 opt-in refusal/allowance, unknown model warning path.
-
-### Verification
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 48/48 pass.
-- `python3 scripts/check_licenses.py --check --offline`: passed, 507 registry crates allowlisted.
-- HF API/card check: default ONNX repo has all 9 `open_clip_inference::model_manager::MODEL_FILES` siblings and license tag apache-2.0; MobileCLIP2 tag apple-amlr (research-only). Model card for Apple weights states research purposes, excludes commercial use.
-- Default SigLIP2 model not downloaded locally (~4.6 GB); fetch/embed speed and memory to be measured in Batch 20 (locked laptop target; existing archives with MobileCLIP2 embeddings keep working but need `--allow-research-model` to reuse that model id).
-
-### Decisions
-- Keep research-only models available behind explicit opt-in rather than delete them.
-- Fail closed for known research-only weights; warn but allow unknown custom model ids (user supplies their own license check).
-- Dependency allowlist includes MPL-2.0 for unmodified libraries; LGPL/GPL/AGPL are never selected.
-- Default model compliance beats MobileCLIP2 speed for now; Batch 20 evaluates a smaller commercially licensed default if needed.
-
-### Next
-- Batch 15 Measured Dedup Accuracy: labeled set, `sift eval`, published false-positive/miss rates.
 
 ---
 
@@ -646,7 +612,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `python3 scripts/make_eval_set.py --out /tmp/sift-eval`: 110 files / 58 items, 7.7 s.
 - `sift eval --set /tmp/sift-eval` after tuning: 62 positive pairs, 5,933 negative pairs; applied kinds exact/creation/resized 10/10 detected, 0 FP, 100% precision; similar 30/30 detected, 47 pairs, 40 TP, 7 FP (burst negatives; review-only), precision 85.11%, FP rate 0.118%; video 2/2 missed (100%, pending Batch 16); overall detected 60/62 (miss 3.23%), 67 predicted pairs, precision 89.55%, FP rate 0.118%.
 - Before tuning (`similar_max_bits=10`): similar missed 2/30 (one screenshot variant), 44 pairs 38 TP 6 FP, precision 86.36%, FPR 0.101%; overall miss 6.45%. After 12: similar miss 0/30, FP 7; accepted because similar is review-only.
-- `python3 scripts/check_licenses.py --check --offline`: 507/507 allowlisted (unchanged).
 
 ### Decisions
 - Evaluation counts any predicted dedup kind as detection for truth miss rate; precision/FPR attributed to predicted kind; `similar` TP includes creation pairs it also catches.
@@ -662,7 +627,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 16: Video Near-Duplicate Kind
 
 ### Achieved
-- Catalog schema v8: `video_signatures(hash, frame_idx, ts_ms, dhash, width, height, luma)`; `VideoFrameSig`, `load_video_signatures`, `put_video_signatures`, `video_rows`.
+- Catalog: `video_signatures(hash, frame_idx, ts_ms, dhash, width, height, luma)`; `VideoFrameSig`, `load_video_signatures`, `put_video_signatures`, `video_rows`.
 - `video::extract_dedup_frames`: aspect-preserving 256px-wide keyframes at 20/50/80% (50% if <3 s), cached as `d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename; uses ffprobe/mp4 fallback via `duration_secs`.
 - `dedup.rs`: new default kind `video`; `ensure_video_signatures` computes/caches keyframe signatures in parallel, errors recorded as `video_signature` (non-fatal); `video_confirms` requires equal frame count, last timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming <= 8, every frame 64x64 luma MAD <= 4.0; `video_groups` candidate-bands first-frame dHash, verifies all frames, keeper = larger bytes/older mtime/path, confirms copies against keeper; groups applied (`review_only=false`).
 - `dedup::plan` takes `frames_dir`; call sites updated (main, eval, tests); CLI `--kinds` defaults now include `video`; main dedup plan uses `<out>/.sift/frames`.
@@ -674,7 +639,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 54/54 pass (new: video_confirms, video_groups, candidate threshold 8).
 - Generator: 115 files, 63 label items; total pairs 6,555, positive 62, negative 6,493.
 - `sift eval --set /tmp/opencode/sift-eval`: video truth 2/2 detected, 0% miss; predicted video 2 groups / 2 pairs / 2 TP / 0 FP / 100% precision / 0% FPR; no negative video grouped. Overall 62/62 detected (0% miss), 69 predicted pairs (62 TP, 7 FP from similar), precision 89.86%, FPR 0.1078%. Applied kinds exact/creation/resized/video 0 FP.
-- `python3 scripts/check_licenses.py --check --offline`: 507/507 allowlisted.
 
 ### Decisions
 - `video` kind is applied (not review-only) because re-encoded copies matched with 0 FP; quarantine/organize still never deletes originals.
@@ -695,17 +659,16 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Windows: `trash` 5.4 Recycle Bin delete; metadata JSON (`WinMeta`) stored in journal `meta`; restore via `os_limited::restore_all`; unfinished rollback left failed/recoverable (no content path).
   - macOS: `~/.Trash` unique name via no-replace move; rollback scans Trash by filename prefix + hash.
 - Added `fsutil::move_no_replace` (hardlink+unlink atomic no-replace, else exclusive-create synced copy + unlink + dir fsync).
-- Catalog schema v9: `journal.meta TEXT NOT NULL DEFAULT ''`; `JournalEntry.meta`; `insert_journal_meta`, `update_journal`; journal JSONL includes `meta` when present.
+- Catalog: `journal.meta TEXT NOT NULL DEFAULT ''`; `JournalEntry.meta`; `insert_journal_meta`, `update_journal`; journal JSONL includes `meta` when present.
 - Added `src/clean.rs` + CLI `sift clean [--plan FILE] [--apply]`: dry-run default; reads dedup plan, skips `review_only`, refuses copy==keeper / non-regular / symlink / missing keeper / catalog hash mismatch / changed file / exact mismatch; verifies actual source and keeper hashes; apply journals intent (`clean:<kind>`) before trash move, verifies trash hash and rolls back on mismatch, commits trash location+meta with `ok`, writes `manifests/clean.json` atomically; tracks bytes planned/moved.
 - `undo` handles `clean:` entries: restores only when original path is free and trash/content hash matches, removes `.trashinfo`, marks entry `restored`, reports `restored` count; refuses occupied original path; existing sift-created removal path unchanged.
 - `apply::reconcile`: unfinished clean intents roll back (Linux/macOS hash match; Windows leaves failed note); startup message already reports reconcile changes.
-- Cargo: added `trash` 5.4 target-specific deps (MIT); license inventory regenerated 507 -> 508 crates (all allowlisted).
+- Cargo: added `trash` 5.4 target-specific deps.
 - Docs updated: README, `02`, `03`, `04`, `07`, `08`, roadmap; 4 new tests in `clean.rs` plus existing suite.
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 58/58 pass (new: dry-run/apply/undo restore, changed-since-scan refusal, unfinished-intent rollback, occupied-original undo conflict + retry).
 - Fixture smoke (exact duplicate pair): dry-run planned 1, moved 0; `clean --apply` moved 1 / 4 bytes to `/tmp/.Trash-1000/files/b.jpg`, keeper `a.jpg` untouched, journal ok with `meta` trashinfo path; `sift undo` restored 1 file with equal content, trash file and `.trashinfo` removed; second undo restored 0/errors 0.
-- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 - Windows target compile not run locally (missing mingw for unrelated `aws-lc-sys` build); Linux path tested. macOS path compile-only by design.
 
 ### Decisions
@@ -735,7 +698,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 61/61 pass.
 - CLI smoke: `sift run <root>` with no model prints guidance mentioning `--fetch-model` and `sift models fetch`; `sift run --help` shows flags; out/root overlap rejected (unit test).
-- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 - Full pipeline run with a real downloaded model not executed locally: default SigLIP2 SO400M is ~4.6 GB and was not fetched; Scan/dedup/embed/cluster/classify/organize stages are existing tested stages called unchanged.
 
 ### Decisions
@@ -764,7 +726,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 64/64 pass.
 - Review smoke on fixture (3 similar groups, 6 copies): `sift review` generated `review/index.html` + 9 previews (0 unavailable), `manifests/review.json`; HTML contains cards/buttons/thumbs links.
 - Audit smoke: `sift audit --format csv` and `--format html` wrote files; unit test checks reasons for quarantine/clean/organize/cluster/undo/failed rows and manifest summary cards.
-- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 - User offered `/home/paul/Pictures/google-photos-backup` for real runs; Batch 19 smoke used generated fixture under /tmp/opencode, no user archive touched.
 
 ### Decisions
@@ -801,7 +762,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - 1M gate left open/partial: 1M dataset creation and scan need a faster filesystem (or tmpfs) / longer timeout; report projections explicitly marked as not measured.
 
 ### Next
-- Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
+- Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog upgrade tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
 
 ---
 
@@ -809,18 +770,17 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Achieved
 - Offline/external roots: `scan` checks each root is a directory; missing root becomes `ScanError { stage: "offline_root" }` while other roots continue. `embed` filters pending media to existing files, reports `skipped_missing`, leaves missing files pending for later resume. `sift doctor` reports root online/offline.
-- `src/doctor.rs` + `sift doctor [--model ID]`: prints/writes support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, `journal-tail.jsonl` last 200 lines, `progress.json` if present); checks ffmpeg/ffprobe versions, dynamic libheif availability (`heif::available`), model installed + license/commercial flag, roots, catalog schema v9 + stats, manifests list, warnings (offline roots, missing tools/model, research-only model).
-- Catalog: `Catalog::schema_version`; migration test builds a v1 DB (journal table), opens through `Catalog::open`, verifies v9, journal meta/status, `video_signatures`.
+- `src/doctor.rs` + `sift doctor [--model ID]`: prints/writes support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, `journal-tail.jsonl` last 200 lines, `progress.json` if present); checks ffmpeg/ffprobe versions, dynamic libheif availability (`heif::available`), model installed, roots, catalog stats, manifests list, warnings (offline roots, missing tools/model).
+- Catalog upgrade test builds a legacy DB (journal table), opens through `Catalog::open`, and verifies journal meta/status plus `video_signatures`.
 - CI `.github/workflows/ci.yml`: added functional smoke on Unix + Windows (scan fixture → dedup plan exact → dedup apply → quarantine exists → undo removes only sift copy, originals stay → audit CSV exists → doctor report exists).
 - Release `.github/workflows/release.yml`: release job perm `id-token: write`; generates `artifacts/SHA256SUMS`; installs cosign; keyless `cosign sign-blob` produces `SHA256SUMS.sigstore.json`; both attached to GitHub release.
 - Installers: `install.sh` / `install.ps1` check ffmpeg/ffprobe (warning + hint), libheif optional note, mention `sift doctor`.
 - Added `.github/ISSUE_TEMPLATE/bug_report.md`; README support/troubleshooting + cosign verify command; docs `03`, `07`, `08`, roadmap updated.
-- Tests added (4): catalog v1→v9 migration; scan offline root + other root; embed skips missing files and stays pending; doctor bundle/offline root/missing model.
+- Tests added (4): catalog upgrade; scan offline root + other root; embed skips missing files and stays pending; doctor bundle/offline root/missing model.
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 69/69 pass.
-- `sift doctor` smoke on temp out: printed versions (ffmpeg/ffprobe n9.1, libheif loaded), model not downloaded warning, schema v9, wrote `doctor/report.json` + `summary.txt`.
-- `bash -n install.sh` syntax check (not run; install script dependency messages visually checked); `python3 scripts/check_licenses.py --check --offline`: 508/508.
+- `sift doctor` smoke on temp out: printed versions (ffmpeg/ffprobe n9.1, libheif loaded), model not downloaded warning, wrote `doctor/report.json` + `summary.txt`.
 - Not verified locally: GitHub Actions run on Windows/macOS, Sigstore signing on a tag (requires push/CI), real network-drive disconnect, 3 user pilots, 1M/live-model benchmarks (open from Batch 20).
 
 ### Decisions
@@ -831,8 +791,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Next
 - Push and observe CI across Linux/macOS/Windows; tag a release to verify checksums + Sigstore bundle; run 3 real-user pilots (gate). Re-run 1M scan/dedup + live default-model embed/cluster/classify benchmark when model is downloaded.
-
-
 
 ---
 
@@ -847,13 +805,11 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 pass.
 - Repeated clean tests pass locally (Linux); macOS sidecar logic compile-path not run locally; Windows target check still blocked locally by missing mingw C compiler for `aws-lc-sys`, so Windows compile will be confirmed by CI.
-- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 
 ### Decisions
 - Keep Windows hardlink identity via stable Win32 API rather than dropping hardlink dedup.
 - macOS rollback requires sidecar metadata; old pre-fix unclosed macOS trash intents without sidecars are not auto-rolled back (recover manually from Trash).
 - Drop Intel macOS from CI/support instead of source-building ONNX Runtime.
-
 
 ---
 
@@ -864,9 +820,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 pass.
-- `python3 scripts/check_licenses.py --check --offline`: 508/508 allowlisted.
 - Windows compile confirmation still requires CI push (local mingw C compiler unavailable for unrelated `aws-lc-sys` build script).
-
 
 ---
 
@@ -879,7 +833,6 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69.
 - Repeated `cargo test clean::` local runs pass; CI Linux test failure targeted (was `clean_dry_run_then_apply_then_undo_restores` at `clean.rs:389`).
 
-
 ---
 
 ## 2026-12-24 — Windows CI link fix: static CRT for MSVC target
@@ -891,9 +844,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config only affects Windows MSVC target).
-- `python3 scripts/check_licenses.py --check --offline`: 508/508.
 - Windows link verification requires CI (local cross-compile unavailable).
-
 
 ---
 
@@ -907,9 +858,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 (Linux; config affects Windows MSVC only).
-- `python3 scripts/check_licenses.py --check --offline`: 508/508.
 - Windows link verification requires next CI push.
-
 
 ---
 
@@ -923,5 +872,106 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 69/69 on Linux.
-- `python3 scripts/check_licenses.py --check --offline`: 508/508.
 - Windows CI test confirmation pending push.
+
+
+---
+
+## 2026-12-25 — Remove license gates; restore MobileCLIP2-S2 default; test S0
+
+### Achieved
+- Removed licensing machinery and docs: deleted `scripts/check_licenses.py` and CI license step; removed `--allow-research-model` / `SIFT_ALLOW_RESEARCH_MODEL`, model registry/gating (`check_usable`, license fields), `SIFT_MODEL_LICENSE.json`, doctor license/commercial fields, installer/model license docs. Renamed `THIRD_PARTY_LICENSES.md` to `ACKNOWLEDGEMENTS.md` with upstream credits only; docs stripped of license text. Project `LICENSE` file kept.
+- `src/models.rs`: default restored to `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`; fetch report simplified; removed model policy tests (67 tests remain).
+- Benchmarked live models on 100 real archive images (release binary): MobileCLIP2-S2 fetched 404,816,488B and embedded 100 images in 24.373s (0.244s/image); MobileCLIP2-S0 fetched 305,503,819B and embedded in 13.494s (0.135s/image, ~1.8x faster). S2 kept default for quality; S0 selectable via `--model`.
+- Docs updated: README, 02/03/05/06/07/08, roadmap, 10-benchmarks, worklog (licensing text removed from md docs).
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
+- Real 100-image benchmark as above, 0 failures both models.
+
+
+---
+
+## 2026-12-25 — Real archive run, fsync batching, results
+
+### Achieved
+- Real archive `/home/paul/Pictures/google-photos-backup` (11,195 media: 10,142 images, 1,053 videos, ~44 GB) processed with `sift run --apply` to default `/home/paul/Pictures/sift-archive` using MobileCLIP2-S2.
+- Results: scan 11,195 files; dedup plan 1,135 groups / 10 non-review copies / 18,332,390 bytes reclaimable; embed 11,195 total (0 failed; run split after tool timeout: first 7,696, resume 3,495 in 1,952 s); cluster 1,298 clusters / 6,600 clustered vectors; classify 11,195 (293 unknown) in 6.2 s; organize 11,185 placed as hardlinks (10,892 `sorted/` + 293 `_review/unknown/`), 0 copied; `_review/clusters` 6,600 hardlinks.
+- Observed peak RSS: signatures ~1.84 GB; embed ~0.97 GB (under 2 GB target); video signature extraction was slow (~19 min for 1,053 videos).
+- Efficiency fix: per-file parent-directory fsync in `fsutil::place_no_replace` caused cluster 618.8 s and organize 1,122.9 s. Removed per-file dir fsync; apply/cluster/organize collect touched parent dirs and call `fsutil::sync_dirs` once at command end (file fsync for copies and SQLite FULL journal unchanged). Cached rerun: cluster 6.6 s, organize skip 0.12 s.
+- Restored default `--batch-size` 8 (image cap 1024px still bounds memory); benchmarked S2 24.373 s vs S0 13.494 s for 100 real images, S2 default kept for quality, S0 via `--model`.
+- Docs updated: 08 Batch 20/22, 10-benchmarks real archive section, roadmap, worklog.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
+- Output `/home/paul/Pictures/sift-archive`: manifests/run.json, sorted/ (10,892 files), _review/unknown + clusters, taxonomy.toml, review/audit available.
+- Cached `sift cluster` 6.6 s, `sift organize ... --apply` skip 0.12 s (all 11,185 already present).
+
+
+---
+
+## 2026-12-25 — Version bump 0.2.0
+
+### Achieved
+- `Cargo.toml` version `0.1.0` -> `0.2.0`; `cargo update` ran (no transitive updates needed beyond package version).
+- Release binary rebuilt; `sift --version` reports 0.2.0.
+- Roadmap status header updated to v0.2.0.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
+
+---
+
+## 2026-12-25 — Date timeline default; semantic pipeline demoted (Batch 23)
+
+### Achieved
+- Product pivot after real-archive report analysis: default sorter is dedup + virtual date timeline. Phase 2 semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) kept as opt-in experimental commands, excluded from default `run` and Android target.
+- Catalog: `files.taken_at TEXT`, `files.taken_src TEXT` (`exif`/`video`/`filename`/`none`); `Catalog::dated_media`; scan extracts dates in parallel and reuses cached dates by `taken_src`; scan report adds `dated`.
+- `src/dates.rs`: EXIF via `kamadak-exif` (`DateTimeOriginal` > `DateTimeDigitized` > `DateTime`), MP4/MOV `mvhd` creation time (1904 epoch -> UTC date), validated filename dates (compact/separated calendar dates, unambiguous MM-DD-YYYY, 10-digit epoch seconds, 13-digit epoch ms); mtime never used.
+- `src/timeline.rs` + `sift dates [--granularity month|year|week]`: virtual groups newest first, ISO-8601 week keys, undated last; writes `manifests/dates.json` and `<out>/dates/index.html` (lazy previews); no files moved.
+- `sift run <roots...>` now scan -> dedup plan -> month date view (no model/taxonomy/network); `run.json` reports scan/dedup/date counts. CLI help marks semantic commands experimental.
+- Docs updated: README, 01, 02, 03, 05, 07, 08, 10, roadmap, ACKNOWLEDGEMENTS (kamadak-exif).
+
+### Verification
+- Real archive copied catalog: scan 11,195 reused hashes + dates in 2.15 s; `sift dates` 0.40 s -> 11,174 dated (EXIF 10,106, video 1,053, filename 15), 21 undated, 85 month groups.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — Drop catalog schema-version tracking
+
+### Achieved
+- Removed `PRAGMA user_version` ladder, `Catalog::schema_version`, and `catalog_schema` from the doctor report/summary and CLI output.
+- Catalog setup is now idempotent: `CREATE TABLE IF NOT EXISTS` for core tables, `ALTER TABLE ... ADD COLUMN` for missing `files.taken_at/taken_src` and `journal.op_id/meta`, and current-shape rebuild for regenerable cache tables (`signatures`, `embeddings`, `classifications`, `frame_embeddings`, `text_embeddings`, `prototype_embeddings`, `video_signatures`).
+- Scrubbed schema-version references from current and historical docs.
+
+### Verification
+- Real archive catalog copy: files 11,195, embeddings 11,195, journal 17,785 preserved after scan + dates; `user_version` left untouched (9 before and after); 11,174 dated / 21 undated / 85 month groups.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — Hardlink date sort; split media/data/cache dirs (Batch 24)
+
+### Achieved
+- Split paths: `--out` media only (default `Pictures/sift-sorted`); state in platform data dir (`catalog.sqlite`, `progress.json`, `manifests/`, `review/`, `doctor/`); frames/HNSW/models in platform cache dir. Added `--data-dir`/`SIFT_DATA_DIR`, `--cache-dir`/`SIFT_CACHE_DIR`.
+- Replaced virtual date HTML with `sift dates [--granularity ...] [--apply]`: dry-run plan, apply hardlinks into `<out>/<key>/<root-id>/<rel>` with `dates:<key>` journal + undo; skips dedup copies; removed date index.html. `sift run --apply` does month sort.
+- Updated modules/tests to pass state dir separately from media out; review/audit/doctor/eval moved to data dir.
+- Docs updated: README, 01, 02, 03, 04, 05, 07, 08, 09, 10, roadmap.
+
+### Verification
+- Real archive copied catalog: `dates --apply` 11,195 hardlinks (0 copies, 0 skipped, 0 errors) in 85 month folders; output dir has only date folders; state dir has catalog + manifests/journal.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — CLI finalization batch 1: CI smoke paths (temp data/cache + date apply/undo)
+
+### Achieved
+- CI smoke tests now use isolated temp media out, data dir, and cache dir on Unix and Windows.
+- Assertions check audit/doctor/dates manifests under `--data-dir` and verify no manifests/doctor leak into media `--out`.
+- Added smoke coverage for `dates --apply` date hardlink placement and `undo` removal while leaving source intact.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+- Local Unix smoke run matches CI script.

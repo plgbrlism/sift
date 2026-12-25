@@ -35,6 +35,8 @@ pub struct CachedFile {
     pub size: i64,
     pub mtime_ns: i64,
     pub hash: String,
+    pub taken_at: Option<String>,
+    pub taken_src: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -73,6 +75,18 @@ pub struct NewFile<'a> {
     pub ext: &'a str,
     pub kind: Kind,
     pub identity: Option<&'a str>,
+    pub taken_at: Option<&'a str>,
+    pub taken_src: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct DatedFile {
+    pub path: String,
+    pub hash: String,
+    pub kind: String,
+    pub size: i64,
+    pub taken_at: Option<String>,
+    pub taken_src: String,
 }
 
 impl Catalog {
@@ -91,206 +105,173 @@ impl Catalog {
         Ok(cat)
     }
 
-    pub fn schema_version(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    fn has_column(&self, table: &str, column: &str) -> Result<bool> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name == column {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn ensure_column(&self, table: &str, column: &str, decl: &str) -> Result<()> {
+        if !self.has_column(table, column)? {
+            self.conn
+                .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))?;
+        }
+        Ok(())
+    }
+
+    /// Create a cache table at its current shape. Old shapes are dropped:
+    /// their contents are regenerable from the source media.
+    fn ensure_cache_table(&self, name: &str, ddl: &str, required: &[&str]) -> Result<()> {
+        let exists: bool = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )?;
+        if exists {
+            for column in required {
+                if !self.has_column(name, column)? {
+                    self.conn.execute_batch(&format!("DROP TABLE {name};"))?;
+                    break;
+                }
+            }
+        }
+        self.conn.execute_batch(ddl)?;
+        Ok(())
     }
 
     fn migrate(&self) -> Result<()> {
-        let version: i64 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < 1 {
-            self.conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS files (
-                    path       TEXT PRIMARY KEY,
-                    hash       TEXT,
-                    size       INTEGER NOT NULL,
-                    mtime_ns   INTEGER NOT NULL,
-                    ext        TEXT NOT NULL,
-                    kind       TEXT NOT NULL,
-                    identity   TEXT,
-                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
-                    last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
-                );
-                CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash);
-                CREATE INDEX IF NOT EXISTS idx_files_size ON files(size);
-                CREATE TABLE IF NOT EXISTS signatures (
-                    hash   TEXT PRIMARY KEY,
-                    dhash  INTEGER NOT NULL,
-                    width  INTEGER NOT NULL,
-                    height INTEGER NOT NULL,
-                    luma   BLOB NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS embeddings (
-                    model_id   TEXT NOT NULL,
-                    hash       TEXT NOT NULL,
-                    dim        INTEGER NOT NULL,
-                    dtype      TEXT NOT NULL DEFAULT 'f16',
-                    vector     BLOB NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    PRIMARY KEY (model_id, hash)
-                );
-                CREATE TABLE IF NOT EXISTS classifications (
-                    taxonomy_hash TEXT NOT NULL,
-                    model_id      TEXT NOT NULL,
-                    hash          TEXT NOT NULL,
-                    category      TEXT NOT NULL,
-                    score         REAL NOT NULL,
-                    margin        REAL NOT NULL,
-                    source        TEXT NOT NULL,
-                    classified_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    PRIMARY KEY (taxonomy_hash, model_id, hash)
-                );
-                CREATE TABLE IF NOT EXISTS journal (
-                    id     INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts     TEXT NOT NULL DEFAULT (datetime('now')),
-                    op     TEXT NOT NULL,
-                    src    TEXT,
-                    dst    TEXT,
-                    hash   TEXT,
-                    status TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS roots (
-                    id   TEXT PRIMARY KEY,
-                    path TEXT NOT NULL UNIQUE
-                );
-                CREATE TABLE IF NOT EXISTS frame_embeddings (
-                    model_id  TEXT NOT NULL,
-                    hash      TEXT NOT NULL,
-                    frame_idx INTEGER NOT NULL,
-                    ts_ms     INTEGER NOT NULL,
-                    dim       INTEGER NOT NULL,
-                    dtype     TEXT NOT NULL DEFAULT 'f16',
-                    vector    BLOB NOT NULL,
-                    PRIMARY KEY (model_id, hash, frame_idx)
-                );
-                CREATE TABLE IF NOT EXISTS text_embeddings (
-                    model_id  TEXT NOT NULL,
-                    text_hash TEXT NOT NULL,
-                    dim       INTEGER NOT NULL,
-                    dtype     TEXT NOT NULL DEFAULT 'f16',
-                    vector    BLOB NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    PRIMARY KEY (model_id, text_hash)
-                );
-                CREATE TABLE IF NOT EXISTS prototype_embeddings (
-                    model_id  TEXT NOT NULL,
-                    cache_key TEXT NOT NULL,
-                    dim       INTEGER NOT NULL,
-                    dtype     TEXT NOT NULL DEFAULT 'f16',
-                    vector    BLOB NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    PRIMARY KEY (model_id, cache_key)
-                );
-                PRAGMA user_version = 6;",
-            )?;
-        } else {
-            if version < 2 {
-                // v1 did not store decoded dimensions
-                self.conn.execute_batch(
-                    "DROP TABLE IF EXISTS signatures;
-                     CREATE TABLE signatures (
-                        hash   TEXT PRIMARY KEY,
-                        dhash  INTEGER NOT NULL,
-                        width  INTEGER NOT NULL,
-                        height INTEGER NOT NULL,
-                        luma   BLOB NOT NULL
-                     );
-                     PRAGMA user_version = 2;",
-                )?;
-            }
-            if version < 3 {
-                self.conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS roots (
-                        id   TEXT PRIMARY KEY,
-                        path TEXT NOT NULL UNIQUE
-                     );
-                     PRAGMA user_version = 3;",
-                )?;
-            }
-            if version < 4 {
-                self.conn.execute_batch(
-                    "DROP TABLE IF EXISTS embeddings;
-                     CREATE TABLE embeddings (
-                        model_id   TEXT NOT NULL,
-                        hash       TEXT NOT NULL,
-                        dim        INTEGER NOT NULL,
-                        dtype      TEXT NOT NULL DEFAULT 'f16',
-                        vector     BLOB NOT NULL,
-                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                        PRIMARY KEY (model_id, hash)
-                     );
-                     PRAGMA user_version = 4;",
-                )?;
-            }
-            if version < 5 {
-                self.conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS frame_embeddings (
-                        model_id  TEXT NOT NULL,
-                        hash      TEXT NOT NULL,
-                        frame_idx INTEGER NOT NULL,
-                        ts_ms     INTEGER NOT NULL,
-                        dim       INTEGER NOT NULL,
-                        dtype     TEXT NOT NULL DEFAULT 'f16',
-                        vector    BLOB NOT NULL,
-                        PRIMARY KEY (model_id, hash, frame_idx)
-                     );
-                     PRAGMA user_version = 5;",
-                )?;
-            }
-            if version < 6 {
-                self.conn.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS text_embeddings (
-                        model_id  TEXT NOT NULL,
-                        text_hash TEXT NOT NULL,
-                        dim       INTEGER NOT NULL,
-                        dtype     TEXT NOT NULL DEFAULT 'f16',
-                        vector    BLOB NOT NULL,
-                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                        PRIMARY KEY (model_id, text_hash)
-                     );
-                     CREATE TABLE IF NOT EXISTS prototype_embeddings (
-                        model_id  TEXT NOT NULL,
-                        cache_key TEXT NOT NULL,
-                        dim       INTEGER NOT NULL,
-                        dtype     TEXT NOT NULL DEFAULT 'f16',
-                        vector    BLOB NOT NULL,
-                        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                        PRIMARY KEY (model_id, cache_key)
-                     );
-                     PRAGMA user_version = 6;",
-                )?;
-            }
-        }
-        if version < 7 {
-            self.conn.execute_batch(
-                "ALTER TABLE journal ADD COLUMN op_id TEXT NOT NULL DEFAULT '';
-                 PRAGMA user_version = 7;",
-            )?;
-        }
-        if version < 8 {
-            self.conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS video_signatures (
-                    hash      TEXT NOT NULL,
-                    frame_idx INTEGER NOT NULL,
-                    ts_ms     INTEGER NOT NULL,
-                    dhash     INTEGER NOT NULL,
-                    width     INTEGER NOT NULL,
-                    height    INTEGER NOT NULL,
-                    luma      BLOB NOT NULL,
-                    PRIMARY KEY (hash, frame_idx)
-                 );
-                 PRAGMA user_version = 8;",
-            )?;
-        }
-        if version < 9 {
-            self.conn.execute_batch(
-                "ALTER TABLE journal ADD COLUMN meta TEXT NOT NULL DEFAULT '';
-                 PRAGMA user_version = 9;",
-            )?;
-        }
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS files (
+                path       TEXT PRIMARY KEY,
+                hash       TEXT,
+                size       INTEGER NOT NULL,
+                mtime_ns   INTEGER NOT NULL,
+                ext        TEXT NOT NULL,
+                kind       TEXT NOT NULL,
+                identity   TEXT,
+                first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash);
+            CREATE INDEX IF NOT EXISTS idx_files_size ON files(size);
+            CREATE TABLE IF NOT EXISTS journal (
+                id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts     TEXT NOT NULL DEFAULT (datetime('now')),
+                op     TEXT NOT NULL,
+                src    TEXT,
+                dst    TEXT,
+                hash   TEXT,
+                status TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS roots (
+                id   TEXT PRIMARY KEY,
+                path TEXT NOT NULL UNIQUE
+            );",
+        )?;
+        self.ensure_column("files", "taken_at", "TEXT")?;
+        self.ensure_column("files", "taken_src", "TEXT NOT NULL DEFAULT ''")?;
+        self.ensure_column("journal", "op_id", "TEXT NOT NULL DEFAULT ''")?;
+        self.ensure_column("journal", "meta", "TEXT NOT NULL DEFAULT ''")?;
+
+        self.ensure_cache_table(
+            "signatures",
+            "CREATE TABLE IF NOT EXISTS signatures (
+                hash   TEXT PRIMARY KEY,
+                dhash  INTEGER NOT NULL,
+                width  INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                luma   BLOB NOT NULL
+            );",
+            &["hash", "dhash", "width", "height", "luma"],
+        )?;
+        self.ensure_cache_table(
+            "embeddings",
+            "CREATE TABLE IF NOT EXISTS embeddings (
+                model_id   TEXT NOT NULL,
+                hash       TEXT NOT NULL,
+                dim        INTEGER NOT NULL,
+                dtype      TEXT NOT NULL DEFAULT 'f16',
+                vector     BLOB NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (model_id, hash)
+            );",
+            &["model_id", "hash", "dim", "dtype", "vector"],
+        )?;
+        self.ensure_cache_table(
+            "classifications",
+            "CREATE TABLE IF NOT EXISTS classifications (
+                taxonomy_hash TEXT NOT NULL,
+                model_id      TEXT NOT NULL,
+                hash          TEXT NOT NULL,
+                category      TEXT NOT NULL,
+                score         REAL NOT NULL,
+                margin        REAL NOT NULL,
+                source        TEXT NOT NULL,
+                classified_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (taxonomy_hash, model_id, hash)
+            );",
+            &["taxonomy_hash", "model_id", "hash", "category", "source"],
+        )?;
+        self.ensure_cache_table(
+            "frame_embeddings",
+            "CREATE TABLE IF NOT EXISTS frame_embeddings (
+                model_id  TEXT NOT NULL,
+                hash      TEXT NOT NULL,
+                frame_idx INTEGER NOT NULL,
+                ts_ms     INTEGER NOT NULL,
+                dim       INTEGER NOT NULL,
+                dtype     TEXT NOT NULL DEFAULT 'f16',
+                vector    BLOB NOT NULL,
+                PRIMARY KEY (model_id, hash, frame_idx)
+            );",
+            &["model_id", "hash", "frame_idx", "ts_ms", "vector"],
+        )?;
+        self.ensure_cache_table(
+            "text_embeddings",
+            "CREATE TABLE IF NOT EXISTS text_embeddings (
+                model_id  TEXT NOT NULL,
+                text_hash TEXT NOT NULL,
+                dim       INTEGER NOT NULL,
+                dtype     TEXT NOT NULL DEFAULT 'f16',
+                vector    BLOB NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (model_id, text_hash)
+            );",
+            &["model_id", "text_hash", "vector"],
+        )?;
+        self.ensure_cache_table(
+            "prototype_embeddings",
+            "CREATE TABLE IF NOT EXISTS prototype_embeddings (
+                model_id  TEXT NOT NULL,
+                cache_key TEXT NOT NULL,
+                dim       INTEGER NOT NULL,
+                dtype     TEXT NOT NULL DEFAULT 'f16',
+                vector    BLOB NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (model_id, cache_key)
+            );",
+            &["model_id", "cache_key", "vector"],
+        )?;
+        self.ensure_cache_table(
+            "video_signatures",
+            "CREATE TABLE IF NOT EXISTS video_signatures (
+                hash      TEXT NOT NULL,
+                frame_idx INTEGER NOT NULL,
+                ts_ms     INTEGER NOT NULL,
+                dhash     INTEGER NOT NULL,
+                width     INTEGER NOT NULL,
+                height    INTEGER NOT NULL,
+                luma      BLOB NOT NULL,
+                PRIMARY KEY (hash, frame_idx)
+            );",
+            &["hash", "frame_idx", "luma"],
+        )?;
         Ok(())
     }
 
@@ -453,7 +434,8 @@ impl Catalog {
 
     pub fn cached_files(&self) -> Result<std::collections::HashMap<String, CachedFile>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, size, mtime_ns, hash FROM files WHERE hash IS NOT NULL AND hash != ''",
+            "SELECT path, size, mtime_ns, hash, taken_at, taken_src FROM files
+             WHERE hash IS NOT NULL AND hash != ''",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -462,6 +444,8 @@ impl Catalog {
                     size: r.get(1)?,
                     mtime_ns: r.get(2)?,
                     hash: r.get(3)?,
+                    taken_at: r.get(4)?,
+                    taken_src: r.get(5)?,
                 },
             ))
         })?;
@@ -477,8 +461,8 @@ impl Catalog {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO files (path, hash, size, mtime_ns, ext, kind, identity, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))
+                "INSERT INTO files (path, hash, size, mtime_ns, ext, kind, identity, taken_at, taken_src, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))
                  ON CONFLICT(path) DO UPDATE SET
                     hash       = excluded.hash,
                     size       = excluded.size,
@@ -486,6 +470,8 @@ impl Catalog {
                     ext        = excluded.ext,
                     kind       = excluded.kind,
                     identity   = excluded.identity,
+                    taken_at   = excluded.taken_at,
+                    taken_src  = excluded.taken_src,
                     last_seen  = datetime('now')",
             )?;
             for f in files {
@@ -496,7 +482,9 @@ impl Catalog {
                     f.mtime_ns,
                     f.ext,
                     f.kind.as_str(),
-                    f.identity
+                    f.identity,
+                    f.taken_at,
+                    f.taken_src
                 ])?;
             }
         }
@@ -510,18 +498,45 @@ impl Catalog {
         size: i64,
         mtime_ns: i64,
         identity: Option<&str>,
+        taken_at: Option<&str>,
+        taken_src: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO files (path, size, mtime_ns, ext, kind, identity, hash, last_seen)
-             VALUES (?1, ?2, ?3, '', '', ?4, NULL, datetime('now'))
+            "INSERT INTO files (path, size, mtime_ns, ext, kind, identity, hash, taken_at, taken_src, last_seen)
+             VALUES (?1, ?2, ?3, '', '', ?4, NULL, ?5, ?6, datetime('now'))
              ON CONFLICT(path) DO UPDATE SET
                 size = excluded.size,
                 mtime_ns = excluded.mtime_ns,
                 identity = excluded.identity,
+                taken_at = excluded.taken_at,
+                taken_src = excluded.taken_src,
                 last_seen = datetime('now')",
-            params![path, size, mtime_ns, identity],
+            params![path, size, mtime_ns, identity, taken_at, taken_src],
         )?;
         Ok(())
+    }
+
+    pub fn dated_media(&self) -> Result<Vec<DatedFile>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, hash, kind, size, taken_at, taken_src FROM files
+             WHERE hash IS NOT NULL AND hash != '' AND kind IN ('image', 'video')
+             ORDER BY path",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(DatedFile {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+                kind: r.get(2)?,
+                size: r.get(3)?,
+                taken_at: r.get(4)?,
+                taken_src: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn stats(&self) -> Result<Stats> {
@@ -1148,8 +1163,8 @@ impl Catalog {
     }
 }
 
-pub fn default_catalog_path(out: &Path) -> PathBuf {
-    out.join(".sift").join("catalog.sqlite")
+pub fn default_catalog_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("catalog.sqlite")
 }
 
 fn encode_f16(vec: &[f32]) -> Vec<u8> {
@@ -1198,7 +1213,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn migrates_v1_catalog_to_v9() {
+    fn opens_legacy_catalog_and_upgrades_in_place() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1212,7 +1227,18 @@ mod tests {
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
-                "CREATE TABLE journal (
+                "CREATE TABLE files (
+                    path       TEXT PRIMARY KEY,
+                    hash       TEXT,
+                    size       INTEGER NOT NULL,
+                    mtime_ns   INTEGER NOT NULL,
+                    ext        TEXT NOT NULL,
+                    kind       TEXT NOT NULL,
+                    identity   TEXT,
+                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
+                 );
+                 CREATE TABLE journal (
                     id     INTEGER PRIMARY KEY AUTOINCREMENT,
                     ts     TEXT NOT NULL DEFAULT (datetime('now')),
                     op     TEXT NOT NULL,
@@ -1221,21 +1247,22 @@ mod tests {
                     hash   TEXT,
                     status TEXT NOT NULL
                  );
-                 PRAGMA user_version = 1;",
+                 CREATE TABLE signatures (hash TEXT PRIMARY KEY, dhash INTEGER NOT NULL);",
             )
             .unwrap();
         }
         let mut cat = Catalog::open(&path).unwrap();
-        assert_eq!(cat.schema_version().unwrap(), 9);
         cat.insert_journal_meta("op", "test:kind", "src", "dst", "h", "meta", "ok")
             .unwrap();
         let rows = cat.journal_all().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].1.meta, "meta");
         assert_eq!(rows[0].1.status, "ok");
-        // v8 video_signatures table exists after migration
         cat.put_video_signatures(&[("h", vec![])]).unwrap();
         assert!(cat.load_video_signatures().unwrap().is_empty());
+        assert!(cat.dated_media().unwrap().is_empty());
+        // old cache table shape was rebuilt
+        assert!(cat.load_signatures().unwrap().is_empty());
         drop(cat);
         std::fs::remove_dir_all(&dir).unwrap();
     }
