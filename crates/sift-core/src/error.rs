@@ -18,6 +18,22 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::InvalidInput => "invalid_input",
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::Conflict => "conflict",
+            ErrorCode::SourceChanged => "source_changed",
+            ErrorCode::SourceMissing => "source_missing",
+            ErrorCode::DiskFull => "disk_full",
+            ErrorCode::Permission => "permission",
+            ErrorCode::CatalogBusy => "catalog_busy",
+            ErrorCode::Cancelled => "cancelled",
+            ErrorCode::Io => "io",
+            ErrorCode::Internal => "internal",
+        }
+    }
+
     pub fn classify(message: &str) -> Self {
         let m = message.to_ascii_lowercase();
         if m.contains("changed since scan") || m.contains("hash mismatch") {

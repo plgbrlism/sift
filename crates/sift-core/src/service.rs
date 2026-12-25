@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::{self, ApplyReport, ReconcileReport};
 use crate::audit::{self, AuditFormat, AuditReport};
-use crate::catalog::{Catalog, HistoryEntry};
+use crate::catalog::{Catalog, HistoryEntry, Stats};
 use crate::clean::{self, CleanOptions, CleanReport};
 use crate::dedup::{self, Plan};
 use crate::doctor::{self, DoctorReport};
@@ -85,6 +85,24 @@ pub struct ScanOutcome {
     pub errors: Vec<ScanError>,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Overview {
+    pub files: i64,
+    pub images: i64,
+    pub videos: i64,
+    pub unique_hashes: i64,
+    pub media_hashes: i64,
+    pub roots: Vec<(String, String)>,
+    pub dedup_groups: usize,
+    pub dedup_copies: usize,
+    pub dedup_review_groups: usize,
+    pub dedup_bytes_reclaimable: i64,
+    pub dates_files: usize,
+    pub dates_dated: usize,
+    pub dates_undated: usize,
+    pub history_entries: usize,
+}
+
 pub struct Engine {
     config: CoreConfig,
     catalog: Catalog,
@@ -116,6 +134,60 @@ impl Engine {
 
     pub fn history(&self) -> Result<Vec<HistoryEntry>> {
         self.catalog.journal_history()
+    }
+
+    pub fn stats(&self) -> Result<Stats> {
+        self.catalog.stats()
+    }
+
+    pub fn roots(&self) -> Result<Vec<(String, String)>> {
+        self.catalog.roots()
+    }
+
+    fn manifest_value(&self, name: &str) -> Option<serde_json::Value> {
+        let text = fs::read_to_string(self.config.manifest(name)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn overview(&self) -> Result<Overview> {
+        let stats = self.catalog.stats()?;
+        let roots = self.catalog.roots()?;
+        let mut overview = Overview {
+            files: stats.files,
+            images: stats.images,
+            videos: stats.videos,
+            unique_hashes: stats.unique_hashes,
+            media_hashes: stats.media_hashes,
+            roots,
+            ..Default::default()
+        };
+        if let Some(plan) = self.manifest_value("dedup.plan.json") {
+            if let Some(groups) = plan.get("groups").and_then(|v| v.as_array()) {
+                overview.dedup_groups = groups.len();
+                overview.dedup_review_groups = groups
+                    .iter()
+                    .filter(|g| g.get("review_only").and_then(|v| v.as_bool()) == Some(true))
+                    .count();
+            }
+            overview.dedup_copies =
+                plan.get("copies").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            overview.dedup_bytes_reclaimable = plan
+                .get("bytes_reclaimable")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+        }
+        if let Some(dates) = self.manifest_value("dates.json") {
+            overview.dates_files = dates
+                .get("total_files")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            overview.dates_dated =
+                dates.get("dated").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            overview.dates_undated =
+                dates.get("undated").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        }
+        overview.history_entries = self.catalog.journal_history()?.len();
+        Ok(overview)
     }
 
     pub fn scan(&mut self, roots: &[PathBuf], progress: &Progress) -> Result<ScanOutcome> {
@@ -546,6 +618,9 @@ mod tests {
         assert!(root.join("IMG_20240101_011233.jpg").exists());
         let history = engine.history().unwrap();
         assert!(history.iter().any(|entry| entry.op == "undo:move"));
+        let overview = engine.overview().unwrap();
+        assert_eq!(overview.files, 1);
+        assert!(overview.history_entries >= 2);
         drop(engine);
         fs::remove_dir_all(&dir).unwrap();
     }

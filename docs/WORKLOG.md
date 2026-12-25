@@ -1203,3 +1203,23 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo test --locked`: 80 core + 12 CLI integration + 4 GPUI tests pass; `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
 - New service tests: engine lock/release; scan/dates/undo flow with progress events + history; cancelled scan returns `cancelled`; progress event-only no progress.json and stable op_id; cancel token classification.
 - CLI smoke: `--help`, `dates --help`, `audit --help` parse CLI wrapper enums; integration tests cover scan/apply/undo/crash recovery through Engine path.
+
+---
+
+## 2026-12-25 - Phase 10: GPUI Linux desktop MVP on Engine API
+
+### Achieved
+- Service additions: `Engine::overview()` (catalog counts + manifest summaries + history count), `stats()`, `roots()`, `ErrorCode::as_str()`.
+- GPUI crate now depends on `sift-core` and `directories`; rewritten `crates/sift-gpui/src/app.rs` around the Engine service API:
+  - Worker thread owns `Engine` (data-dir lock + catalog), handles Open/Refresh/Scan/Dates plan/apply/Dedup plan/apply/Review/Undo; sends `Opened`, `OpenFailed`, `Progress`, `Finished`, and throttled `Sync` overview/history messages. UI foreground polls channel via GPUI background timer and updates state.
+  - Screens: Library (virtualized 10k grid, filter tabs, choose root, rescan), Overview (catalog/plan/date/history metrics, SCAN ROOT, refresh), Plan (Dates/Duplicates/Review tabs; dry-run plan buttons; confirm panel before Apply Dates / Apply Dedup; review page generation), History (journal rows with status colors; confirm before Undo; refresh), Settings (Year/Month/Week granularity, folder paths, policy notes).
+  - Progress sheet screen with phase/done/total/progress bar/message and CANCEL token; typed error banner with code + dismiss; result banner; startup recovery note; engine offline gate with retry.
+  - Kept Material Design 2 palette/Roboto/4dp/app bar/nav tabs/cards and bounded 48-image LRU image cache.
+- Added headless `model.rs` view model with reducer methods and tests (navigation/confirm, progress/payload, cancel/error, sync); added worker integration test (open, pre-cancelled scan typed `cancelled`, scan, plan dates dry-run, apply dates, undo, history sync).
+- Docs updated: README GPUI section, 02 workspace layout, 03 interface, 12 UI architecture Phase 10 status/questions, WORKLOG.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` default+semantic: clean.
+- `cargo test --locked`: 80 core + 12 CLI integration + 8 GPUI lib model/design/library + 1 GPUI worker binary test pass; semantic core 91 tests pass.
+- Wayland smoke with temp `SIFT_DATA_DIR`/`SIFT_CACHE_DIR`/`SIFT_OUT` and real archive folder: `sift-gpui` opened, worker created catalog + `.sift.lock` in temp data dir, stayed alive until timeout with no stderr errors; temp dirs removed.
+- CLI fallback unaffected; Engine lock means open GUI blocks CLI writers by design.

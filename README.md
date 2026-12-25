@@ -85,15 +85,15 @@ sift organize --taxonomy ~/taxonomy.toml --apply   # create sorted/ output
 
 Every command supports `--json`. Global flags: `--out`, `--data-dir`, `--cache-dir`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`.
 
-## Experimental GPUI gallery (Linux Wayland)
+## Experimental GPUI desktop MVP (Linux Wayland)
 
-Material Design 2 desktop gallery spike using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`, Rust 1.101+). It scans a folder read-only, loads up to 10,000 supported images, and renders a virtualized grid with a bounded LRU image cache.
+Material Design 2 desktop MVP on the shared `sift_core::service::Engine`, using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`, Rust 1.101+). Screens: Library (virtualized 10k thumbnail grid with bounded LRU cache), Overview, Plan (Dates / Duplicates / Review tabs), History (journal + undo), Settings (granularity and folder paths), plus a progress sheet with cancel.
 
 ```bash
 cargo run -p sift-gpui -- /path/to/photos --limit 10000
 ```
 
-Material Design 2 light palette, Roboto typography, primary app bar, tabs, elevated cards, and 4dp corners. Filter tabs (`ALL`, `JPG`, `PNG`, `WEBP`), `OPEN FOLDER`, `RELOAD`, and tile selection work. This is a Linux Wayland spike only; no file moves and no core service API yet.
+The UI worker thread owns the Engine (data-dir lock + catalog) and streams progress events back to the foreground; apply actions require explicit confirmation, dry-run is default, and history/undo use the SQLite journal. It uses the same platform data/cache/output defaults and `SIFT_DATA_DIR`/`SIFT_CACHE_DIR`/`SIFT_OUT` env overrides as the CLI. Linux Wayland only; no semantic model UI and no GUI file mutations outside confirmed Engine calls yet.
 
 ## Support and Troubleshooting
 Run `sift doctor` to check tools (`ffmpeg`, `ffprobe`, `libheif`), optional model availability, roots (online/offline), catalog counts and manifests. It writes a support bundle to `<data-dir>/doctor/` (`report.json`, `summary.txt`, last journal lines, progress snapshot). Attach that bundle to a GitHub issue using the bug report template. Installers check for `ffmpeg`/`ffprobe` (required for video) and `libheif` (optional for HEIC/HEIF/AVIF).

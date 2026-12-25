@@ -40,18 +40,24 @@ updating journal statuses/paths in one transaction. Reconcile handles `undo:move
 
 ## 3. GPUI Desktop
 
-### Linux Material Design 2 spike (2026-12-25)
+### Linux Material Design 2 desktop MVP (2026-12-25)
 
-- `crates/sift-gpui` implements the first Linux Wayland gallery spike using pinned `gpui-kit = 1.1.0`
-  (`gpui = 0.3.0`, `gpui-component = 1.1.0`; requires Rust 1.101+). Non-Linux targets compile a stub so the
-  required CI matrix stays slim.
-- Google Material Design 2 light tokens (`design.rs`): primary `#6200EE`, primary variant `#3700B3`,
+- `crates/sift-gpui` is now the Linux Wayland GPUI desktop MVP using pinned `gpui-kit = 1.1.0`
+  (`gpui = 0.3.0`, `gpui-component = 1.1.0`; requires Rust 1.101+) and `sift_core::service::Engine`.
+  Non-Linux targets compile a stub so the required CI matrix stays slim.
+- Worker thread owns `Engine` (data-dir lock + catalog) and receives commands; UI foreground polls the
+  message channel and receives `ProgressEvent`s. Cancel token cancels in-flight operations; operations
+  return typed `UiError` codes; startup recovery note and sync of overview/history are shown.
+- Google Material Design 2 tokens (`design.rs`): primary `#6200EE`, primary variant `#3700B3`,
   secondary `#03DAC6`, error `#B00020`, Roboto, 4dp corners, primary app bar, tabs, elevated cards/shadows,
   bounded 48-image LRU cache, and MD2 colors pushed into the GPUI theme global.
-- Scans a folder read-only for supported images, default limit 10,000; responsive virtualized grid via
-  `uniform_list` rows (2-8 columns); JPG/PNG/WebP filter tabs; OPEN FOLDER, RELOAD, selection detail bar.
-- Not yet: core service API calls, apply/cancel/history screens, copy into media output, Windows/macOS UI,
-  release packaging. Keep CLI fallback.
+- Screens: Library (virtualized 10k thumbnail grid, filter tabs, OPEN FOLDER/RESCAN), Overview (catalog and
+  plan/date/history counts, SCAN ROOT), Plan (Dates / Duplicates / Review tabs, dry-run plans, confirm before
+  apply dates or dedup staging, review page generation), History (journal rows, confirm before undo),
+  Settings (year/month/week granularity, paths, policy notes), plus progress sheet with CANCEL.
+- Headless model tests cover navigation, confirmations, progress/payload transitions, cancellation/error
+  handling, overview/history sync; worker test covers open/scan/cancel/plan/apply/undo/history end to end.
+- Still pending: Windows/macOS GPUI, release packaging, Android UI; no semantic model UI in GPUI v1.
 
 ### Target Plan
 
@@ -85,7 +91,7 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 
 - Phase 8 (completed): undo batching + safety tests; 11k undo 127 s.
 - Phase 9 (completed): core service API (`service::{CoreConfig, Engine}`), progress events, cancellation, history, typed errors, clap removed from core; CLI migrated to thin consumer.
-- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 gallery spike done (2026-12-25); core service API complete, wire real screens next.
+- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 desktop MVP done (2026-12-25) on Engine API; Windows/macOS/release packaging remain.
 - Phase 11: Android MediaStore/SAF storage adapter + FFI bridge + instrumentation.
 - Phase 12: Compose MVP + signed APK/AAB + device gate.
 - Phase 13: release industrialization (CI Linux/macOS/Windows/Android, signed desktop/Android, 1M benchmark, pilots).
@@ -95,6 +101,6 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland Material Design 2 spike first; core service API completed; wire real mutating UI next.
 2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
 3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
-4. Keep semantic UI out of GPUI v1 too?
+4. Confirm semantic UI excluded from GPUI v1 too? Yes, GPUI desktop MVP has no semantic screens; CLI semantic commands remain opt-in.
 5. macOS CI runner: required `macos-15-intel` slim job only; advisory `macos-15` arm64 job removed after queuing stale repeatedly.
 6. Confirm restore/update of `docs/benchmarks-results.json` (now refreshed with slim release results).

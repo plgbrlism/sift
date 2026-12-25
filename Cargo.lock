@@ -7354,7 +7354,10 @@ dependencies = [
 name = "sift-gpui"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
+ "directories",
  "gpui-kit",
+ "sift-core",
  "walkdir",
 ]
 

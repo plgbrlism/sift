@@ -17,6 +17,9 @@ path = "src/main.rs"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+sift-core = { path = "../sift-core", version = "0.2.0" }
+directories.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 walkdir.workspace = true

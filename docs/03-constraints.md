@@ -40,5 +40,5 @@
 - Output root must not overlap any scan root.
 
 ## Interface
-- GUI: `crates/sift-gpui` is an experimental Linux Wayland gallery spike using GPUI with Material Design 2; no TUI, web dashboard, or file mutations yet.
+- GUI: `crates/sift-gpui` is a Linux Wayland desktop MVP using GPUI + Material Design 2 on the `sift_core::service::Engine` worker; screens Library/Overview/Plan/History/Settings, explicit confirmations, progress/cancel, journal history/undo. No TUI, web dashboard, or Android UI yet.
 - Human-readable logs go to stderr; JSON payloads go to stdout when `--json` is passed.
