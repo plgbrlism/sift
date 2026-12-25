@@ -962,3 +962,16 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - Real archive copied catalog: `dates --apply` 11,195 hardlinks (0 copies, 0 skipped, 0 errors) in 85 month folders; output dir has only date folders; state dir has catalog + manifests/journal.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — CLI finalization batch 1: CI smoke paths (temp data/cache + date apply/undo)
+
+### Achieved
+- CI smoke tests now use isolated temp media out, data dir, and cache dir on Unix and Windows.
+- Assertions check audit/doctor/dates manifests under `--data-dir` and verify no manifests/doctor leak into media `--out`.
+- Added smoke coverage for `dates --apply` date hardlink placement and `undo` removal while leaving source intact.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+- Local Unix smoke run matches CI script.

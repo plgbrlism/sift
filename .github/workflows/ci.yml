@@ -63,8 +63,9 @@ jobs:
         run: |
           ./target/release/sift --version
           ./target/release/sift --help
-          out="$(mktemp -d)"
-          ./target/release/sift --out "$out" status
+          d="$(mktemp -d)"
+          ./target/release/sift --out "$d/media" --data-dir "$d/data" --cache-dir "$d/cache" status
+          rm -rf "$d"
 
       - name: smoke test (windows)
         if: runner.os == 'Windows'
@@ -72,8 +73,9 @@ jobs:
         run: |
           .\target\release\sift.exe --version
           .\target\release\sift.exe --help
-          $out = Join-Path $env:RUNNER_TEMP "sift-smoke"
-          .\target\release\sift.exe --out $out status
+          $d = Join-Path $env:RUNNER_TEMP ("sift-smoke-" + [guid]::NewGuid().ToString("N"))
+          .\target\release\sift.exe --out (Join-Path $d "media") --data-dir (Join-Path $d "data") --cache-dir (Join-Path $d "cache") status
+          Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 
       - name: functional smoke (unix)
         if: runner.os != 'Windows'
@@ -81,23 +83,35 @@ jobs:
           set -euo pipefail
           bin="$PWD/target/release/sift"
           d="$(mktemp -d)"
-          out="$d/out"
+          out="$d/media"
+          data="$d/data"
+          cache="$d/cache"
           root="$d/root"
+          common=(--out "$out" --data-dir "$data" --cache-dir "$cache" --progress never)
           mkdir -p "$root"
           printf same > "$root/a.jpg"
           printf same > "$root/b.jpg"
-          "$bin" --out "$out" --progress never scan "$root" >/dev/null
-          "$bin" --out "$out" --progress never dedup plan --kinds exact >/dev/null
-          "$bin" --out "$out" --progress never dedup apply --json >/dev/null
+          printf dated > "$root/IMG_20240101_011233.jpg"
+          "$bin" "${common[@]}" scan "$root" >/dev/null
+          "$bin" "${common[@]}" dedup plan --kinds exact >/dev/null
+          "$bin" "${common[@]}" dedup apply --json >/dev/null
           test -n "$(find "$out/_quarantine" -type f | head -1)"
-          "$bin" --out "$out" --progress never undo >/dev/null
+          "$bin" "${common[@]}" undo >/dev/null
           test -z "$(find "$out/_quarantine" -type f 2>/dev/null | head -1)"
           test -f "$root/a.jpg"
           test -f "$root/b.jpg"
-          "$bin" --out "$out" --progress never audit --format csv >/dev/null
-          test -f "$out/manifests/audit.csv"
-          "$bin" --out "$out" --progress never doctor --json >/dev/null
-          test -f "$out/doctor/report.json"
+          "$bin" "${common[@]}" audit --format csv >/dev/null
+          test -f "$data/manifests/audit.csv"
+          "$bin" "${common[@]}" doctor --json >/dev/null
+          test -f "$data/doctor/report.json"
+          test ! -e "$out/manifests"
+          test ! -e "$out/doctor"
+          "$bin" "${common[@]}" dates --apply >/dev/null
+          test -f "$out/2024-01/"*/IMG_20240101_011233.jpg
+          test -f "$data/manifests/dates.json"
+          "$bin" "${common[@]}" undo >/dev/null
+          test -z "$(find "$out/2024-01" -type f 2>/dev/null | head -1)"
+          test -f "$root/IMG_20240101_011233.jpg"
           rm -rf "$d"
 
       - name: functional smoke (windows)
@@ -107,19 +121,32 @@ jobs:
           $ErrorActionPreference = "Stop"
           $bin = Join-Path $PWD "target\release\sift.exe"
           $d = Join-Path $env:RUNNER_TEMP ("sift-func-" + [guid]::NewGuid().ToString("N"))
-          $out = Join-Path $d "out"
+          $out = Join-Path $d "media"
+          $data = Join-Path $d "data"
+          $cache = Join-Path $d "cache"
           $root = Join-Path $d "root"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           [IO.File]::WriteAllText((Join-Path $root "a.jpg"), "same")
           [IO.File]::WriteAllText((Join-Path $root "b.jpg"), "same")
+          [IO.File]::WriteAllText((Join-Path $root "IMG_20240101_011233.jpg"), "dated")
           function Run-Sift { & $bin @args; if ($LASTEXITCODE -ne 0) { throw "sift failed: $args" } }
-          Run-Sift --out $out --progress never scan $root
-          Run-Sift --out $out --progress never dedup plan --kinds exact
-          Run-Sift --out $out --progress never dedup apply --json
+          $common = @("--out", $out, "--data-dir", $data, "--cache-dir", $cache, "--progress", "never")
+          Run-Sift @common scan $root
+          Run-Sift @common dedup plan --kinds exact
+          Run-Sift @common dedup apply --json
           if (-not (Get-ChildItem -Recurse -File (Join-Path $out "_quarantine") | Select-Object -First 1)) { throw "quarantine empty" }
-          Run-Sift --out $out --progress never undo
-          Run-Sift --out $out --progress never audit --format csv
-          if (-not (Test-Path (Join-Path $out "manifests\audit.csv"))) { throw "audit missing" }
-          Run-Sift --out $out --progress never doctor --json
-          if (-not (Test-Path (Join-Path $out "doctor\report.json"))) { throw "doctor missing" }
+          Run-Sift @common undo
+          Run-Sift @common audit --format csv
+          if (-not (Test-Path (Join-Path $data "manifests\audit.csv"))) { throw "audit missing" }
+          Run-Sift @common doctor --json
+          if (-not (Test-Path (Join-Path $data "doctor\report.json"))) { throw "doctor missing" }
+          if (Test-Path (Join-Path $out "manifests")) { throw "manifests leaked into out" }
+          if (Test-Path (Join-Path $out "doctor")) { throw "doctor leaked into out" }
+          Run-Sift @common dates --apply
+          $dated = Get-ChildItem -Recurse -File (Join-Path $out "2024-01") | Where-Object { $_.Name -eq "IMG_20240101_011233.jpg" }
+          if (-not $dated) { throw "dated file missing" }
+          if (-not (Test-Path (Join-Path $data "manifests\dates.json"))) { throw "dates manifest missing" }
+          Run-Sift @common undo
+          if (Get-ChildItem -Recurse -File (Join-Path $out "2024-01") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
+          if (-not (Test-Path (Join-Path $root "IMG_20240101_011233.jpg"))) { throw "source missing after undo" }
           Remove-Item -Recurse -Force $d
