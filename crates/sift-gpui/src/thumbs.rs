@@ -1,7 +1,7 @@
 //! Background thumbnail cache for the GPUI grid. Linux target only.
 
 use image::codecs::jpeg::JpegEncoder;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
@@ -22,6 +22,7 @@ pub struct ThumbnailStore {
     requested: Arc<Mutex<HashSet<PathBuf>>>,
     failed: Arc<Mutex<HashSet<PathBuf>>>,
     completed: Arc<Mutex<Vec<()>>>,
+    dimensions: Arc<Mutex<HashMap<PathBuf, (u32, u32)>>>,
 }
 
 impl ThumbnailStore {
@@ -31,10 +32,12 @@ impl ThumbnailStore {
         let requested = Arc::new(Mutex::new(HashSet::new()));
         let failed = Arc::new(Mutex::new(HashSet::new()));
         let completed = Arc::new(Mutex::new(Vec::new()));
+        let dimensions = Arc::new(Mutex::new(HashMap::new()));
         let spawn_worker = |name: String, rx: Arc<Mutex<mpsc::Receiver<Request>>>| {
             let requested = requested.clone();
             let failed = failed.clone();
             let completed = completed.clone();
+            let dimensions = dimensions.clone();
             let _ = std::thread::Builder::new().name(name).spawn(move || {
                 loop {
                     let request = {
@@ -44,8 +47,13 @@ impl ThumbnailStore {
                     let Ok(request) = request else {
                         break;
                     };
-                    let ok = make_thumbnail(&request.src, &request.dst, request.size);
-                    if !ok {
+                    let result = make_thumbnail(&request.src, &request.dst, request.size);
+                    if let Some(dims) = result {
+                        dimensions
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(request.src.clone(), dims);
+                    } else {
                         failed
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -71,6 +79,7 @@ impl ThumbnailStore {
             requested,
             failed,
             completed,
+            dimensions,
         }
     }
 
@@ -123,6 +132,14 @@ impl ThumbnailStore {
         Some(self.cache_dir.join(format!("{}-{size}.jpg", &name[..24])))
     }
 
+    pub fn dimensions(&self, src: &Path) -> Option<(u32, u32)> {
+        self.dimensions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(src)
+            .copied()
+    }
+
     pub fn take_completed(&self) -> usize {
         let mut guard = self.completed.lock().unwrap_or_else(|e| e.into_inner());
         let count = guard.len();
@@ -131,15 +148,12 @@ impl ThumbnailStore {
     }
 }
 
-fn make_thumbnail(src: &Path, dst: &Path, size: u32) -> bool {
-    let Ok(image) = sift_core::signature::load_image(src) else {
-        return false;
-    };
+fn make_thumbnail(src: &Path, dst: &Path, size: u32) -> Option<(u32, u32)> {
+    let image = sift_core::signature::load_image(src).ok()?;
+    let dims = (image.width(), image.height());
     let thumb = image.thumbnail(size, size);
     let tmp = dst.with_extension(format!("tmp-{}", std::process::id()));
-    let Ok(file) = File::create(&tmp) else {
-        return false;
-    };
+    let file = File::create(&tmp).ok()?;
     let mut file = file;
     let ok = {
         let mut encoder = JpegEncoder::new_with_quality(&mut file, 82);
@@ -147,10 +161,10 @@ fn make_thumbnail(src: &Path, dst: &Path, size: u32) -> bool {
     };
     drop(file);
     if ok && fs::rename(&tmp, dst).is_ok() {
-        true
+        Some(dims)
     } else {
         let _ = fs::remove_file(&tmp);
-        false
+        None
     }
 }
 
@@ -202,6 +216,7 @@ mod tests {
         }
         assert!(small.is_file());
         assert!(large.is_file());
+        assert_eq!(store.dimensions(&src), Some((32, 32)));
         let deadline = Instant::now() + Duration::from_secs(5);
         let completed = loop {
             if store.take_completed() >= 2 {

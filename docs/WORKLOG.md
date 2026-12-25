@@ -1279,3 +1279,20 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo test --locked`: 80 core + 12 CLI integration + 16 GPUI lib + 2 GPUI app/worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
 - Wayland smoke with temp folders and real images: normal launch generated thumbnails; a temporary auto-click hook exercised expand and retarget transitions without panic, then was removed.
 - Open check: manual visual review for animation feel, side-strip packing, and scroll centering.
+
+---
+
+## 2026-12-25 - Dimension-aware bento expansion
+
+### Achieved
+- Aspect-aware span selection: `expanded_span_for_aspect(columns, view_height, cell, gap, aspect)` tries candidate rectangles inside the visible grid footprint (columns capped at 5 with the 6-column 4-wide rule; rows fit window height clamped 3 to 5). It classifies landscape (`>= 1.1`), portrait (`<= 0.91`), and square, keeps orientation-matching candidates within 15% log aspect error, and picks the largest area; fallback picks closest aspect. Unknown aspects use square fallback.
+- Dimension metadata: `ThumbnailStore` records decoded `(width, height)` per image and exposes `dimensions()`. App caches `(path, modified time)` dimensions with a header-only fallback probe (`probe_image_dimensions`). Rescan clears the cache. Details panel shows `Width x Height · Orientation`.
+- Rendering: expanded tile uses `ObjectFit::Contain` for the full photo; normal tiles stay `Cover`; transition overlay uses `Contain` for old/new expanded tiles. Adaptive thumbnail request uses 1024 px normally and 1536 px when expanded tile width exceeds 1024 px.
+- Tests updated: orientation examples for landscape, 16:9, portrait, square, tall grid, extreme panorama, unknown aspect; layout coverage for wide and tall spans across all column counts; thumbnail test asserts decoded dimensions; transition helper test covers thumbnail size buckets.
+- Docs updated: README expansion and details text; roadmap appended; WORKLOG appended.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`.
+- `cargo test --locked`: 80 core + 12 CLI integration + 17 GPUI lib + 2 GPUI app/worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
+- Wayland smoke with temp folders and real images: temporary auto-click hook exercised aspect-aware expand and retarget transitions without panic, then was removed.
+- Open check: manual visual review for landscape and portrait shapes, full-photo fit, and animation feel.

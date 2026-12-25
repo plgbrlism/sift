@@ -38,8 +38,9 @@ use sift_gpui::design::{
     TAB_HEIGHT, active, set_active,
 };
 use sift_gpui::library::{
-    BentoBand, DEFAULT_LIMIT, ExpandedTile, Library, MediaFilter, MediaItem, bento_bands_expanded,
-    expanded_span, filtered_indices, filtered_indices_query, grid_columns_for, scan_media,
+    BentoBand, DEFAULT_LIMIT, ExpandedTile, Library, MediaFilter, MediaItem, aspect_orientation,
+    bento_bands_expanded, expanded_span_for_aspect, filtered_indices, filtered_indices_query,
+    grid_columns_for, probe_image_dimensions, scan_media,
 };
 
 gpui_kit::actions!(
@@ -715,6 +716,25 @@ fn lerp_rect(from: TileRect, to: TileRect, t: f32) -> TileRect {
     }
 }
 
+fn file_mtime_nanos(path: &Path) -> u128 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+}
+
+fn grid_thumb_size(expanded: bool, width: f32) -> u32 {
+    if !expanded {
+        256
+    } else if width > 1024.0 {
+        1536
+    } else {
+        1024
+    }
+}
+
 fn tile_rect(bands: &[BentoBand], cell: f32, gap: f32, item_index: usize) -> Option<TileRect> {
     let mut band_top = 0.0;
     for band in bands {
@@ -852,6 +872,7 @@ pub struct GalleryApp {
     grid_list_key: Option<(usize, usize, Option<usize>, usize, usize, u32)>,
     bento_cache: Option<BentoCache>,
     transition: Option<GridTransition>,
+    image_dims: HashMap<(PathBuf, u128), Option<(u32, u32)>>,
 }
 
 struct BentoCache {
@@ -930,6 +951,7 @@ impl GalleryApp {
             grid_list_key: None,
             bento_cache: None,
             transition: None,
+            image_dims: HashMap::new(),
         };
         cx.spawn(async move |this, cx| {
             let mut alive = true;
@@ -1043,11 +1065,49 @@ impl GalleryApp {
         cx.notify();
     }
 
+    fn image_dimensions_for_item(&mut self, item_index: usize) -> Option<(u32, u32)> {
+        let path = self.items.get(item_index)?.path.clone();
+        let key = (path.clone(), file_mtime_nanos(&path));
+        if let Some(dims) = self.image_dims.get(&key) {
+            return *dims;
+        }
+        let dims = self
+            .thumbs
+            .dimensions(&path)
+            .or_else(|| probe_image_dimensions(&path));
+        self.image_dims.insert(key, dims);
+        dims
+    }
+
+    fn image_aspect(&mut self, item_index: usize) -> Option<f32> {
+        self.image_dimensions_for_item(item_index)
+            .map(|(width, height)| width as f32 / height.max(1) as f32)
+    }
+
+    fn cached_image_dimensions(&self, path: &Path) -> Option<(u32, u32)> {
+        let key = (path.to_path_buf(), file_mtime_nanos(path));
+        self.image_dims
+            .get(&key)
+            .copied()
+            .flatten()
+            .or_else(|| self.thumbs.dimensions(path))
+    }
+
     fn toggle_tile(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.transition.is_some() {
             return;
         }
-        let Some(cache) = self.bento_cache.as_ref() else {
+        let Some((from_bands, columns, cell, gap, view_height)) =
+            self.bento_cache.as_ref().map(|cache| {
+                (
+                    cache.bands.clone(),
+                    cache.columns,
+                    cache.cell,
+                    cache.gap,
+                    cache.view_height,
+                )
+            })
+        else {
             self.selected = if self.selected == Some(index) {
                 None
             } else {
@@ -1056,11 +1116,6 @@ impl GalleryApp {
             cx.notify();
             return;
         };
-        let from_bands = cache.bands.clone();
-        let columns = cache.columns;
-        let cell = cache.cell;
-        let gap = cache.gap;
-        let view_height = cache.view_height;
         let from_selected = self.selected;
         let from_scroll = pixel_scroll_offset(&self.grid_list, &from_bands, cell, gap);
         let to_selected = if from_selected == Some(index) {
@@ -1070,7 +1125,9 @@ impl GalleryApp {
         };
         let selected_pos = to_selected
             .and_then(|selected| self.filtered.iter().position(|&item| item == selected));
-        let (span_cols, span_rows) = expanded_span(columns, view_height, cell, gap);
+        let aspect = to_selected.and_then(|selected| self.image_aspect(selected));
+        let (span_cols, span_rows) =
+            expanded_span_for_aspect(columns, view_height, cell, gap, aspect);
         let expanded = selected_pos.map(|item_index| ExpandedTile {
             item_index,
             cols: span_cols,
@@ -1401,6 +1458,7 @@ impl GalleryApp {
         self.total_found = library.total_found;
         self.items = Rc::new(library.items);
         self.selected = None;
+        self.image_dims.clear();
         self.recompute_filtered(cx);
     }
 
@@ -1758,7 +1816,11 @@ impl GalleryApp {
         let selected_pos = self
             .selected
             .and_then(|selected| self.filtered.iter().position(|&index| index == selected));
-        let (span_cols, span_rows) = expanded_span(columns, grid_view_height, cell, gap);
+        let aspect = self
+            .selected
+            .and_then(|selected| self.image_aspect(selected));
+        let (span_cols, span_rows) =
+            expanded_span_for_aspect(columns, grid_view_height, cell, gap, aspect);
         let expanded = selected_pos.map(|item_index| ExpandedTile {
             item_index,
             cols: span_cols,
@@ -1934,9 +1996,10 @@ impl GalleryApp {
                         let item_index = filtered[tile.item_index];
                         let item = &items[item_index];
                         let expanded = selected == Some(item_index);
-                        let thumb = thumbs.thumbnail(&item.path, if expanded { 1024 } else { 256 });
                         let tile_width = tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap;
                         let tile_height = tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
+                        let thumb =
+                            thumbs.thumbnail(&item.path, grid_thumb_size(expanded, tile_width));
                         let x = GRID_PADDING + tile.col as f32 * (cell + gap);
                         let y = tile.row as f32 * (cell + gap);
                         children.push(
@@ -1956,6 +2019,7 @@ impl GalleryApp {
                                     tile_height,
                                     thumb,
                                     true,
+                                    expanded,
                                 ))
                                 .into_any_element(),
                         );
@@ -2079,7 +2143,7 @@ impl GalleryApp {
                 || (transition.to_selected.is_none()
                     && transition.from_selected == Some(item_index));
             let large = selected || transition.from_selected == Some(item_index);
-            let thumb = thumbs.thumbnail(&item.path, if large { 1024 } else { 256 });
+            let thumb = thumbs.thumbnail(&item.path, grid_thumb_size(large, start.w.max(end.w)));
             let tile = render_tile(
                 item.clone(),
                 item_index,
@@ -2090,6 +2154,7 @@ impl GalleryApp {
                 h,
                 thumb,
                 false,
+                large,
             );
             children.push(
                 div()
@@ -2147,6 +2212,17 @@ impl GalleryApp {
             .as_ref()
             .map(|m| human_bytes(m.len() as i64))
             .unwrap_or_else(|| "Unknown".into());
+        let dimensions = self
+            .cached_image_dimensions(&path.path)
+            .map(|(width, height)| {
+                format!(
+                    "{} x {} · {}",
+                    width,
+                    height,
+                    aspect_orientation(width as f32 / height.max(1) as f32)
+                )
+            })
+            .unwrap_or_else(|| "Unknown".into());
         let row = |label: &'static str, value: String| {
             div()
                 .flex()
@@ -2177,6 +2253,7 @@ impl GalleryApp {
             )
             .child(row("Path", path.path.display().to_string()))
             .child(row("Format", path.ext.to_ascii_uppercase()))
+            .child(row("Dimensions", dimensions))
             .child(row("Size", size))
             .child(row("Modified", mod_time))
     }
@@ -3085,13 +3162,19 @@ fn render_tile(
     height: f32,
     thumb: Option<PathBuf>,
     clickable: bool,
+    contain: bool,
 ) -> impl IntoElement {
     let name = SharedString::from(item.name);
+    let fit = if contain {
+        ObjectFit::Contain
+    } else {
+        ObjectFit::Cover
+    };
     let image: AnyElement = match thumb {
         Some(path) => img(path)
             .image_cache(&cache)
             .size_full()
-            .object_fit(ObjectFit::Cover)
+            .object_fit(fit)
             .into_any_element(),
         None => div()
             .size_full()
@@ -3285,6 +3368,9 @@ mod tests {
         let mid = lerp_rect(from, to, 0.5);
         assert_eq!(mid.x, 25.0);
         assert_eq!(mid.w, 300.0);
+        assert_eq!(grid_thumb_size(false, 200.0), 256);
+        assert_eq!(grid_thumb_size(true, 800.0), 1024);
+        assert_eq!(grid_thumb_size(true, 1400.0), 1536);
     }
 
     use super::*;

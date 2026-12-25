@@ -644,3 +644,11 @@ Status: 2026-12-25.
 - Anchor the expanded tile around the clicked tile center. Pack neighbors into free strips beside the expanded tile, then continue normal bands below. Bands before the clicked band keep their normal layout.
 - Animate each layout change with a 220 ms ease-out transition. The expanded tile grows from the clicked tile rect. Visible neighbors slide from old rects to new rects. Entering and leaving tiles fade. Scroll eases to center the expanded band.
 - Click another photo to retarget the expansion. Click the expanded tile or press `Esc` to collapse it with the reverse animation. Filter, search, navigation, resize, and density changes cancel the transition.
+
+## Update 2026-12-25: dimension-aware bento expansion
+
+- Expanded tile shape follows photo orientation. Landscape photos grow wide, portrait photos grow tall, and square photos stay near square.
+- Span selection tries candidate rectangles within the visible grid footprint. Landscape requires more columns than rows, portrait requires more rows than columns, and square stays near equal. Selection picks the largest candidate within 15% aspect error, then closest aspect as fallback.
+- Image dimensions come from the thumbnail decode cache or a header-only probe on first click. Cache keys use path and modified time. Rescan clears the cache. Details panel shows dimensions and orientation.
+- Expanded tile uses `Contain` to show the full photo. Normal grid tiles stay `Cover`. Expanded thumbnails use 1024 px, or 1536 px when the tile is wider than 1024 px.
+- Animation, side-strip packing, scroll centering, and collapse stay the same with wide and tall shapes.

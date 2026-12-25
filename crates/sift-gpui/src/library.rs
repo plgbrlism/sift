@@ -137,6 +137,14 @@ pub fn is_supported_image(path: &Path) -> bool {
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
 }
 
+pub fn probe_image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    reader.into_dimensions().ok()
+}
+
 pub fn filtered_indices(items: &[MediaItem], filter: MediaFilter) -> Vec<usize> {
     filtered_indices_query(items, filter, "")
 }
@@ -282,19 +290,91 @@ pub struct ExpandedTile {
     pub rows: usize,
 }
 
-/// Pick an expanded tile span that fits the visible grid and leaves useful neighbors.
-pub fn expanded_span(columns: usize, view_height: f32, cell: f32, gap: f32) -> (usize, usize) {
+/// Return a human-readable orientation for an image aspect ratio.
+pub fn aspect_orientation(aspect: f32) -> &'static str {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        1.0
+    };
+    if aspect >= 1.1 {
+        "Landscape"
+    } else if aspect <= 0.91 {
+        "Portrait"
+    } else {
+        "Square"
+    }
+}
+
+/// Pick an expanded tile span that fits the visible grid and follows the photo shape.
+pub fn expanded_span_for_aspect(
+    columns: usize,
+    view_height: f32,
+    cell: f32,
+    gap: f32,
+    aspect: Option<f32>,
+) -> (usize, usize) {
     let columns = columns.clamp(2, 8);
     let cell = cell.max(1.0);
     let gap = gap.max(0.0);
     let usable_height = (view_height - 2.0 * crate::design::GRID_PADDING).max(cell + gap);
     let fit_rows = ((usable_height + gap) / (cell + gap)).floor() as usize;
-    let rows = fit_rows.clamp(2, 5);
-    let mut cols = columns.min(5);
-    if columns > cols && columns - cols == 1 {
-        cols = cols.saturating_sub(1).max(2);
+    let max_rows = fit_rows.clamp(3, 5);
+    let mut max_cols = columns.min(5);
+    if columns > max_cols && columns - max_cols == 1 {
+        max_cols = max_cols.saturating_sub(1).max(2);
     }
-    (cols, rows)
+    let target = aspect
+        .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
+        .unwrap_or(1.0)
+        .clamp(0.4, 2.5);
+    let class = match aspect_orientation(target) {
+        "Landscape" => 1u8,
+        "Portrait" => 2u8,
+        _ => 0u8,
+    };
+    let mut oriented = Vec::new();
+    let mut all = Vec::new();
+    for cols in 2..=max_cols {
+        for rows in 2..=max_rows {
+            let ratio = cols as f32 / rows as f32;
+            let error = (ratio / target).ln().abs();
+            let entry = (cols, rows, error, cols * rows);
+            all.push(entry);
+            let matches = match class {
+                1 => cols > rows,
+                2 => rows > cols,
+                _ => cols.abs_diff(rows) <= 1,
+            };
+            if matches {
+                oriented.push(entry);
+            }
+        }
+    }
+    let pool = if oriented.is_empty() { &all } else { &oriented };
+    const MAX_ASPECT_ERROR: f32 = 0.15;
+    let within: Vec<_> = pool
+        .iter()
+        .copied()
+        .filter(|entry| entry.2 <= MAX_ASPECT_ERROR)
+        .collect();
+    let choice = if !within.is_empty() {
+        within
+            .into_iter()
+            .max_by(|a, b| a.3.cmp(&b.3).then_with(|| b.2.total_cmp(&a.2)))
+    } else {
+        pool.iter()
+            .copied()
+            .min_by(|a, b| a.2.total_cmp(&b.2).then_with(|| b.3.cmp(&a.3)))
+    };
+    choice
+        .map(|entry| (entry.0, entry.1))
+        .unwrap_or((max_cols.max(2), max_rows.max(2)))
+}
+
+/// Pick a neutral expanded span when image dimensions are unknown.
+pub fn expanded_span(columns: usize, view_height: f32, cell: f32, gap: f32) -> (usize, usize) {
+    expanded_span_for_aspect(columns, view_height, cell, gap, None)
 }
 
 /// Pack items into bento bands and anchor one expanded tile around its old center.
@@ -596,70 +676,116 @@ mod tests {
     }
 
     #[test]
-    fn expanded_band_keeps_prefix_and_clamps_span() {
+    fn expanded_span_follows_image_orientation() {
         let cell = 180.0;
         let gap = 16.0;
         let view_height = 700.0;
-        let short_rows = expanded_span(5, 350.0, cell, gap).1;
-        let tall_rows = expanded_span(5, 1300.0, cell, gap).1;
-        assert!(short_rows >= 2 && short_rows < tall_rows && tall_rows <= 5);
-        assert_eq!(expanded_span(6, view_height, cell, gap).0, 4);
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(3.0 / 2.0)),
+            (4, 3)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(16.0 / 9.0)),
+            (4, 2)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(2.0 / 3.0)),
+            (2, 3)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(1.0)),
+            (3, 3)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(6, view_height, cell, gap, Some(1.5)),
+            (4, 3)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(5, 1300.0, cell, gap, Some(3.0 / 2.0)),
+            (5, 3)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(5, 1300.0, cell, gap, Some(2.0 / 3.0)),
+            (3, 5)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(5, 1300.0, cell, gap, Some(1.0)),
+            (5, 5)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(3.0)),
+            (4, 2)
+        );
+        assert_eq!(
+            expanded_span_for_aspect(4, view_height, cell, gap, None),
+            expanded_span_for_aspect(4, view_height, cell, gap, Some(1.0))
+        );
+    }
 
+    #[test]
+    fn expanded_layout_covers_items_for_wide_and_tall_spans() {
+        let cell = 180.0;
+        let gap = 16.0;
+        let view_height = 700.0;
         for columns in 2..=8usize {
-            let (span_cols, span_rows) = expanded_span(columns, view_height, cell, gap);
-            assert!(span_cols >= 2 && span_cols <= columns);
-            assert!((2..=5).contains(&span_rows));
             let normal = bento_bands(40, columns);
-            for expanded in [0usize, 1, 9, 27, 39] {
-                let bands = bento_bands_expanded(
-                    40,
-                    columns,
-                    Some(ExpandedTile {
-                        item_index: expanded,
-                        cols: span_cols,
-                        rows: span_rows,
-                    }),
-                );
-                let mut seen = Vec::new();
-                let mut expanded_info = None;
-                for (band_index, band) in bands.iter().enumerate() {
-                    let mut occupied = vec![vec![false; columns]; band.rows];
-                    for tile in &band.tiles {
-                        assert!(tile.col + tile.cols <= columns);
-                        assert!(tile.row + tile.rows <= band.rows);
-                        for row in occupied.iter_mut().skip(tile.row).take(tile.rows) {
-                            for cell in row.iter_mut().skip(tile.col).take(tile.cols) {
-                                assert!(!*cell, "overlap in expanded band {band_index}");
-                                *cell = true;
+            for aspect in [2.0 / 3.0, 3.0 / 2.0, 1.0, 16.0 / 9.0] {
+                let (span_cols, span_rows) =
+                    expanded_span_for_aspect(columns, view_height, cell, gap, Some(aspect));
+                assert!((2..=columns).contains(&span_cols));
+                assert!((2..=5).contains(&span_rows));
+                for expanded in [0usize, 9, 39] {
+                    let bands = bento_bands_expanded(
+                        40,
+                        columns,
+                        Some(ExpandedTile {
+                            item_index: expanded,
+                            cols: span_cols,
+                            rows: span_rows,
+                        }),
+                    );
+                    let mut seen = Vec::new();
+                    let mut expanded_info = None;
+                    for (band_index, band) in bands.iter().enumerate() {
+                        let mut occupied = vec![vec![false; columns]; band.rows];
+                        for tile in &band.tiles {
+                            assert!(tile.col + tile.cols <= columns);
+                            assert!(tile.row + tile.rows <= band.rows);
+                            for row in occupied.iter_mut().skip(tile.row).take(tile.rows) {
+                                for cell in row.iter_mut().skip(tile.col).take(tile.cols) {
+                                    assert!(
+                                        !*cell,
+                                        "overlap in expanded band {band_index} for {columns} cols {aspect}"
+                                    );
+                                    *cell = true;
+                                }
+                            }
+                            seen.push(tile.item_index);
+                            if tile.item_index == expanded {
+                                expanded_info = Some((band_index, tile.clone()));
                             }
                         }
-                        seen.push(tile.item_index);
-                        if tile.item_index == expanded {
-                            expanded_info = Some((band_index, tile.clone()));
-                        }
                     }
+                    seen.sort_unstable();
+                    assert_eq!(seen, (0..40).collect::<Vec<_>>());
+                    let (band_index, tile) = expanded_info.unwrap();
+                    assert_eq!((tile.cols, tile.rows), (span_cols, span_rows));
+                    assert_eq!(bands[band_index].rows, span_rows);
+                    let (normal_band, old_tile) = normal
+                        .iter()
+                        .enumerate()
+                        .find_map(|(index, band)| {
+                            band.tiles
+                                .iter()
+                                .find(|tile| tile.item_index == expanded)
+                                .map(|tile| (index, tile))
+                        })
+                        .unwrap();
+                    assert_eq!(bands[..normal_band], normal[..normal_band]);
+                    let old_center = old_tile.col as f32 + old_tile.cols as f32 / 2.0;
+                    assert!(tile.col as f32 <= old_center);
+                    assert!(old_center <= (tile.col + tile.cols) as f32);
                 }
-                seen.sort_unstable();
-                assert_eq!(seen, (0..40).collect::<Vec<_>>());
-                let (band_index, tile) = expanded_info.unwrap();
-                assert_eq!((tile.cols, tile.rows), (span_cols, span_rows));
-                assert_eq!(bands[band_index].rows, span_rows);
-                let (normal_band, old_tile) = normal
-                    .iter()
-                    .enumerate()
-                    .find_map(|(index, band)| {
-                        band.tiles
-                            .iter()
-                            .find(|tile| tile.item_index == expanded)
-                            .map(|tile| (index, tile))
-                    })
-                    .unwrap();
-                assert_eq!(bands[..normal_band], normal[..normal_band]);
-                let old_center = old_tile.col as f32 + old_tile.cols as f32 / 2.0;
-                assert!(tile.col as f32 <= old_center);
-                assert!(old_center <= (tile.col + tile.cols) as f32);
-                assert!(old_tile.rows + old_tile.row <= 2);
-                assert!(span_rows >= 2);
             }
         }
         assert_eq!(bento_bands_expanded(40, 5, None), bento_bands(40, 5));

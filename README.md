@@ -66,7 +66,9 @@ The app remembers the theme, sidebar open state, tile size, details panel, and l
 
 Use the sidebar button or `Ctrl+B` to show or hide the sidebar. The open sidebar shows icons and labels. The closed sidebar shows icons only. Use the theme button in the header to switch between light and dark theme.
 
-Select a photo to expand its tile inside the grid. The app chooses the expanded tile size from the column count and window height. The tile grows from the clicked photo position with a short animation. Neighbors fill the space around it and move into place. The grid scrolls to keep the photo visible. Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
+Select a photo to expand its tile inside the grid. The expanded shape follows the photo: landscape photos grow wide, portrait photos grow tall, and square photos stay near square. The app chooses the largest fitting tile and keeps the photo near the clicked position. The tile grows with a short animation. Neighbors fill the space around it and move into place. The grid scrolls to keep the photo visible. Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
+
+The details panel shows the path, format, dimensions, orientation, size, and modified time.
 
 Keys:
 
