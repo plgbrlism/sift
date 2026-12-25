@@ -137,12 +137,18 @@ pub fn is_supported_image(path: &Path) -> bool {
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
 }
 
+#[cfg(target_os = "linux")]
 pub fn probe_image_dimensions(path: &Path) -> Option<(u32, u32)> {
     let reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?;
     reader.into_dimensions().ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn probe_image_dimensions(_path: &Path) -> Option<(u32, u32)> {
+    None
 }
 
 pub fn filtered_indices(items: &[MediaItem], filter: MediaFilter) -> Vec<usize> {
