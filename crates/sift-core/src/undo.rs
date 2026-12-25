@@ -111,13 +111,14 @@ fn undo_move_entries(
         }
         let dsts: Vec<String> = cands.iter().map(|c| c.entry.dst.clone()).collect();
         let srcs: Vec<String> = cands.iter().map(|c| c.entry.src.clone()).collect();
-        let rows: Vec<(&str, &str, &str, &str, &str)> = cands
+        let rows: Vec<(&str, &str, &str, &str, &str, &str)> = cands
             .iter()
             .enumerate()
             .map(|(i, c)| {
                 (
                     c.op_id.as_str(),
                     "undo:move",
+                    "undo",
                     dsts[i].as_str(),
                     srcs[i].as_str(),
                     c.entry.hash.as_str(),

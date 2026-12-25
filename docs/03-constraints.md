@@ -36,6 +36,7 @@
 - `sift clean --apply` moves verified duplicate copies to OS trash/recycle (reversible); keepers untouched; dry-run by default; `sift undo` restores.
 - Duplicate staging mirrors relative paths under `<out>/_staging/<op-id>/<root-id>/`; old `_quarantine` journals remain undoable.
 - Apply writes a durable intent journal (`synchronous=FULL`) before placing; clean writes intent before the trash move; undo only removes/restores files whose content still matches the journaled hash and never overwrites an occupied destination.
+- Data-dir lock: mutating processes use an exclusive OS file lock `<data-dir>/.sift.lock` before opening the catalog and fail fast when busy; stale SQLite intent rows are reconciled and `journal.jsonl` is repaired from SQLite before history or status reads.
 - Output root must not overlap any scan root.
 
 ## Interface

@@ -267,13 +267,14 @@ fn execute_moves_inner(
             .iter()
             .map(|r| r.dst.to_string_lossy().into_owned())
             .collect();
-        let rows: Vec<(&str, &str, &str, &str, &str)> = pending
+        let rows: Vec<(&str, &str, &str, &str, &str, &str)> = pending
             .iter()
             .enumerate()
             .map(|(i, r)| {
                 (
                     op_ids[i].as_str(),
                     r.op.as_str(),
+                    r.kind.as_str(),
                     srcs[i].as_str(),
                     dsts[i].as_str(),
                     r.expected_hash.as_str(),
@@ -713,6 +714,7 @@ mod tests {
         cat.insert_journal_intents(&[(
             "u1",
             "undo:move",
+            "undo",
             &move_entry.dst,
             &move_entry.src,
             &move_entry.hash,
@@ -730,6 +732,7 @@ mod tests {
         cat.insert_journal_intents(&[(
             "u2",
             "undo:move",
+            "undo",
             &move_entry.dst,
             &move_entry.src,
             &move_entry.hash,

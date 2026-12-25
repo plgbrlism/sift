@@ -9,6 +9,7 @@ pub mod error;
 pub mod eval;
 pub mod fsutil;
 pub mod heif;
+pub mod lock;
 pub mod media;
 pub mod models;
 pub mod mover;

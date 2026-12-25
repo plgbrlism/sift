@@ -55,7 +55,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
   - `classifications`: taxonomy_hash, model_id, hash, category, score, margin, source, classified_at
   - `text_embeddings`: model_id, text_hash, dim, dtype, vector (prompt cache)
   - `prototype_embeddings`: model_id, cache_key, dim, dtype, vector (example centroid cache)
-  - `journal`: id, op_id, ts, op, src, dst, hash, meta, status (`intent`/`ok`/`failed`/`restored`); `op_id` groups one operation; `hash` is the blake3 content hash of the copy; `meta` stores platform trash metadata; catalog uses WAL with `synchronous=FULL`
+  - `journal`: id, op_id, ts, ts_epoch, op, kind, src, dst, hash, meta, status (`intent`/`ok`/`failed`/`restored`); `op_id` groups one operation; `hash` is the blake3 content hash of the copy; `meta` stores platform trash metadata; `kind` and `ts_epoch` feed JSONL repair; catalog uses WAL with `synchronous=FULL`
   - `roots`: id, path (scan roots; id = sanitized basename + 8-char blake3 of canonical root path)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
@@ -108,6 +108,14 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - `sift undo` removes only journaled sift-created files inside `--out` and only
   when the file content still matches the journaled blake3 hash. A file changed
   or recreated by the user is refused.
+- Data-dir lock: mutating commands acquire an exclusive advisory lock on
+  `<data-dir>/.sift.lock` before opening the catalog and fail fast with
+  `catalog busy` when another process holds it. The OS releases the lock on exit
+  or crash. `sift status` is read-only and may run while a job is active to read
+  progress and catalog state; audit/doctor/undo and all writers require the lock.
+- Startup recovery: `reconcile` settles intents, then `repair_journal_jsonl`
+  rebuilds `journal.jsonl` atomically from SQLite when missing or different, so a
+  crash between a DB commit and JSONL append cannot hide or corrupt history.
 - `sift clean` (dry-run unless `--apply`) moves only applied-plan duplicate copies
   to OS trash/recycle: keeper and copy must exist as regular files, match their
   catalog hashes, and exact copies must hash-match the keeper. Intent is journaled
@@ -127,7 +135,8 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 | legacy `<out>/_quarantine/...`, experimental `sorted/...`, `_review/...` | `fsutil::place_no_replace` via cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; existing destination never overwritten; orphan temp cleaned by reconciler |
 | `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
 | `<data-dir>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
-| `<data-dir>/manifests/journal.jsonl` | `apply::journal_finish` | Audit line appended after committed journal status; SQLite journal is the source of truth |
+| `<data-dir>/manifests/journal.jsonl` | `apply::append_journal_line` + `apply::repair_journal_jsonl` | Audit line appended after committed journal status; SQLite journal is the source of truth; startup reconciles/rewrites the file atomically when missing, stale, or partially written |
+| `<data-dir>/.sift.lock` | `lock::DataDirLock` | Exclusive advisory OS file lock held for mutating command lifetime; fail-fast `catalog busy`; released by drop or process death |
 | `<data-dir>/progress.json` | `progress::write_state` | Best-effort atomic temp + rename; throttle; removed on exit; stale file signals crash |
 | `<cache-dir>/frames/...` | `video::extract_frames` | Regenerable cache; ffmpeg writes hidden `.sift-tmp-<pid>.jpg`, fsync, rename; failure removes temp |
 | Model cache `<model-dir>/...` | `models::fetch` | Regenerable cache; temp + rename; verified model dir |

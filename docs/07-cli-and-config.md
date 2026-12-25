@@ -50,6 +50,8 @@ sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default;
 - Plan/classify commands never modify media files.
 - Dry-run default. Dates/dedup apply moves are hash-revalidated, no-overwrite, journaled, and undoable; same-fs moves prefer atomic no-replace rename, then hardlink+unlink, with copy+fsync+verify+unlink fallback for filesystems without hardlinks or atomic no-replace rename. Old copy/journal ops remain undoable. Experimental organize/cluster may copy/hardlink. `clean --apply` moves verified duplicates to OS trash/recycle; `undo` restores. `--out` may be inside a scan root; scan excludes it.
 - `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
+- Data-dir lock: mutating commands acquire `<data-dir>/.sift.lock` before opening the catalog and fail fast with `catalog busy` if another process holds it; crash releases the OS lock. `sift status` is read-only and may run while a job is active (it reports the active progress job); audit/doctor/undo and all writers require the lock.
+- Startup recovery runs before command work: `reconcile` settles intent rows, then `journal.jsonl` is repaired atomically from SQLite journal rows when missing or different.
 - Unavailable roots: `scan` records stage `offline_root` and continues other roots; `embed` skips missing paths (reported as `skipped_missing`) and leaves them pending for resume; `doctor` flags offline roots.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
 - Long commands are resumable; re-run skips cached work.
@@ -84,9 +86,9 @@ Written under `<data-dir>/manifests/`:
 - `<data-dir>/doctor/`: support bundle from `sift doctor` — `report.json`, `summary.txt`, `journal-tail.jsonl` (last 200 lines if journal exists), `progress.json` (if active).
 - `clean.json`: applied, groups, planned, moved, skipped, bytes_planned, bytes_moved, items (`kind`, `src`, `keeper`, `hash`, `size`, `action`, `status`, `trash`), errors, elapsed_ms.
 - `eval.json`: eval report (see `09-eval.md`).
-- `journal.jsonl`: append-only per created/removed/restored file (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata.
+- `journal.jsonl`: audit projection of created/removed/restored files (`ts`, `op_id`, `op`, `kind`, `src`, `dst`, `hash`, `meta` when present, `status`). `hash` is the blake3 content hash; `op_id` groups one journaled operation; `meta` carries platform trash metadata. Lines are appended after the SQLite status commit; at startup the file is atomically rebuilt from SQLite when missing, stale, or partially written.
 - All manifest writes are atomic (temp + fsync + rename).
-- On startup, `reconcile` settles `intent` journal rows left by a crash and removes orphan `.sift-tmp-*` files under `<out>`; nothing else is deleted.
+- On startup, `reconcile` settles `intent` journal rows left by a crash and removes orphan `.sift-tmp-*` files under `<out>`; nothing else is deleted. Then `repair_journal_jsonl` reconciles `<data-dir>/manifests/journal.jsonl` from SQLite before history/status/audit work runs.
 
 ## Taxonomy File (`taxonomy.toml`)
 User-supplied, not stored in the repository by default.

@@ -1,5 +1,5 @@
 #![allow(non_upper_case_globals)]
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
@@ -140,6 +140,19 @@ pub(crate) fn journal_start_clean(
     Ok((id, op_id))
 }
 
+fn debug_failpoint() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("SIFT_TEST_FAILPOINT")
+            .ok()
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
 /// Mark the intent row ok/failed and append the audit line.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn journal_finish(
@@ -154,7 +167,7 @@ pub(crate) fn journal_finish(
     hash: &str,
     status: &str,
 ) -> Result<()> {
-    cat.set_journal_status(id, status)?;
+    cat.finish_journal(id, kind, status)?;
     append_journal_line(state, op_id, op, kind, src, dst, hash, "", status)
 }
 
@@ -173,7 +186,7 @@ pub(crate) fn journal_finish_clean(
     hash: &str,
     status: &str,
 ) -> Result<()> {
-    cat.update_journal(id, Some(dst), Some(meta), status)?;
+    cat.update_journal(id, Some(dst), Some(meta), kind, status)?;
     append_journal_line(state, op_id, op, kind, src, dst, hash, meta, status)
 }
 
@@ -189,6 +202,9 @@ pub(crate) fn append_journal_line(
     meta: &str,
     status: &str,
 ) -> Result<()> {
+    if debug_failpoint().as_deref() == Some("journal_before_jsonl") {
+        bail!("simulated crash before jsonl append");
+    }
     let journal_path = state.join("manifests").join("journal.jsonl");
     append_jsonl(
         &journal_path,
@@ -205,6 +221,80 @@ pub(crate) fn append_journal_line(
         },
     )?;
     Ok(())
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct JournalSyncReport {
+    pub lines: usize,
+    pub repaired: bool,
+}
+
+fn derived_kind(op: &str) -> &str {
+    if op == "undo" || op == "undo:move" {
+        "undo"
+    } else if let Some(rest) = op.strip_prefix("organize:") {
+        rest
+    } else if op.starts_with("cluster:") {
+        "cluster"
+    } else if op.starts_with("clean:") {
+        "clean"
+    } else if let Some(rest) = op.strip_prefix("move:staging:") {
+        rest
+    } else if let Some(rest) = op.strip_prefix("move:dates:") {
+        rest
+    } else {
+        op.strip_prefix("quarantine:").unwrap_or_default()
+    }
+}
+
+/// Rebuild `journal.jsonl` from SQLite when it differs. SQLite journal is the
+/// source of truth, so crashes between DB commit and JSONL append self-heal.
+pub fn repair_journal_jsonl(cat: &Catalog, state: &Path) -> Result<JournalSyncReport> {
+    let path = state.join("manifests").join("journal.jsonl");
+    let records = cat.journal_records()?;
+    let mut expected = String::new();
+    for rec in &records {
+        let kind = if rec.kind.is_empty() {
+            derived_kind(&rec.op)
+        } else {
+            rec.kind.as_str()
+        };
+        let line = JournalLine {
+            ts: rec.ts_epoch.max(0) as u64,
+            op_id: &rec.op_id,
+            op: &rec.op,
+            kind,
+            src: &rec.src,
+            dst: &rec.dst,
+            hash: &rec.hash,
+            meta: &rec.meta,
+            status: &rec.status,
+        };
+        expected.push_str(&serde_json::to_string(&line)?);
+        expected.push('\n');
+    }
+    let existing = fs::read(&path).ok();
+    if existing.as_deref() == Some(expected.as_bytes()) {
+        return Ok(JournalSyncReport {
+            lines: records.len(),
+            repaired: false,
+        });
+    }
+    if expected.is_empty() {
+        if path.exists() {
+            fs::remove_file(&path)
+                .with_context(|| format!("remove stale journal {}", path.display()))?;
+            if let Some(parent) = path.parent() {
+                fsutil::sync_dir(parent)?;
+            }
+        }
+    } else {
+        fsutil::atomic_write(&path, expected.as_bytes())?;
+    }
+    Ok(JournalSyncReport {
+        lines: records.len(),
+        repaired: true,
+    })
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -759,6 +849,45 @@ mod tests {
         assert!(cat.journal_intents().unwrap().is_empty());
         assert_eq!(fs::read(&good).unwrap(), b"new-user-data");
         assert!(idle.exists());
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn repair_jsonl_rebuilds_missing_and_partial_audit_log() {
+        let dir = tmpdir("repairjsonl");
+        let state = dir.join("state");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        let id = cat
+            .insert_journal(
+                "op1",
+                "move:dates:2024-01",
+                "/src/a.jpg",
+                "/out/a.jpg",
+                "h1",
+                "intent",
+            )
+            .unwrap();
+        cat.finish_journal(id, "dates", "ok").unwrap();
+        assert!(!state.join("manifests").join("journal.jsonl").exists());
+
+        let rep = repair_journal_jsonl(&cat, &state).unwrap();
+        assert!(rep.repaired);
+        assert_eq!(rep.lines, 1);
+        let path = state.join("manifests").join("journal.jsonl");
+        let text = fs::read_to_string(&path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(line["op"], "move:dates:2024-01");
+        assert_eq!(line["kind"], "dates");
+        assert_eq!(line["status"], "ok");
+        assert_eq!(line["hash"], "h1");
+
+        let rep = repair_journal_jsonl(&cat, &state).unwrap();
+        assert!(!rep.repaired);
+        fs::write(&path, "{\"truncated\":").unwrap();
+        let rep = repair_journal_jsonl(&cat, &state).unwrap();
+        assert!(rep.repaired);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }

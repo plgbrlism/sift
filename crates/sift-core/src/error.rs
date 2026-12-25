@@ -10,6 +10,7 @@ pub enum ErrorCode {
     SourceMissing,
     DiskFull,
     Permission,
+    CatalogBusy,
     Io,
     #[default]
     Internal,
@@ -28,6 +29,8 @@ impl ErrorCode {
             ErrorCode::SourceMissing
         } else if m.contains("permission denied") || m.contains("read-only") {
             ErrorCode::Permission
+        } else if m.contains("catalog busy") || m.contains("locked by another") {
+            ErrorCode::CatalogBusy
         } else if m.contains("not a regular file") || m.contains("same path") {
             ErrorCode::InvalidInput
         } else if m.contains("os error") || m.contains("io error") {
@@ -83,6 +86,10 @@ mod tests {
         assert_eq!(
             ErrorCode::classify("source is not a regular file"),
             ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            ErrorCode::classify("catalog busy: another sift process"),
+            ErrorCode::CatalogBusy
         );
         assert_eq!(
             ErrorCode::classify("something unexpected"),

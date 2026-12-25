@@ -286,6 +286,131 @@ fn disk_full_during_move_keeps_source_and_leaves_no_partial_file() {
 }
 
 #[test]
+fn lock_blocks_second_process_before_catalog_open() {
+    let s = Sandbox::new("lock");
+    let _lock = sift_core::lock::DataDirLock::acquire(&s.data).unwrap();
+    let out = s.run(&["scan", &s.root_arg()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("catalog busy"), "{stderr}");
+    assert!(
+        !s.data.join("catalog.sqlite").exists(),
+        "catalog opened while data-dir lock held"
+    );
+    drop(_lock);
+    s.ok(&["scan", &s.root_arg()]);
+}
+
+#[test]
+fn crash_between_db_commit_and_jsonl_append_repairs_on_startup() {
+    let s = Sandbox::new("jsonlcrash");
+    let src = write_dated(&s.root, "IMG_20240101_011233.jpg", b"journal-data");
+    s.ok(&["scan", &s.root_arg()]);
+    let crashed = s.run_failpoint("journal_before_jsonl", &["dates", "--apply"]);
+    assert!(
+        !crashed.status.success(),
+        "journal failpoint did not interrupt apply"
+    );
+    assert!(!src.exists(), "move committed before jsonl append");
+    assert_eq!(files(&s.out).len(), 1);
+    let journal = s.data.join("manifests").join("journal.jsonl");
+    assert!(
+        !journal.exists(),
+        "jsonl should not have been appended before crash"
+    );
+
+    // startup recovery runs before status/audit; status triggers repair
+    s.ok(&["status"]);
+    let text = fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(line["status"], "ok");
+    assert_eq!(line["op"], "move:dates:2024-01");
+    assert_eq!(line["kind"], "2024-01");
+
+    s.ok(&["undo"]);
+    assert_eq!(fs::read(&src).unwrap(), b"journal-data");
+    assert!(files(&s.out).is_empty());
+}
+
+#[test]
+fn partial_undo_batches_resume_and_second_undo_is_noop() {
+    let s = Sandbox::new("partialundo");
+    let count = 260usize;
+    for i in 0..count {
+        write_dated(
+            &s.root,
+            &format!("IMG_20240101_011233_{i:03}.jpg"),
+            format!("undo-data-{i}").as_bytes(),
+        );
+    }
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    assert_eq!(files(&s.root).len(), 0);
+    assert_eq!(files(&s.out).len(), count);
+
+    let crashed = s.run_failpoint("journal_before_jsonl", &["undo"]);
+    assert!(
+        !crashed.status.success(),
+        "partial undo failpoint did not crash"
+    );
+    assert_eq!(
+        files(&s.root).len(),
+        256,
+        "first undo batch should restore 256 files"
+    );
+    assert_eq!(files(&s.out).len(), count - 256);
+
+    // next startup repairs jsonl from committed rows before history is exposed
+    s.ok(&["status"]);
+    let journal = s.data.join("manifests").join("journal.jsonl");
+    let text = fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.lines().count(), 516, "repaired journal line count");
+    assert!(
+        text.lines()
+            .all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok())
+    );
+
+    // rerun undo finishes remaining 4 entries only
+    s.ok(&["undo"]);
+    assert_eq!(files(&s.root).len(), count);
+    assert_eq!(files(&s.out).len(), 0);
+    for i in 0..count {
+        let p = s.root.join(format!("IMG_20240101_011233_{i:03}.jpg"));
+        assert_eq!(fs::read(&p).unwrap(), format!("undo-data-{i}").as_bytes());
+    }
+    s.ok(&["status"]);
+    let text = fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.lines().count(), 520);
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .filter(|v| v["op"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("move:dates:")))
+            .all(|v| v["status"] == "restored")
+    );
+
+    // running undo twice is a no-op with no errors
+    let out = s.run(&["undo", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["data"]["restored"], 0);
+    assert_eq!(env["data"]["removed"], 0);
+    assert_eq!(env["data"]["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(fs::read_to_string(&journal).unwrap().lines().count(), 520);
+}
+
+#[test]
 fn dedup_dup_moves_to_staging_and_undo_restores() {
     let s = Sandbox::new("staging");
     let a = write_dated(&s.root, "a.jpg", b"same");

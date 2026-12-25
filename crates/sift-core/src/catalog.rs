@@ -26,6 +26,19 @@ pub struct JournalEntry {
     pub status: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct JournalRecord {
+    pub ts_epoch: i64,
+    pub op_id: String,
+    pub op: String,
+    pub kind: String,
+    pub src: String,
+    pub dst: String,
+    pub hash: String,
+    pub meta: String,
+    pub status: String,
+}
+
 pub struct Catalog {
     conn: Connection,
 }
@@ -178,6 +191,12 @@ impl Catalog {
         self.ensure_column("files", "taken_src", "TEXT NOT NULL DEFAULT ''")?;
         self.ensure_column("journal", "op_id", "TEXT NOT NULL DEFAULT ''")?;
         self.ensure_column("journal", "meta", "TEXT NOT NULL DEFAULT ''")?;
+        self.ensure_column("journal", "kind", "TEXT NOT NULL DEFAULT ''")?;
+        self.ensure_column("journal", "ts_epoch", "INTEGER NOT NULL DEFAULT 0")?;
+        self.conn.execute_batch(
+            "UPDATE journal SET ts_epoch = COALESCE(CAST(strftime('%s', ts) AS INTEGER), 0)
+             WHERE ts_epoch = 0;",
+        )?;
 
         self.ensure_cache_table(
             "signatures",
@@ -326,8 +345,8 @@ impl Catalog {
         status: &str,
     ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO journal (op_id, op, src, dst, hash, meta, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO journal (op_id, op, src, dst, hash, meta, status, ts_epoch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CAST(strftime('%s','now') AS INTEGER))",
             params![op_id, op, src, dst, hash, meta, status],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -341,20 +360,32 @@ impl Catalog {
         Ok(())
     }
 
+    /// Finish an intent row, storing kind and completion timestamp for JSONL repair.
+    pub fn finish_journal(&mut self, id: i64, kind: &str, status: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE journal SET status = ?1,
+                kind = CASE WHEN ?2 != '' THEN ?2 ELSE kind END,
+                ts_epoch = CAST(strftime('%s','now') AS INTEGER)
+             WHERE id = ?3",
+            params![status, kind, id],
+        )?;
+        Ok(())
+    }
+
     /// Insert a batch of move intents in one transaction.
     pub fn insert_journal_intents(
         &mut self,
-        rows: &[(&str, &str, &str, &str, &str)],
+        rows: &[(&str, &str, &str, &str, &str, &str)],
     ) -> Result<Vec<i64>> {
         let tx = self.conn.transaction()?;
         let mut ids = Vec::with_capacity(rows.len());
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO journal (op_id, op, src, dst, hash, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'intent')",
+                "INSERT INTO journal (op_id, op, kind, src, dst, hash, status, ts_epoch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'intent', CAST(strftime('%s','now') AS INTEGER))",
             )?;
-            for (op_id, op, src, dst, hash) in rows {
-                stmt.execute(params![op_id, op, src, dst, hash])?;
+            for (op_id, op, kind, src, dst, hash) in rows {
+                stmt.execute(params![op_id, op, kind, src, dst, hash])?;
                 ids.push(tx.last_insert_rowid());
             }
         }
@@ -370,7 +401,13 @@ impl Catalog {
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare("UPDATE journal SET status = ?1 WHERE id = ?2")?;
+            let mut stmt = tx.prepare(
+                "UPDATE journal SET status = ?1,
+                    ts_epoch = CASE WHEN status = 'intent' AND ?1 IN ('ok', 'failed')
+                                    THEN CAST(strftime('%s','now') AS INTEGER)
+                                    ELSE ts_epoch END
+                 WHERE id = ?2",
+            )?;
             for (id, status) in statuses {
                 stmt.execute(params![status, id])?;
             }
@@ -405,14 +442,44 @@ impl Catalog {
         id: i64,
         dst: Option<&str>,
         meta: Option<&str>,
+        kind: &str,
         status: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE journal SET dst = COALESCE(?1, dst), meta = COALESCE(?2, meta), status = ?3
-             WHERE id = ?4",
-            params![dst, meta, status, id],
+            "UPDATE journal SET dst = COALESCE(?1, dst), meta = COALESCE(?2, meta),
+                kind = CASE WHEN ?3 != '' THEN ?3 ELSE kind END,
+                status = ?4, ts_epoch = CAST(strftime('%s','now') AS INTEGER)
+             WHERE id = ?5",
+            params![dst, meta, kind, status, id],
         )?;
         Ok(())
+    }
+
+    /// Finished journal rows ordered oldest first for rebuilding journal.jsonl.
+    pub fn journal_records(&self) -> Result<Vec<JournalRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts_epoch, op_id, op, COALESCE(kind, ''), COALESCE(src, ''),
+                    COALESCE(dst, ''), COALESCE(hash, ''), COALESCE(meta, ''), status
+             FROM journal WHERE status != 'intent' ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(JournalRecord {
+                ts_epoch: r.get(0)?,
+                op_id: r.get(1)?,
+                op: r.get(2)?,
+                kind: r.get(3)?,
+                src: r.get(4)?,
+                dst: r.get(5)?,
+                hash: r.get(6)?,
+                meta: r.get(7)?,
+                status: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn journal_entries(&self) -> Result<Vec<JournalEntry>> {

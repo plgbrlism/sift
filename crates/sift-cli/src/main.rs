@@ -1,5 +1,6 @@
 use sift_core::{
-    apply, audit, clean, dedup, doctor, eval, fsutil, models, progress, review, run, timeline, undo,
+    apply, audit, clean, dedup, doctor, eval, fsutil, lock, models, progress, review, run,
+    timeline, undo,
 };
 #[cfg(feature = "semantic")]
 use sift_core::{classify, cluster, embed, organize, taxonomy};
@@ -310,19 +311,28 @@ fn run(cli: Cli) -> Result<()> {
         .model_dir
         .clone()
         .unwrap_or_else(|| cache_dir.join("models"));
+    let status_only = matches!(&cli.command, Command::Status);
+    let data_lock = if status_only {
+        lock::DataDirLock::try_acquire(&data_dir)?
+    } else {
+        Some(lock::DataDirLock::acquire(&data_dir)?)
+    };
     let mut cat = Catalog::open(&catalog_path)?;
-    match apply::reconcile(&mut cat, &out) {
-        Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
-            eprintln!(
-                "reconcile: {} journal intents adopted, {} failed, {} temp files removed",
-                r.adopted, r.failed, r.tmp_removed
-            );
-            for e in &r.errors {
-                eprintln!("reconcile error: {e}");
+    if data_lock.is_some() {
+        match apply::reconcile(&mut cat, &out) {
+            Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
+                eprintln!(
+                    "reconcile: {} journal intents adopted, {} failed, {} temp files removed",
+                    r.adopted, r.failed, r.tmp_removed
+                );
+                for e in &r.errors {
+                    eprintln!("reconcile error: {e}");
+                }
             }
+            Ok(_) => {}
+            Err(e) => eprintln!("warning: reconcile failed: {e:#}"),
         }
-        Ok(_) => {}
-        Err(e) => eprintln!("warning: reconcile failed: {e:#}"),
+        apply::repair_journal_jsonl(&cat, &data_dir)?;
     }
 
     match cli.command {

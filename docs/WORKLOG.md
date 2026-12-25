@@ -1126,3 +1126,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`: 73 core + 9 CLI integration pass.
 - exFAT/FAT32 loopback test gap: no `mkfs.exfat` installed and loop mount unavailable without root (`mount: Permission denied`). Forced-copy tests cover fallback; manual exFAT/FAT32 hardware test still open (verify renameat2/mount behavior and no-overwrite on a real volume).
+
+---
+
+## 2026-12-25 - Safety batch B: data-dir lock and journal crash consistency
+
+### Achieved
+- Added `sift_core::lock::DataDirLock`: exclusive advisory OS lock on `<data-dir>/.sift.lock` using std file locks (no new dependencies). CLI mutating commands acquire before `Catalog::open`, fail fast with `catalog busy` (typed `ErrorCode::CatalogBusy`), hold for process lifetime, and OS releases on crash. `status` is read-only and allowed to read progress/catalog while a job is active; audit/doctor/undo/writers require the lock.
+- Journal schema: added `journal.kind` and `journal.ts_epoch` columns with in-place migration/backfill; move intent batches store kind; finish paths store kind and completion time.
+- `apply::repair_journal_jsonl`: SQLite journal is source of truth; startup after `reconcile` atomically rebuilds `manifests/journal.jsonl` from finished SQLite rows when missing, partial, stale, or changed; no file created when journal empty. Verified before status/audit/history work.
+- Added debug failpoint `journal_before_jsonl` after DB commit before JSONL append.
+- Tests added: lock exclusive/refusal/unit; CLI second process blocked before catalog open; crash between DB commit and JSONL append repairs on next startup; 260-file partial undo crash after first 256 chunk commit, startup repair (516 lines), rerun restores remaining 4, second undo no-op with 0 restored/errors; JSONL repair unit for missing/partial/stale file.
+- Docs updated: 02 architecture journal schema/lock/startup recovery/table, 03 constraints safety, 07 CLI lock/startup/journal behavior, WORKLOG.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`: 75 core + 12 CLI integration tests pass.
+- Note: `status` intentionally stays readable during an active mutating job; all other commands fail fast with `catalog busy`.
