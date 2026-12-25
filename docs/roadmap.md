@@ -637,3 +637,10 @@ Status: 2026-12-25.
 - Select a photo to expand its tile inside the bento grid. The tile spans up to 5x5 cells and uses a cached 1024 px thumbnail.
 - Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
 - Bands before the expanded tile keep their layout. Tiles after it flow below the expanded band.
+
+## Update 2026-12-25: smooth dynamic bento expansion
+
+- Choose the expanded tile span from the column count, cell size, gap, and visible grid height. Cap at 5x5 cells, fit rows to the window, and keep neighbor columns when possible.
+- Anchor the expanded tile around the clicked tile center. Pack neighbors into free strips beside the expanded tile, then continue normal bands below. Bands before the clicked band keep their normal layout.
+- Animate each layout change with a 220 ms ease-out transition. The expanded tile grows from the clicked tile rect. Visible neighbors slide from old rects to new rects. Entering and leaving tiles fade. Scroll eases to center the expanded band.
+- Click another photo to retarget the expansion. Click the expanded tile or press `Esc` to collapse it with the reverse animation. Filter, search, navigation, resize, and density changes cancel the transition.

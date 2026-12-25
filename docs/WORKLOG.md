@@ -1261,3 +1261,21 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Critical tests: expanded layout covers every item once with no overlap, clamps tile span per column count, keeps prefix bands equal to normal layout, and collapses to normal layout. Thumbnail test covers both 128 px and 1024 px worker paths.
 - Wayland smoke with temp folders and real images: app loaded, generated thumbnails, and stayed alive until timeout.
 - Open check: manual visual review for expanded tile sizing, scroll behavior, and click/collapse interaction.
+
+---
+
+## 2026-12-25 - Smooth dynamic in-grid expansion
+
+### Achieved
+- Dynamic span: `expanded_span(columns, view_height, cell, gap)` fits rows to the visible grid height (2 to 5 rows), caps columns at 5 and the column count, and drops from 5 to 4 columns on a 6-column grid to keep 2 neighbor columns.
+- Anchored layout: `bento_bands_expanded` now takes `ExpandedTile { item_index, cols, rows }`. It finds the clicked tile's old column center, clamps the expanded block to grid bounds, and packs following items into deterministic strip slots beside the expanded tile. Remaining items continue in normal bands below. Bands before the clicked band stay identical.
+- Smooth layout transition: `toggle_tile` captures old bands, old scroll position, new bands, and centered target scroll. `GridTransition` runs for 220 ms with ease-out cubic and a 16 ms ticker. During the transition, a clipped overlay renders visible old/new tiles at interpolated `TileRect` positions and sizes, fades entering/leaving tiles, and eases scroll. The normal virtualized `list` resumes after the transition.
+- Collapse reverses the animation. Clicking another tile retargets it. Filter, search, navigation, geometry changes, and density changes cancel it. Clicks are ignored while a transition runs.
+- Tests added or updated: dynamic span fit, expanded anchor contains old tile center, side-strip packing covers each item once with no overlap, prefix bands stay normal, collapse restores normal layout, and transition rect interpolation hits both endpoints.
+- Docs updated: README grid interaction text; roadmap appended; WORKLOG appended.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`.
+- `cargo test --locked`: 80 core + 12 CLI integration + 16 GPUI lib + 2 GPUI app/worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
+- Wayland smoke with temp folders and real images: normal launch generated thumbnails; a temporary auto-click hook exercised expand and retarget transitions without panic, then was removed.
+- Open check: manual visual review for animation feel, side-strip packing, and scroll centering.

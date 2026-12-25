@@ -9,9 +9,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
     Focusable, FontWeight, ImageCache, ImageCacheError, ImageCacheItem, IntoElement, KeyBinding,
-    ListAlignment, ListState, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage,
-    Resource, SharedString, Styled, Subscription, TitlebarOptions, Window, WindowAppearance,
-    WindowBounds, WindowOptions, div, hash, img, list, px, relative, rgb, rgba, size,
+    ListAlignment, ListOffset, ListState, ObjectFit, ParentElement, PathPromptOptions, Render,
+    RenderImage, Resource, SharedString, Styled, Subscription, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowOptions, div, hash, img, list, px, relative, rgb, rgba,
+    size,
 };
 use sift_core::error::ErrorCode;
 use sift_core::progress::{CancelToken, Progress, ProgressEvent};
@@ -24,21 +25,21 @@ use sift_gpui::model::{
 };
 use sift_gpui::settings::{ThemeSetting, TileDensity, UiSettings};
 use sift_gpui::thumbs::ThumbnailStore;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use sift_gpui::design::{
     GRID_GAP, GRID_PADDING, HEADER_HEIGHT, Palette, RADIUS, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH,
     TAB_HEIGHT, active, set_active,
 };
 use sift_gpui::library::{
-    BentoBand, DEFAULT_LIMIT, Library, MediaFilter, MediaItem, bento_bands_expanded,
-    filtered_indices, filtered_indices_query, grid_columns_for, scan_media,
+    BentoBand, DEFAULT_LIMIT, ExpandedTile, Library, MediaFilter, MediaItem, bento_bands_expanded,
+    expanded_span, filtered_indices, filtered_indices_query, grid_columns_for, scan_media,
 };
 
 gpui_kit::actions!(
@@ -675,6 +676,159 @@ fn modal_overlay(content: impl IntoElement) -> impl IntoElement {
         .child(card)
 }
 
+const GRID_TRANSITION: Duration = Duration::from_millis(220);
+const GRID_TOOLBAR_HEIGHT: f32 = 56.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TileRect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+struct GridTransition {
+    started: Instant,
+    duration: Duration,
+    from_bands: Rc<Vec<BentoBand>>,
+    to_bands: Rc<Vec<BentoBand>>,
+    from_scroll: f32,
+    to_scroll: f32,
+    from_selected: Option<usize>,
+    to_selected: Option<usize>,
+    columns: usize,
+    cell: f32,
+    gap: f32,
+    view_height: f32,
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+fn lerp_rect(from: TileRect, to: TileRect, t: f32) -> TileRect {
+    TileRect {
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t,
+        w: from.w + (to.w - from.w) * t,
+        h: from.h + (to.h - from.h) * t,
+    }
+}
+
+fn tile_rect(bands: &[BentoBand], cell: f32, gap: f32, item_index: usize) -> Option<TileRect> {
+    let mut band_top = 0.0;
+    for band in bands {
+        for tile in &band.tiles {
+            if tile.item_index == item_index {
+                return Some(TileRect {
+                    x: GRID_PADDING + tile.col as f32 * (cell + gap),
+                    y: band_top + tile.row as f32 * (cell + gap),
+                    w: tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap,
+                    h: tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap,
+                });
+            }
+        }
+        band_top += band.rows as f32 * (cell + gap);
+    }
+    None
+}
+
+fn collect_visible_items(
+    bands: &[BentoBand],
+    cell: f32,
+    gap: f32,
+    scroll: f32,
+    view_height: f32,
+    out: &mut HashSet<usize>,
+) {
+    let top = scroll - view_height;
+    let bottom = scroll + 2.0 * view_height;
+    let mut band_top = 0.0;
+    for band in bands {
+        let band_height = band.rows as f32 * (cell + gap);
+        if band_top + band_height >= top && band_top <= bottom {
+            for tile in &band.tiles {
+                let y = band_top + tile.row as f32 * (cell + gap);
+                let h = tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
+                if y + h >= top && y <= bottom {
+                    out.insert(tile.item_index);
+                }
+            }
+        }
+        band_top += band_height;
+    }
+}
+
+fn pixel_scroll_offset(list: &ListState, bands: &[BentoBand], cell: f32, gap: f32) -> f32 {
+    let logical = list.logical_scroll_top();
+    let mut y = 0.0;
+    for (index, band) in bands.iter().enumerate() {
+        if index >= logical.item_ix {
+            break;
+        }
+        y += band.rows as f32 * (cell + gap);
+    }
+    if let Some(band) = bands.get(logical.item_ix) {
+        let band_height = band.rows as f32 * (cell + gap);
+        y += logical.offset_in_item.as_f32().clamp(0.0, band_height);
+    }
+    y
+}
+
+fn list_offset_for_scroll(bands: &[BentoBand], cell: f32, gap: f32, scroll: f32) -> ListOffset {
+    let mut top = 0.0;
+    for (index, band) in bands.iter().enumerate() {
+        let height = band.rows as f32 * (cell + gap);
+        if scroll < top + height || index + 1 == bands.len() {
+            return ListOffset {
+                item_ix: index,
+                offset_in_item: px((scroll - top).clamp(0.0, height)),
+            };
+        }
+        top += height;
+    }
+    ListOffset {
+        item_ix: 0,
+        offset_in_item: px(0.),
+    }
+}
+
+fn expanded_scroll_target(
+    bands: &[BentoBand],
+    expanded_pos: Option<usize>,
+    fallback_scroll: f32,
+    cell: f32,
+    gap: f32,
+    view_height: f32,
+) -> f32 {
+    let total: f32 = bands
+        .iter()
+        .map(|band| band.rows as f32 * (cell + gap))
+        .sum();
+    let max_scroll = (total - view_height).max(0.0);
+    let Some(expanded_pos) = expanded_pos else {
+        return fallback_scroll.clamp(0.0, max_scroll);
+    };
+    let mut top = 0.0;
+    for band in bands {
+        let height = band.rows as f32 * (cell + gap);
+        if band
+            .tiles
+            .iter()
+            .any(|tile| tile.item_index == expanded_pos)
+        {
+            let target = if height >= view_height {
+                top
+            } else {
+                top + height / 2.0 - view_height / 2.0
+            };
+            return target.clamp(0.0, max_scroll);
+        }
+        top += height;
+    }
+    fallback_scroll.clamp(0.0, max_scroll)
+}
+
 pub struct GalleryApp {
     model: AppModel,
     cmd_tx: Sender<WorkerCmd>,
@@ -695,13 +849,18 @@ pub struct GalleryApp {
     thumbs: ThumbnailStore,
     focus_handle: FocusHandle,
     grid_list: ListState,
-    grid_list_key: Option<(usize, usize, Option<usize>, u32)>,
+    grid_list_key: Option<(usize, usize, Option<usize>, usize, usize, u32)>,
     bento_cache: Option<BentoCache>,
+    transition: Option<GridTransition>,
 }
 
 struct BentoCache {
-    key: (usize, usize, Option<usize>),
+    key: (usize, usize, Option<usize>, usize, usize),
     bands: Rc<Vec<BentoBand>>,
+    columns: usize,
+    cell: f32,
+    gap: f32,
+    view_height: f32,
 }
 
 impl GalleryApp {
@@ -770,6 +929,7 @@ impl GalleryApp {
             grid_list: ListState::new(0, ListAlignment::Top, px(600.)),
             grid_list_key: None,
             bento_cache: None,
+            transition: None,
         };
         cx.spawn(async move |this, cx| {
             let mut alive = true;
@@ -838,6 +998,7 @@ impl GalleryApp {
     }
 
     fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.transition = None;
         self.model.navigate(screen);
         self.settings.last_screen = screen;
         self.persist_settings();
@@ -883,12 +1044,101 @@ impl GalleryApp {
     }
 
     fn toggle_tile(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.selected = if self.selected == Some(index) {
+        if self.transition.is_some() {
+            return;
+        }
+        let Some(cache) = self.bento_cache.as_ref() else {
+            self.selected = if self.selected == Some(index) {
+                None
+            } else {
+                Some(index)
+            };
+            cx.notify();
+            return;
+        };
+        let from_bands = cache.bands.clone();
+        let columns = cache.columns;
+        let cell = cache.cell;
+        let gap = cache.gap;
+        let view_height = cache.view_height;
+        let from_selected = self.selected;
+        let from_scroll = pixel_scroll_offset(&self.grid_list, &from_bands, cell, gap);
+        let to_selected = if from_selected == Some(index) {
             None
         } else {
             Some(index)
         };
+        let selected_pos = to_selected
+            .and_then(|selected| self.filtered.iter().position(|&item| item == selected));
+        let (span_cols, span_rows) = expanded_span(columns, view_height, cell, gap);
+        let expanded = selected_pos.map(|item_index| ExpandedTile {
+            item_index,
+            cols: span_cols,
+            rows: span_rows,
+        });
+        let to_bands = Rc::new(bento_bands_expanded(self.filtered.len(), columns, expanded));
+        let to_scroll =
+            expanded_scroll_target(&to_bands, selected_pos, from_scroll, cell, gap, view_height);
+        self.selected = to_selected;
+        self.bento_cache = Some(BentoCache {
+            key: (
+                self.filtered.len(),
+                columns,
+                selected_pos,
+                span_cols,
+                span_rows,
+            ),
+            bands: to_bands.clone(),
+            columns,
+            cell,
+            gap,
+            view_height,
+        });
+        self.transition = Some(GridTransition {
+            started: Instant::now(),
+            duration: GRID_TRANSITION,
+            from_bands,
+            to_bands,
+            from_scroll,
+            to_scroll,
+            from_selected,
+            to_selected,
+            columns,
+            cell,
+            gap,
+            view_height,
+        });
+        self.spawn_transition_ticker(cx);
         cx.notify();
+    }
+
+    fn spawn_transition_ticker(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let keep = this
+                    .update(cx, |app, cx| {
+                        let Some(transition) = &app.transition else {
+                            return false;
+                        };
+                        if transition.started.elapsed() >= transition.duration {
+                            app.transition = None;
+                            cx.notify();
+                            false
+                        } else {
+                            cx.notify();
+                            true
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn on_action_toggle_sidebar(
@@ -964,12 +1214,16 @@ impl GalleryApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.transition.is_some() {
+            return;
+        }
         if self.model.confirm.is_some() {
             self.model.clear_confirm();
         } else if self.model.error.is_some() {
             self.model.clear_error();
-        } else if self.selected.is_some() {
-            self.selected = None;
+        } else if let Some(selected) = self.selected {
+            self.toggle_tile(selected, cx);
+            return;
         }
         cx.notify();
     }
@@ -1120,6 +1374,7 @@ impl GalleryApp {
     }
 
     fn recompute_filtered(&mut self, cx: &Context<Self>) {
+        self.transition = None;
         let query = self.search_input.read(cx).value();
         self.filtered = Rc::new(filtered_indices_query(
             &self.items,
@@ -1484,10 +1739,38 @@ impl GalleryApp {
             (window.viewport_size().width.as_f32() - sidebar_width - details_width).max(320.0);
         let density = self.settings.tile_density;
         let columns = grid_columns_for(content_width, density.base_width());
+        let usable =
+            (content_width - 2.0 * GRID_PADDING - GRID_GAP * (columns - 1) as f32).max(64.0);
+        let cell = (usable / columns as f32).max(48.0);
+        let gap = GRID_GAP;
+        let grid_view_height =
+            (window.viewport_size().height.as_f32() - HEADER_HEIGHT - GRID_TOOLBAR_HEIGHT)
+                .max(220.0);
+        if self.transition.as_ref().is_some_and(|transition| {
+            transition.columns != columns
+                || (transition.cell - cell).abs() > 0.5
+                || (transition.gap - gap).abs() > 0.01
+                || (transition.view_height - grid_view_height).abs() > 0.5
+                || transition.started.elapsed() >= transition.duration
+        }) {
+            self.transition = None;
+        }
         let selected_pos = self
             .selected
             .and_then(|selected| self.filtered.iter().position(|&index| index == selected));
-        let key = (self.filtered.len(), columns, selected_pos);
+        let (span_cols, span_rows) = expanded_span(columns, grid_view_height, cell, gap);
+        let expanded = selected_pos.map(|item_index| ExpandedTile {
+            item_index,
+            cols: span_cols,
+            rows: span_rows,
+        });
+        let key = (
+            self.filtered.len(),
+            columns,
+            selected_pos,
+            span_cols,
+            span_rows,
+        );
         if self
             .bento_cache
             .as_ref()
@@ -1495,7 +1778,11 @@ impl GalleryApp {
         {
             self.bento_cache = Some(BentoCache {
                 key,
-                bands: Rc::new(bento_bands_expanded(key.0, columns, key.2)),
+                bands: Rc::new(bento_bands_expanded(key.0, columns, expanded)),
+                columns,
+                cell,
+                gap,
+                view_height: grid_view_height,
             });
         }
         let bands = self
@@ -1503,16 +1790,26 @@ impl GalleryApp {
             .as_ref()
             .map(|cache| cache.bands.clone())
             .unwrap_or_default();
-        let usable =
-            (content_width - 2.0 * GRID_PADDING - GRID_GAP * (columns - 1) as f32).max(64.0);
-        let cell = (usable / columns as f32).max(48.0);
-        let gap = GRID_GAP;
-        let list_key = (self.filtered.len(), columns, selected_pos, cell.to_bits());
+        let list_key = (
+            self.filtered.len(),
+            columns,
+            selected_pos,
+            span_cols,
+            span_rows,
+            cell.to_bits(),
+        );
         if self.grid_list_key != Some(list_key) {
-            let scroll_top = self.grid_list.logical_scroll_top();
+            let target_scroll = self
+                .transition
+                .as_ref()
+                .map(|transition| transition.to_scroll);
+            let offset = match target_scroll {
+                Some(scroll) => list_offset_for_scroll(&bands, cell, gap, scroll),
+                None => self.grid_list.logical_scroll_top(),
+            };
             self.grid_list
                 .reset_with_uniform_height(bands.len(), px(2.0 * cell + 2.0 * gap));
-            self.grid_list.scroll_to(scroll_top);
+            self.grid_list.scroll_to(offset);
             self.grid_list_key = Some(list_key);
         }
         let view = cx.entity();
@@ -1627,55 +1924,58 @@ impl GalleryApp {
                 )
                 .into_any_element()
         } else {
+            let content: AnyElement = if let Some(transition) = self.transition.as_ref() {
+                self.render_transition_grid(transition, &items, &filtered, &cache, &thumbs, &view)
+            } else {
+                list(self.grid_list.clone(), move |band_index, _window, _cx| {
+                    let band = &bands[band_index];
+                    let mut children: Vec<AnyElement> = Vec::with_capacity(band.tiles.len());
+                    for tile in &band.tiles {
+                        let item_index = filtered[tile.item_index];
+                        let item = &items[item_index];
+                        let expanded = selected == Some(item_index);
+                        let thumb = thumbs.thumbnail(&item.path, if expanded { 1024 } else { 256 });
+                        let tile_width = tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap;
+                        let tile_height = tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
+                        let x = GRID_PADDING + tile.col as f32 * (cell + gap);
+                        let y = tile.row as f32 * (cell + gap);
+                        children.push(
+                            div()
+                                .absolute()
+                                .left(px(x))
+                                .top(px(y))
+                                .w(px(tile_width))
+                                .h(px(tile_height))
+                                .child(render_tile(
+                                    item.clone(),
+                                    item_index,
+                                    cache.clone(),
+                                    expanded,
+                                    view.clone(),
+                                    tile_width,
+                                    tile_height,
+                                    thumb,
+                                    true,
+                                ))
+                                .into_any_element(),
+                        );
+                    }
+                    div()
+                        .relative()
+                        .h(px(band.rows as f32 * (cell + gap)))
+                        .w_full()
+                        .children(children)
+                        .into_any_element()
+                })
+                .h_full()
+                .w_full()
+                .into_any_element()
+            };
             div()
                 .flex_1()
                 .min_h(px(0.))
                 .min_w(px(0.))
-                .child(
-                    list(self.grid_list.clone(), move |band_index, _window, _cx| {
-                        let band = &bands[band_index];
-                        let mut children: Vec<AnyElement> = Vec::with_capacity(band.tiles.len());
-                        for tile in &band.tiles {
-                            let item_index = filtered[tile.item_index];
-                            let item = &items[item_index];
-                            let expanded = selected == Some(item_index);
-                            let thumb =
-                                thumbs.thumbnail(&item.path, if expanded { 1024 } else { 256 });
-                            let tile_width = tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap;
-                            let tile_height =
-                                tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
-                            let x = GRID_PADDING + tile.col as f32 * (cell + gap);
-                            let y = tile.row as f32 * (cell + gap);
-                            children.push(
-                                div()
-                                    .absolute()
-                                    .left(px(x))
-                                    .top(px(y))
-                                    .w(px(tile_width))
-                                    .h(px(tile_height))
-                                    .child(render_tile(
-                                        item.clone(),
-                                        item_index,
-                                        cache.clone(),
-                                        expanded,
-                                        view.clone(),
-                                        tile_width,
-                                        tile_height,
-                                        thumb,
-                                    ))
-                                    .into_any_element(),
-                            );
-                        }
-                        div()
-                            .relative()
-                            .h(px(band.rows as f32 * (cell + gap)))
-                            .w_full()
-                            .children(children)
-                            .into_any_element()
-                    })
-                    .h_full()
-                    .w_full(),
-                )
+                .child(content)
                 .into_any_element()
         };
         let details: AnyElement = if self.settings.details_open {
@@ -1699,6 +1999,117 @@ impl GalleryApp {
                     .child(grid)
                     .child(details),
             )
+            .into_any_element()
+    }
+
+    fn render_transition_grid(
+        &self,
+        transition: &GridTransition,
+        items: &Rc<Vec<MediaItem>>,
+        filtered: &Rc<Vec<usize>>,
+        cache: &Entity<LruImageCache>,
+        thumbs: &ThumbnailStore,
+        view: &Entity<GalleryApp>,
+    ) -> AnyElement {
+        let raw = (transition.started.elapsed().as_secs_f32() / transition.duration.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = ease_out_cubic(raw);
+        let scroll =
+            transition.from_scroll + (transition.to_scroll - transition.from_scroll) * eased;
+        let mut visible = HashSet::new();
+        collect_visible_items(
+            &transition.from_bands,
+            transition.cell,
+            transition.gap,
+            transition.from_scroll,
+            transition.view_height,
+            &mut visible,
+        );
+        collect_visible_items(
+            &transition.to_bands,
+            transition.cell,
+            transition.gap,
+            transition.to_scroll,
+            transition.view_height,
+            &mut visible,
+        );
+        let mut indices: Vec<usize> = visible.into_iter().collect();
+        indices.sort_by_key(|&index| {
+            let selected = transition.from_selected == Some(filtered[index])
+                || transition.to_selected == Some(filtered[index]);
+            (selected, index)
+        });
+        let margin = transition.view_height * 0.75;
+        let visible_at = |rect: TileRect, scroll: f32| {
+            rect.y + rect.h >= scroll - margin && rect.y <= scroll + transition.view_height + margin
+        };
+        let mut children: Vec<AnyElement> = Vec::with_capacity(indices.len());
+        for index in indices {
+            let item_index = filtered[index];
+            let Some(item) = items.get(item_index) else {
+                continue;
+            };
+            let from = tile_rect(
+                &transition.from_bands,
+                transition.cell,
+                transition.gap,
+                index,
+            )
+            .filter(|rect| visible_at(*rect, transition.from_scroll));
+            let to = tile_rect(&transition.to_bands, transition.cell, transition.gap, index)
+                .filter(|rect| visible_at(*rect, transition.to_scroll));
+            let (start, end) = match (from, to) {
+                (Some(from), Some(to)) => (from, to),
+                (None, Some(to)) => (to, to),
+                (Some(from), None) => (from, from),
+                (None, None) => continue,
+            };
+            let rect = lerp_rect(start, end, eased);
+            let x = rect.x;
+            let y = rect.y - scroll;
+            let w = rect.w;
+            let h = rect.h;
+            let opacity = match (from.is_some(), to.is_some()) {
+                (true, true) => 1.0,
+                (false, true) => eased,
+                (true, false) => 1.0 - eased,
+                (false, false) => 0.0,
+            };
+            let selected = transition.to_selected == Some(item_index)
+                || (transition.to_selected.is_none()
+                    && transition.from_selected == Some(item_index));
+            let large = selected || transition.from_selected == Some(item_index);
+            let thumb = thumbs.thumbnail(&item.path, if large { 1024 } else { 256 });
+            let tile = render_tile(
+                item.clone(),
+                item_index,
+                cache.clone(),
+                selected,
+                view.clone(),
+                w,
+                h,
+                thumb,
+                false,
+            );
+            children.push(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .opacity(opacity)
+                    .child(tile)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("grid-transition")
+            .occlude()
+            .relative()
+            .w_full()
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(active().surface))
+            .children(children)
             .into_any_element()
     }
 
@@ -2673,6 +3084,7 @@ fn render_tile(
     width: f32,
     height: f32,
     thumb: Option<PathBuf>,
+    clickable: bool,
 ) -> impl IntoElement {
     let name = SharedString::from(item.name);
     let image: AnyElement = match thumb {
@@ -2721,10 +3133,13 @@ fn render_tile(
         .when(selected, |tile| tile.border_2())
         .shadow_sm()
         .overflow_hidden()
-        .cursor_pointer()
-        .hover(|style| style.shadow_md())
+        .when(clickable, |tile| {
+            tile.cursor_pointer().hover(|style| style.shadow_md())
+        })
         .on_click(move |_, _, cx| {
-            view.update(cx, |this, cx| this.toggle_tile(index, cx));
+            if clickable {
+                view.update(cx, |this, cx| this.toggle_tile(index, cx));
+            }
         })
         .child(image)
         .when_some(caption, |tile, caption| tile.child(caption))
@@ -2850,6 +3265,28 @@ pub fn run(root: PathBuf, limit: usize) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transition_rect_interpolation_hits_endpoints() {
+        use super::{TileRect, lerp_rect};
+        let from = TileRect {
+            x: 10.0,
+            y: 20.0,
+            w: 100.0,
+            h: 100.0,
+        };
+        let to = TileRect {
+            x: 40.0,
+            y: 0.0,
+            w: 500.0,
+            h: 360.0,
+        };
+        assert_eq!(lerp_rect(from, to, 0.0), from);
+        assert_eq!(lerp_rect(from, to, 1.0), to);
+        let mid = lerp_rect(from, to, 0.5);
+        assert_eq!(mid.x, 25.0);
+        assert_eq!(mid.w, 300.0);
+    }
+
     use super::*;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

@@ -275,60 +275,103 @@ pub fn bento_bands(item_count: usize, columns: usize) -> Vec<BentoBand> {
     pack_bands(columns.clamp(2, 8), 0, 0, item_count)
 }
 
-/// Return the expanded tile span in cells for a column count.
-pub fn expanded_span(columns: usize) -> (usize, usize) {
-    let columns = columns.clamp(2, 8);
-    let cols = columns.min(5);
-    (cols, cols.max(3))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExpandedTile {
+    pub item_index: usize,
+    pub cols: usize,
+    pub rows: usize,
 }
 
-/// Pack items into bento bands and insert one tall expanded tile for `expanded`.
+/// Pick an expanded tile span that fits the visible grid and leaves useful neighbors.
+pub fn expanded_span(columns: usize, view_height: f32, cell: f32, gap: f32) -> (usize, usize) {
+    let columns = columns.clamp(2, 8);
+    let cell = cell.max(1.0);
+    let gap = gap.max(0.0);
+    let usable_height = (view_height - 2.0 * crate::design::GRID_PADDING).max(cell + gap);
+    let fit_rows = ((usable_height + gap) / (cell + gap)).floor() as usize;
+    let rows = fit_rows.clamp(2, 5);
+    let mut cols = columns.min(5);
+    if columns > cols && columns - cols == 1 {
+        cols = cols.saturating_sub(1).max(2);
+    }
+    (cols, rows)
+}
+
+/// Pack items into bento bands and anchor one expanded tile around its old center.
 ///
-/// Bands before the expanded tile keep the normal layout. Items after it flow
-/// below the expanded band.
+/// Bands before the expanded tile keep the normal layout. Neighbors fill free
+/// strips beside the expanded tile, then continue in normal bands below.
 pub fn bento_bands_expanded(
     item_count: usize,
     columns: usize,
-    expanded: Option<usize>,
+    expanded: Option<ExpandedTile>,
 ) -> Vec<BentoBand> {
     let columns = columns.clamp(2, 8);
-    let Some(expanded) = expanded.filter(|&index| index < item_count) else {
+    let Some(expanded) = expanded.filter(|tile| tile.item_index < item_count) else {
         return bento_bands(item_count, columns);
     };
-    let mut bands = Vec::new();
+    let span_cols = expanded.cols.clamp(2, columns);
+    let span_rows = expanded.rows.clamp(2, 8);
+    let mut prefix = Vec::new();
     let mut next_item = 0usize;
     let mut band_index = 0usize;
     while next_item < item_count {
         let specs = band_specs(columns, band_index);
-        if expanded < next_item + specs.len() {
-            let before = expanded - next_item;
-            if before > 0 {
-                let tiles = specs[..before]
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, &(col, row, cols, rows))| BentoTile {
-                        item_index: next_item + offset,
-                        col,
-                        row,
-                        cols,
-                        rows,
-                    })
-                    .collect();
-                bands.push(BentoBand { rows: 2, tiles });
+        if expanded.item_index < next_item + specs.len() {
+            let offset = expanded.item_index - next_item;
+            let (old_col, _old_row, old_cols, _old_rows) = specs[offset];
+            let center_x = old_col as f32 + old_cols as f32 / 2.0;
+            let max_col = columns - span_cols;
+            let exp_col = (center_x - span_cols as f32 / 2.0)
+                .round()
+                .clamp(0.0, max_col as f32) as usize;
+
+            let mut slots = Vec::new();
+            if exp_col > 0 {
+                slots.extend(strip_slots(exp_col, span_rows, 0, band_index, columns, 0));
             }
-            let (span_cols, span_rows) = expanded_span(columns);
+            let right_x = exp_col + span_cols;
+            if right_x < columns {
+                slots.extend(strip_slots(
+                    columns - right_x,
+                    span_rows,
+                    right_x,
+                    band_index,
+                    columns,
+                    1,
+                ));
+            }
+
+            let mut remaining = (next_item..item_count)
+                .filter(|&item| item != expanded.item_index)
+                .peekable();
+            let mut tiles = Vec::new();
+            for (col, row, cols, rows) in slots {
+                let Some(item_index) = remaining.next() else {
+                    break;
+                };
+                tiles.push(BentoTile {
+                    item_index,
+                    col,
+                    row,
+                    cols,
+                    rows,
+                });
+            }
+            tiles.push(BentoTile {
+                item_index: expanded.item_index,
+                col: exp_col,
+                row: 0,
+                cols: span_cols,
+                rows: span_rows,
+            });
+            let mut bands = prefix;
             bands.push(BentoBand {
                 rows: span_rows,
-                tiles: vec![BentoTile {
-                    item_index: expanded,
-                    col: (columns - span_cols) / 2,
-                    row: 0,
-                    cols: span_cols,
-                    rows: span_rows,
-                }],
+                tiles,
             });
-            let rest_band = band_index + 1 + usize::from(before > 0);
-            bands.extend(pack_bands(columns, rest_band, expanded + 1, item_count));
+            let rest: Vec<usize> = remaining.collect();
+            bands.extend(pack_items(columns, band_index + 1, &rest));
             return bands;
         }
         let take = specs.len().min(item_count - next_item);
@@ -344,8 +387,69 @@ pub fn bento_bands_expanded(
                 rows,
             })
             .collect();
-        bands.push(BentoBand { rows: 2, tiles });
+        prefix.push(BentoBand { rows: 2, tiles });
         next_item += take;
+        band_index += 1;
+    }
+    prefix
+}
+
+fn strip_slots(
+    width: usize,
+    height: usize,
+    x_offset: usize,
+    band_index: usize,
+    columns: usize,
+    side: usize,
+) -> Vec<(usize, usize, usize, usize)> {
+    let mut slots = Vec::new();
+    let mut y = 0usize;
+    while y < height {
+        if height - y >= 2 {
+            let seed_index = band_index
+                .wrapping_mul(4)
+                .wrapping_add(side)
+                .wrapping_add(y / 2);
+            for (col, row, cols, rows) in band_specs(width, seed_index) {
+                slots.push((col + x_offset, row + y, cols, rows));
+            }
+            y += 2;
+        } else {
+            let seed = 0xA076_1D64_78BD_642F
+                ^ (band_index as u64).wrapping_mul(0xE703_7ED1_A0B4_28DB)
+                ^ ((columns * 8 + side * 4 + y) as u64).wrapping_mul(0x8EBC_6AF0_9C88_C6E3);
+            let mut rng = SplitRng(seed);
+            let mut row_specs = Vec::new();
+            split_row(&mut rng, &mut row_specs, 0, 0, width);
+            for (col, row, cols, rows) in row_specs {
+                slots.push((col + x_offset, row + y, cols, rows));
+            }
+            y += 1;
+        }
+    }
+    slots
+}
+
+fn pack_items(columns: usize, mut band_index: usize, items: &[usize]) -> Vec<BentoBand> {
+    let mut bands = Vec::new();
+    let mut pos = 0usize;
+    while pos < items.len() {
+        let specs = band_specs(columns, band_index);
+        let mut tiles = Vec::new();
+        for (col, row, cols, rows) in specs {
+            if pos >= items.len() {
+                break;
+            }
+            tiles.push(BentoTile {
+                item_index: items[pos],
+                col,
+                row,
+                cols,
+                rows,
+            });
+            pos += 1;
+        }
+        bands.push(BentoBand { rows: 2, tiles });
         band_index += 1;
     }
     bands
@@ -493,13 +597,31 @@ mod tests {
 
     #[test]
     fn expanded_band_keeps_prefix_and_clamps_span() {
+        let cell = 180.0;
+        let gap = 16.0;
+        let view_height = 700.0;
+        let short_rows = expanded_span(5, 350.0, cell, gap).1;
+        let tall_rows = expanded_span(5, 1300.0, cell, gap).1;
+        assert!(short_rows >= 2 && short_rows < tall_rows && tall_rows <= 5);
+        assert_eq!(expanded_span(6, view_height, cell, gap).0, 4);
+
         for columns in 2..=8usize {
+            let (span_cols, span_rows) = expanded_span(columns, view_height, cell, gap);
+            assert!(span_cols >= 2 && span_cols <= columns);
+            assert!((2..=5).contains(&span_rows));
             let normal = bento_bands(40, columns);
-            let (expect_cols, expect_rows) = expanded_span(columns);
             for expanded in [0usize, 1, 9, 27, 39] {
-                let bands = bento_bands_expanded(40, columns, Some(expanded));
+                let bands = bento_bands_expanded(
+                    40,
+                    columns,
+                    Some(ExpandedTile {
+                        item_index: expanded,
+                        cols: span_cols,
+                        rows: span_rows,
+                    }),
+                );
                 let mut seen = Vec::new();
-                let mut expanded_band = None;
+                let mut expanded_info = None;
                 for (band_index, band) in bands.iter().enumerate() {
                     let mut occupied = vec![vec![false; columns]; band.rows];
                     for tile in &band.tiles {
@@ -513,24 +635,46 @@ mod tests {
                         }
                         seen.push(tile.item_index);
                         if tile.item_index == expanded {
-                            expanded_band = Some((band_index, tile.clone()));
+                            expanded_info = Some((band_index, tile.clone()));
                         }
                     }
                 }
                 seen.sort_unstable();
                 assert_eq!(seen, (0..40).collect::<Vec<_>>());
-                let (band_index, tile) = expanded_band.unwrap();
-                assert_eq!((tile.cols, tile.rows), (expect_cols, expect_rows));
-                assert_eq!(bands[band_index].rows, expect_rows);
-                let normal_band = normal
+                let (band_index, tile) = expanded_info.unwrap();
+                assert_eq!((tile.cols, tile.rows), (span_cols, span_rows));
+                assert_eq!(bands[band_index].rows, span_rows);
+                let (normal_band, old_tile) = normal
                     .iter()
-                    .position(|band| band.tiles.iter().any(|tile| tile.item_index == expanded))
+                    .enumerate()
+                    .find_map(|(index, band)| {
+                        band.tiles
+                            .iter()
+                            .find(|tile| tile.item_index == expanded)
+                            .map(|tile| (index, tile))
+                    })
                     .unwrap();
                 assert_eq!(bands[..normal_band], normal[..normal_band]);
+                let old_center = old_tile.col as f32 + old_tile.cols as f32 / 2.0;
+                assert!(tile.col as f32 <= old_center);
+                assert!(old_center <= (tile.col + tile.cols) as f32);
+                assert!(old_tile.rows + old_tile.row <= 2);
+                assert!(span_rows >= 2);
             }
         }
         assert_eq!(bento_bands_expanded(40, 5, None), bento_bands(40, 5));
-        assert_eq!(bento_bands_expanded(40, 5, Some(40)), bento_bands(40, 5));
+        assert_eq!(
+            bento_bands_expanded(
+                40,
+                5,
+                Some(ExpandedTile {
+                    item_index: 40,
+                    cols: 4,
+                    rows: 3
+                })
+            ),
+            bento_bands(40, 5)
+        );
     }
 
     #[test]
