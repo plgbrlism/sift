@@ -1,47 +1,111 @@
-//! Material Design 3 color roles from seed #4A7C59, with MD2 layout discipline:
-//! 8px spacing, 4px corners, and three elevation levels.
+//! Material Design 3 color roles from seed #4A7C59 with MD2 layout discipline.
+
+use std::cell::Cell;
 
 pub const SEED: u32 = 0x4A7C59;
 
-pub const PRIMARY: u32 = 0x3F7350;
-pub const ON_PRIMARY: u32 = 0xFFFFFF;
-pub const PRIMARY_CONTAINER: u32 = 0xD5F5DD;
-pub const ON_PRIMARY_CONTAINER: u32 = 0x00210F;
-pub const PRIMARY_HOVER: u32 = 0x356445;
-pub const PRIMARY_ACTIVE: u32 = 0x2C563B;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub primary: u32,
+    pub on_primary: u32,
+    pub primary_container: u32,
+    pub on_primary_container: u32,
+    pub primary_hover: u32,
+    pub primary_active: u32,
+    pub secondary_container: u32,
+    pub tertiary: u32,
+    pub error: u32,
+    pub on_error: u32,
+    pub error_container: u32,
+    pub on_error_container: u32,
+    pub success: u32,
+    pub warning: u32,
+    pub background: u32,
+    pub surface: u32,
+    pub surface_container_lowest: u32,
+    pub surface_container_low: u32,
+    pub surface_container: u32,
+    pub surface_container_high: u32,
+    pub surface_container_highest: u32,
+    pub on_surface: u32,
+    pub on_surface_variant: u32,
+    pub outline: u32,
+    pub outline_variant: u32,
+}
 
-pub const SECONDARY: u32 = 0x506350;
-pub const ON_SECONDARY: u32 = 0xFFFFFF;
-pub const SECONDARY_CONTAINER: u32 = 0xD3E8D1;
-pub const ON_SECONDARY_CONTAINER: u32 = 0x0E1F10;
+impl Palette {
+    pub const fn light() -> Self {
+        Self {
+            primary: 0x3F7350,
+            on_primary: 0xFFFFFF,
+            primary_container: 0xD5F5DD,
+            on_primary_container: 0x00210F,
+            primary_hover: 0x356445,
+            primary_active: 0x2C563B,
+            secondary_container: 0xD3E8D1,
+            tertiary: 0x3B6470,
+            error: 0xBA1A1A,
+            on_error: 0xFFFFFF,
+            error_container: 0xFFDAD6,
+            on_error_container: 0x410002,
+            success: 0x2E6B45,
+            warning: 0x7A5900,
+            background: 0xF7FBF6,
+            surface: 0xF7FBF6,
+            surface_container_lowest: 0xFFFFFF,
+            surface_container_low: 0xF1F5F0,
+            surface_container: 0xEBF0EB,
+            surface_container_high: 0xE5EAE5,
+            surface_container_highest: 0xE0E4DF,
+            on_surface: 0x171D18,
+            on_surface_variant: 0x404942,
+            outline: 0x707971,
+            outline_variant: 0xC0C9BF,
+        }
+    }
 
-pub const TERTIARY: u32 = 0x3B6470;
-pub const ON_TERTIARY: u32 = 0xFFFFFF;
-pub const TERTIARY_CONTAINER: u32 = 0xBFE9F7;
-pub const ON_TERTIARY_CONTAINER: u32 = 0x001F27;
+    pub const fn dark() -> Self {
+        Self {
+            primary: 0x8BD5A2,
+            on_primary: 0x00391D,
+            primary_container: 0x205234,
+            on_primary_container: 0xA8F0BD,
+            primary_hover: 0xA4E6B8,
+            primary_active: 0x74C48E,
+            secondary_container: 0x364B38,
+            tertiary: 0xA3CEDA,
+            error: 0xFFB4AB,
+            on_error: 0x690005,
+            error_container: 0x93000A,
+            on_error_container: 0xFFDAD6,
+            success: 0x7EDB9B,
+            warning: 0xE6C36A,
+            background: 0x0F1510,
+            surface: 0x0F1510,
+            surface_container_lowest: 0x0A0F0B,
+            surface_container_low: 0x171D18,
+            surface_container: 0x1B211C,
+            surface_container_high: 0x252B26,
+            surface_container_highest: 0x303631,
+            on_surface: 0xDFE4DD,
+            on_surface_variant: 0xBFC9BF,
+            outline: 0x899388,
+            outline_variant: 0x3F4941,
+        }
+    }
+}
 
-pub const ERROR: u32 = 0xBA1A1A;
-pub const ON_ERROR: u32 = 0xFFFFFF;
-pub const ERROR_CONTAINER: u32 = 0xFFDAD6;
-pub const ON_ERROR_CONTAINER: u32 = 0x410002;
+thread_local! {
+    static ACTIVE: Cell<Palette> = const { Cell::new(Palette::light()) };
+}
 
-pub const BACKGROUND: u32 = 0xF7FBF6;
-pub const ON_BACKGROUND: u32 = 0x171D18;
-pub const SURFACE: u32 = 0xF7FBF6;
-pub const SURFACE_DIM: u32 = 0xD8DDD8;
-pub const SURFACE_BRIGHT: u32 = 0xF7FBF6;
-pub const SURFACE_CONTAINER_LOWEST: u32 = 0xFFFFFF;
-pub const SURFACE_CONTAINER_LOW: u32 = 0xF1F5F0;
-pub const SURFACE_CONTAINER: u32 = 0xEBF0EB;
-pub const SURFACE_CONTAINER_HIGH: u32 = 0xE5EAE5;
-pub const SURFACE_CONTAINER_HIGHEST: u32 = 0xE0E4DF;
-pub const ON_SURFACE: u32 = 0x171D18;
-pub const ON_SURFACE_VARIANT: u32 = 0x404942;
-pub const OUTLINE: u32 = 0x707971;
-pub const OUTLINE_VARIANT: u32 = 0xC0C9BF;
+pub fn set_active(palette: Palette) {
+    ACTIVE.with(|cell| cell.set(palette));
+}
 
-pub const SUCCESS: u32 = 0x2E6B45;
-pub const WARNING: u32 = 0x7A5900;
+pub fn active() -> Palette {
+    ACTIVE.with(|cell| cell.get())
+}
 
 pub const RADIUS: f32 = 4.0;
 pub const SPACING: f32 = 8.0;
@@ -61,9 +125,12 @@ mod tests {
     #[test]
     fn md3_seed_scheme_values() {
         assert_eq!(SEED, 0x4A7C59);
-        assert_eq!(PRIMARY, 0x3F7350);
-        assert_eq!(ON_PRIMARY, 0xFFFFFF);
-        assert_eq!(ERROR, 0xBA1A1A);
+        let light = Palette::light();
+        let dark = Palette::dark();
+        assert_eq!(light.primary, 0x3F7350);
+        assert_eq!(dark.primary, 0x8BD5A2);
+        assert_eq!(light.on_surface, 0x171D18);
+        assert_eq!(dark.on_surface, 0xDFE4DD);
         assert_eq!(RADIUS, 4.0);
         assert_eq!(SPACING, 8.0);
     }

@@ -56,11 +56,23 @@ cargo run -p sift-gpui -- /path/to/photos
 
 The app has five screens:
 
-- **Library:** search and filter photos. Select a photo to see its path.
+- **Library:** bento-style photo grid with search, filters, tile size, and a details panel.
 - **Overview:** show file counts, duplicate plan, date plan, and folders.
 - **Plan:** make a date plan, a duplicate plan, or a review page. Apply actions ask for confirmation.
 - **History:** show file actions. Undo asks for confirmation.
-- **Settings:** choose the date group and folders.
+- **Settings:** choose theme, tile size, date group, and folders.
+
+The app remembers the theme, sidebar size, tile size, details panel, and last screen. Thumbnails load in the background and stay in the cache folder.
+
+Keys:
+
+- `Ctrl+B`: show or hide the sidebar.
+- `Ctrl+F`: focus search.
+- `Ctrl+I`: show or hide the details panel.
+- `Ctrl+R`: rescan the folder.
+- `Ctrl+-`, `Ctrl+=`, `Ctrl+0`: change tile size.
+- `Ctrl+Shift+S`: open Settings.
+- `Esc`: close a dialog or clear the selection.
 
 The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
 

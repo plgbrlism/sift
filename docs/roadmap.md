@@ -14,7 +14,10 @@ Status: 2026-12-25.
 - Data folder lock for one writer at a time.
 - Core service layer that the command line and desktop app share.
 - Progress events, cancel token, typed errors, and action history.
-- Linux desktop app on the service layer.
+- Bento-style photo grid with background thumbnail cache.
+- Search, filters, tile size, details panel, and resizable sidebar.
+- Light, dark, and system themes. Saved UI settings.
+- Keyboard shortcuts and focus states.
 - Linux, macOS, and Windows CI for the default build.
 
 ## Next

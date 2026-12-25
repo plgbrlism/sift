@@ -155,15 +155,92 @@ pub fn filtered_indices_query(items: &[MediaItem], filter: MediaFilter, query: &
 }
 
 pub fn grid_columns(viewport_width: f32) -> usize {
+    grid_columns_for(viewport_width, crate::design::MIN_TILE_WIDTH)
+}
+
+pub fn grid_columns_for(viewport_width: f32, min_tile_width: f32) -> usize {
     let usable = (viewport_width - 2.0 * crate::design::GRID_PADDING).max(0.0);
     let columns = ((usable + crate::design::GRID_GAP)
-        / (crate::design::MIN_TILE_WIDTH + crate::design::GRID_GAP))
+        / (min_tile_width.max(64.0) + crate::design::GRID_GAP))
         .floor() as usize;
     columns.clamp(2, 8)
 }
 
 pub fn grid_rows(item_count: usize, columns: usize) -> usize {
     item_count.div_ceil(columns.max(1))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BentoTile {
+    pub item_index: usize,
+    pub col: usize,
+    pub span: usize,
+}
+
+fn bento_even_capacity(columns: usize) -> usize {
+    if columns <= 2 { 1 } else { columns - 1 }
+}
+
+fn bento_pair_items(columns: usize) -> usize {
+    bento_even_capacity(columns) + columns.max(1)
+}
+
+pub fn bento_row_count(item_count: usize, columns: usize) -> usize {
+    let columns = columns.clamp(2, 8);
+    let pairs = item_count / bento_pair_items(columns);
+    let mut rows = pairs * 2;
+    let mut remaining = item_count % bento_pair_items(columns);
+    if remaining > 0 {
+        rows += 1;
+        remaining = remaining.saturating_sub(bento_even_capacity(columns));
+        if remaining > 0 {
+            rows += 1;
+        }
+    }
+    rows
+}
+
+pub fn bento_row_start(row_index: usize, columns: usize) -> usize {
+    let columns = columns.clamp(2, 8);
+    let pairs = row_index / 2;
+    let extra = if row_index % 2 == 1 {
+        bento_even_capacity(columns)
+    } else {
+        0
+    };
+    pairs * bento_pair_items(columns) + extra
+}
+
+pub fn bento_row_tiles(item_count: usize, columns: usize, row_index: usize) -> Vec<BentoTile> {
+    let columns = columns.clamp(2, 8);
+    let start = bento_row_start(row_index, columns);
+    if start >= item_count {
+        return Vec::new();
+    }
+    let capacity = if row_index % 2 == 0 {
+        bento_even_capacity(columns)
+    } else {
+        columns
+    };
+    let count = capacity.min(item_count - start);
+    let mut tiles = Vec::with_capacity(count);
+    let mut col = 0usize;
+    for offset in 0..count {
+        let remaining_cols = columns - col;
+        let wants_wide = row_index % 2 == 0 && offset == 0 && columns >= 2;
+        let span = if wants_wide && remaining_cols >= 2 {
+            2
+        } else {
+            1
+        };
+        tiles.push(BentoTile {
+            item_index: start + offset,
+            col,
+            span,
+        });
+        col += span;
+    }
+    tiles
 }
 
 #[cfg(test)]
@@ -237,5 +314,42 @@ mod tests {
         assert_eq!(grid_rows(10_000, 6), 1667);
         assert_eq!(grid_rows(0, 6), 0);
         assert_eq!(grid_rows(7, 0), 7);
+    }
+
+    #[test]
+    fn bento_rows_cover_all_items_without_overlap() {
+        for columns in 2..=8usize {
+            for count in [0usize, 1, 2, 3, 7, 25, 1000] {
+                let rows = bento_row_count(count, columns);
+                let mut seen = Vec::new();
+                for row in 0..rows {
+                    let tiles = bento_row_tiles(count, columns, row);
+                    let mut end = 0usize;
+                    for tile in &tiles {
+                        assert!(tile.col >= end, "tiles overlap at row {row}");
+                        assert!(tile.span >= 1);
+                        end = tile.col + tile.span;
+                        assert!(end <= columns, "tile exceeds columns at row {row}");
+                        seen.push(tile.item_index);
+                    }
+                }
+                seen.sort_unstable();
+                assert_eq!(seen, (0..count).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(bento_row_tiles(15, 5, 0).len(), 4);
+        assert_eq!(bento_row_tiles(15, 5, 0)[0].span, 2);
+        assert_eq!(bento_row_tiles(15, 5, 1).len(), 5);
+        assert_eq!(bento_row_tiles(9, 2, 0).len(), 1);
+        assert_eq!(bento_row_tiles(9, 2, 0)[0].span, 2);
+        assert_eq!(bento_row_tiles(9, 2, 1).len(), 2);
+        assert_eq!(bento_row_count(10_000, 5), 2223);
+    }
+
+    #[test]
+    fn density_changes_column_count() {
+        let dense = grid_columns_for(1200.0, 136.0);
+        let large = grid_columns_for(1200.0, 224.0);
+        assert!(dense > large);
     }
 }
