@@ -154,7 +154,8 @@ release slim binary.
 - `scan`: 11,195 hashed, 0 reused, 1 unsupported skipped; 106.155 s wall.
 - `dates --apply` (month): 11,195 moved (11,195 same-fs link moves, 0 cross-volume copies), 11,174 dated,
   21 undated, 85 groups, 0 errors; 128.330 s wall. Source tree left only 1 unsupported file; output 11,195 files.
-- `undo`: restored 11,195 moved files, removed 0, skipped 0, errors 0; 447.707 s wall. Output empty;
+- `undo` (before batching): restored 11,195 moved files, removed 0, skipped 0, errors 0; 447.707 s wall. Output empty;
   source tree back to 11,196 files. sha256 manifest of all 11,196 files before and after `diff` exact match.
-- Open benchmark finding: undo still journals per-file with SQLite `synchronous=FULL` (batching undo like
-  `mover::execute_moves` would cut the 7.5 min undo time substantially).
+- `undo` (after batching batch 8): restored 11,195 in 127.023 s wall, 0 errors; source tree 11,196 files, output 0 files.
+  Batch undo writes 256-wide intent/status transactions, verifies each source hash once, syncs parent dirs per batch,
+  and uses `move_path_preverified`; 3.5x faster than per-entry undo. Remaining wall time is hash + link/unlink IO.

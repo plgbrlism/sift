@@ -308,10 +308,13 @@ fn dedup_dup_moves_to_staging_and_undo_restores() {
 #[test]
 fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     let s = Sandbox::new("review");
-    let a = write_dated(&s.root, "IMG_20240808_170000.jpg", b"keeper-data");
-    let b = write_dated(&s.root, "IMG_20240809_170000.jpg", b"copy-data");
+    let a_path = write_dated(&s.root, "IMG_20240808_170000.jpg", b"keeper-data");
+    let b_path = write_dated(&s.root, "IMG_20240809_170000.jpg", b"copy-data");
     s.ok(&["scan", &s.root_arg()]);
     fs::create_dir_all(s.data.join("manifests")).unwrap();
+    // canonicalize to match scan catalog paths on macOS / Windows temp dirs.
+    let a = fs::canonicalize(&a_path).unwrap();
+    let b = fs::canonicalize(&b_path).unwrap();
     // Compute review group id with the same formula as review::group_id.
     let mut h = blake3::Hasher::new();
     h.update(b"similar\n");

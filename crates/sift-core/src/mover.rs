@@ -82,6 +82,29 @@ pub(crate) fn move_path(
     force_copy: bool,
     failpoint: Option<&str>,
 ) -> Result<MoveVia> {
+    move_path_inner(src, dst, expected_hash, true, force_copy, failpoint)
+}
+
+/// Move a file whose source content was already verified against expected_hash
+/// immediately before this call. Copy fallback still verifies the copied temp.
+pub(crate) fn move_path_preverified(
+    src: &Path,
+    dst: &Path,
+    expected_hash: &str,
+    force_copy: bool,
+    failpoint: Option<&str>,
+) -> Result<MoveVia> {
+    move_path_inner(src, dst, expected_hash, false, force_copy, failpoint)
+}
+
+fn move_path_inner(
+    src: &Path,
+    dst: &Path,
+    expected_hash: &str,
+    verify_source: bool,
+    force_copy: bool,
+    failpoint: Option<&str>,
+) -> Result<MoveVia> {
     if src == dst {
         bail!("source and destination are the same path");
     }
@@ -92,14 +115,16 @@ pub(crate) fn move_path(
     if expected_hash.is_empty() {
         bail!("missing expected content hash for {}", src.display());
     }
-    let actual = hash_file(src).with_context(|| format!("hash {}", src.display()))?;
-    if actual != expected_hash {
-        bail!(
-            "source content changed since scan: {} (expected {}, got {})",
-            src.display(),
-            expected_hash,
-            actual
-        );
+    if verify_source {
+        let actual = hash_file(src).with_context(|| format!("hash {}", src.display()))?;
+        if actual != expected_hash {
+            bail!(
+                "source content changed since scan: {} (expected {}, got {})",
+                src.display(),
+                expected_hash,
+                actual
+            );
+        }
     }
     if fs::symlink_metadata(dst).is_ok() {
         bail!("destination exists: {}", dst.display());
@@ -584,6 +609,109 @@ mod tests {
         assert_eq!(rep.restored, 1);
         assert_eq!(fs::read(&req.src).unwrap(), b"move-data");
         assert!(!req.dst.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn undo_batches_moves_across_chunks_and_restores_catalog() {
+        let dir = tmpdir("undobatch");
+        let root = dir.join("root");
+        let out = dir.join("out");
+        let state = dir.join("state");
+        fs::create_dir_all(&root).unwrap();
+        let count = 260usize;
+        for i in 0..count {
+            fs::write(root.join(format!("f{i:03}.jpg")), format!("data-{i}")).unwrap();
+        }
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        let pg = Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let mut requests = Vec::new();
+        for i in 0..count {
+            let src = root.join(format!("f{i:03}.jpg"));
+            let hash = cat.file_hash(&src.to_string_lossy()).unwrap().unwrap();
+            requests.push(MoveRequest {
+                op: "move:test:batch".into(),
+                kind: "test".into(),
+                src,
+                dst: out.join(format!("f{i:03}.jpg")),
+                expected_hash: hash,
+            });
+        }
+        let report = execute_moves(&mut cat, &state, &requests, &pg).unwrap();
+        assert_eq!(report.moved, count);
+        let report = crate::undo::undo(&mut cat, &out, &state, &pg).unwrap();
+        assert_eq!(report.restored, count);
+        assert_eq!(report.errors.len(), 0);
+        for i in 0..count {
+            let src = root.join(format!("f{i:03}.jpg"));
+            assert_eq!(fs::read(&src).unwrap(), format!("data-{i}").as_bytes());
+            assert!(cat.file_hash(&src.to_string_lossy()).unwrap().is_some());
+        }
+        let entries = cat.journal_entries().unwrap();
+        assert!(entries.iter().all(|e| e.op != "move:test:batch"));
+        assert_eq!(
+            entries.iter().filter(|e| e.op == "undo:move").count(),
+            count
+        );
+        assert!(files_or_empty(&out).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn files_or_empty(dir: &Path) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.path().to_path_buf())
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn reconcile_adopts_crashed_undo_move_and_rolls_back_unstarted() {
+        let (dir, out, state, mut cat, req) = setup_move("undoreconcile");
+        let pg = Progress::noop();
+        execute_moves_inner(&mut cat, &state, std::slice::from_ref(&req), &pg, None).unwrap();
+        let move_entry = cat.journal_entries().unwrap()[0].clone();
+
+        // crash before undo moved the file back
+        cat.insert_journal_intents(&[(
+            "u1",
+            "undo:move",
+            &move_entry.dst,
+            &move_entry.src,
+            &move_entry.hash,
+        )])
+        .unwrap();
+        let rep = crate::apply::reconcile(&mut cat, &out).unwrap();
+        assert_eq!(rep.failed, 1);
+        assert_eq!(rep.adopted, 0);
+        assert!(req.dst.exists());
+        assert!(!req.src.exists());
+        assert_eq!(cat.journal_entries().unwrap().len(), 1);
+
+        // crash after move back but before status commit
+        fs::rename(&req.dst, &req.src).unwrap();
+        cat.insert_journal_intents(&[(
+            "u2",
+            "undo:move",
+            &move_entry.dst,
+            &move_entry.src,
+            &move_entry.hash,
+        )])
+        .unwrap();
+        let rep = crate::apply::reconcile(&mut cat, &out).unwrap();
+        assert_eq!(rep.adopted, 1);
+        assert_eq!(
+            cat.file_hash(&req.src.to_string_lossy()).unwrap(),
+            Some(req.expected_hash.clone())
+        );
+        assert_eq!(cat.file_hash(&req.dst.to_string_lossy()).unwrap(), None);
+        let entries = cat.journal_entries().unwrap();
+        assert!(entries.iter().all(|e| e.op != "move:test:2024-01"));
+        assert_eq!(entries.iter().filter(|e| e.op == "undo:move").count(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

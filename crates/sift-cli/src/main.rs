@@ -916,7 +916,7 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "removed {} sift-created files, restored {} trashed files, {} skipped, {} errors in {} ms",
+                    "removed {} sift-created files, restored {} files, {} skipped, {} errors in {} ms",
                     r.removed,
                     r.restored,
                     r.skipped,

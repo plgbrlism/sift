@@ -17,4 +17,5 @@ This directory defines the scope, constraints, and technical direction for **sif
 10. `09-eval.md` — Labeled eval set format, `sift eval`, published dedup accuracy and threshold tuning.
 11. `10-benchmarks.md` — Memory bounds, benchmark harness, measured scale results and open 1M gate.
 12. `11-license-audit.md` — Dependency license audit (default and all-features graphs).
-13. `roadmap.md` — Release-readiness audit, defects, and phased roadmap to industry standard.
+13. `12-ui-architecture.md` — Shared core/UI contract, GPUI desktop and Android Compose plan.
+14. `roadmap.md` — Release-readiness audit, defects, and phased roadmap to industry standard.

@@ -137,7 +137,7 @@ External/network drives: if a scan root is offline it is reported with stage `of
 - Cross-platform design (Linux, macOS arm64, Windows); `ffmpeg`/`ffprobe` required for video keyframes.
 
 ## Docs
-Scope, architecture, constraints, phase details, CLI/config, references, benchmarks, license audit (`docs/11-license-audit.md`), and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `ACKNOWLEDGEMENTS.md`.
+Scope, architecture, constraints, phase details, CLI/config, references, benchmarks, license audit (`docs/11-license-audit.md`), UI architecture plan (`docs/12-ui-architecture.md`), and batch plan live in `docs/`. Running history is in `docs/WORKLOG.md`. Third-party code attribution is in `ACKNOWLEDGEMENTS.md`.
 
 ## Upstream Inspiration & Base Repos
 Selected upstream code adapted with attribution:

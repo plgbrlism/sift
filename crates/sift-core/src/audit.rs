@@ -277,6 +277,9 @@ fn reason_for(
     if op.starts_with("dates:") {
         return format!("date bucket {kind}");
     }
+    if op == "undo:move" {
+        return "undo: moved file back to source".into();
+    }
     if op == "undo" {
         return if src.is_empty() {
             "undo: removed sift-created copy".into()

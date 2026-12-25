@@ -1,0 +1,86 @@
+# UI Architecture Plan: Shared Core, GPUI Desktop, Compose Android
+
+Status: planning document for the post-CLI-finalization phase. Baseline code has the move engine,
+reversible staging, review decisions, workspace split (`crates/sift-core`, `crates/sift-cli`),
+typed errors, semantic feature gate, license audit, and 11k move/undo safety gate completed.
+
+## 1. Shared Product Contract
+
+Both GPUI desktop and Android Compose follow the same flow:
+
+1. Setup: choose scan roots, media output, data/cache dirs, permissions. On Android use app-private dirs plus MediaStore/SAF grants.
+2. Overview: media counts, date range, duplicate plan summary, review-only count.
+3. Plan preview: dry-run always first; show counts, groups, conflicts, destination layout, removable vs review-only.
+4. Review: keep/approve duplicates; decisions stored in `<data-dir>/manifests/review.decisions.json`.
+5. Apply: explicit confirmation; progress with cancel; operation id; per-item result.
+6. Result: moved/restored counts and typed errors.
+7. History/Undo: operations from journal; undo refuses edited destinations and occupied sources.
+8. Settings: granularity year/month/week, output layout, include videos, review policy, dry-run preference.
+
+Invariants:
+- Dry-run default; no mutation without explicit apply/confirm.
+- No overwrite; source hash revalidation fails closed on changes.
+- Move-first; copy only as cross-volume transport; duplicate staging reversible.
+- Every apply is journaled with operation id and undoable.
+- No cloud/network in normal operation; no semantic model in Android v1.
+- Typed error codes and versioned plan/report schemas are the UI contract.
+
+## 2. Core Service API Prerequisite
+
+Before either UI, add a `sift-core` service layer:
+- `CoreConfig { data_dir, cache_dir, out_dir, roots, backend }`
+- Typed requests/reports: scan, plan dedup, plan dates, review, apply, undo, history.
+- `ProgressEvent { op_id, phase, done, total, unit, message }` callback/channel and `CancelToken`.
+- No stdout/stderr/env reads or clap in the service path. Move `ValueEnum` derives out of core.
+- Expose operation history from the SQLite journal for UI history screens.
+- Keep CLI as a thin consumer of this API so desktop CLI, GPUI, and Compose share behavior.
+
+Undo batching (completed in batch 8) is part of this prerequisite: 11k undo dropped from 447.7 s to
+127.0 s by batching 256 entries, verifying each source hash once, syncing parent dirs per batch, and
+updating journal statuses/paths in one transaction. Reconcile handles `undo:move` intents.
+
+## 3. GPUI Desktop
+
+- New workspace crate `crates/sift-gpui` depending directly on `sift-core` (default slim features, no FFI).
+- Background executor or worker thread runs core operations; progress events flow over a channel to GPUI foreground.
+- Screens: onboarding/roots, overview, plan preview (Dates/Duplicates/Review tabs), progress sheet with cancel,
+  result/history with undo, settings.
+- Reuse data-dir manifests/catalog; never write UI files into media output.
+- Verify GPUI support on Linux/Wayland, macOS arm64, and Windows before promising all three; keep CLI fallback.
+- Tests: view-model/state reducer tests headless; smoke launch; no semantic in v1.
+
+## 4. Compose Android
+
+Prerequisite phases:
+- Storage spike: MediaStore query (dates, size, MIME, relative path, volume), ContentResolver BLAKE3 streaming,
+  platform thumbnail/dHash decode, permissions API 29-35, `createTrashRequest`/`createWriteRequest`, SAF tree move/copy.
+- Core storage abstraction: `MediaBackend` trait for inventory, content read, signature/thumbnail, move, trash,
+  verify, fsync capability. Desktop `LocalFs`, Android adapter. Exclude Android from Freedesktop `trash` cfg.
+- Catalog identity: stable MediaStore id/content URI plus current location; do not key Android on POSIX path.
+- FFI: prefer UniFFI for typed API + progress callbacks; fallback JNI if build/toolchain issues.
+  Build `aarch64-linux-android` and emulator `x86_64`, bundled SQLite, no semantic feature.
+- Background: WorkManager/ForegroundService; Flow/StateFlow progress; cancel on scope cancel.
+
+Compose MVP screens mirror GPUI: permissions/roots, overview, plan preview, apply confirmation with progress/cancel,
+result/history/undo, settings. Permissions state machine: read media, SAF grant, MediaStore write/trash consent;
+never request MANAGE_EXTERNAL_STORAGE for Play unless unavoidable. No ONNX/model; video perceptual dedup deferred;
+exact dedup streams full hash. Emulator tests API 29/30/33/34/35, permission denied/granted, trash consent,
+interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow on device/emulator with 0 data loss.
+
+## 5. Roadmap After CLI Finalization
+
+- Phase 8 (completed): undo batching + safety tests; 11k undo 127 s.
+- Phase 9: core service API (progress events, cancellation, history, typed errors) + move clap types to CLI.
+- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds).
+- Phase 11: Android MediaStore/SAF storage adapter + FFI bridge + instrumentation.
+- Phase 12: Compose MVP + signed APK/AAB + device gate.
+- Phase 13: release industrialization (CI Linux/macOS/Windows/Android, signed desktop/Android, 1M benchmark, pilots).
+
+## 6. Open Questions for Review
+
+1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API?
+2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
+3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
+4. Keep semantic UI out of GPUI v1 too?
+5. macOS CI runner: keep required, retry label, or advisory until stable.
+6. Confirm restore/update of `docs/benchmarks-results.json` (now refreshed with slim release results).

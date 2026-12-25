@@ -1094,3 +1094,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` + `--features semantic`, `cargo test --offline --locked` default 68 core + 9 integration; semantic 79 core + 9 integration.
 - 11k gate passed (hashes match, moved and restored).
 - Open: undo per-entry SQLite FULL sync makes 11k undo 7.5 min; batch it later if needed.
+
+---
+
+## 2026-12-25 — CLI finalization batch 8: batched undo, CI cross-platform fix, UI plan docs
+
+### Achieved
+- Batched move undo (`undo_move_entries`): 256-entry chunks, one transaction for undo intents, source hash verified once,
+  move back via `move_path_preverified` (copy fallback still verifies temp), parent dirs synced per batch, statuses/catalog
+  paths committed in one transaction, JSONL lines appended after commit. `undo:move` intents handled by reconcile (adopt
+  completed restore, rollback/unstarted fail); catalog `mark_move_entries_restored`. Old copy/clean undo paths preserved.
+- Performance: 11k move + undo on hardlink snapshot: move 122.8 s (scan+move), undo 127.0 s vs 447.7 s before; output empty,
+  source restored 11,196 files, 0 errors. Tests added: 260-file chunk undo restore, reconcile crash before/after undo move.
+- CI fix: review_approved_copy test now canonicalizes plan path to match scan catalog paths on macOS `/private/var` and
+  Windows `\\?\` prefixes; Linux, macOS and Windows test logic aligned.
+- Docs: added `docs/12-ui-architecture.md` (shared core/API contract, GPUI plan, Compose/Android plan, post-CLI roadmap);
+  updated 00-index, 02/07/10/roadmap/README; restored and refreshed `docs/benchmarks-results.json` with slim release results.

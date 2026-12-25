@@ -254,6 +254,31 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
             }
             continue;
         }
+        if entry.op == "undo:move" {
+            if entry.src.is_empty() || entry.dst.is_empty() {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
+                continue;
+            }
+            let old_dst = resolve_journal_path(&entry.src);
+            let original = resolve_journal_path(&entry.dst);
+            let original_ok = fs::symlink_metadata(&original)
+                .map(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                .unwrap_or(false)
+                && hash_file(&original)
+                    .map(|h| h == entry.hash)
+                    .unwrap_or(false);
+            if original_ok && !old_dst.exists() {
+                cat.rename_file_path(&entry.src, &entry.dst)?;
+                cat.mark_move_entries_restored(&entry.src)?;
+                cat.set_journal_status(entry.id, "ok")?;
+                report.adopted += 1;
+            } else {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
+            }
+            continue;
+        }
         if entry.op.starts_with("move:") {
             if entry.src.is_empty() || entry.dst.is_empty() {
                 cat.set_journal_status(entry.id, "failed")?;

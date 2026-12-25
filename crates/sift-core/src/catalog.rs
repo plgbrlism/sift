@@ -391,6 +391,15 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn mark_move_entries_restored(&mut self, dst: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE journal SET status = 'restored'
+             WHERE status = 'ok' AND op LIKE 'move:%' AND dst = ?1",
+            params![dst],
+        )?;
+        Ok(())
+    }
+
     pub fn update_journal(
         &mut self,
         id: i64,

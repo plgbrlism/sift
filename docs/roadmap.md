@@ -1,7 +1,7 @@
 # Roadmap to an Industry-Standard Release
 
 Status: v0.2.0 + CLI finalization batches 1-7, audited 2026-12-24; moved-date safe gate validated 2026-12-25.
-Default sorter is now dedup + dated-folder hardlink sorter; Phase 2 semantic pipeline is experimental and opt-in.
+Default sorter is dedup + reversible dated-folder move sorter; Phase 2 semantic pipeline is experimental and opt-in. CLI finalization batches 1-8 complete; GPUI/Compose planned in `12-ui-architecture.md`.
 
 This document maps the release-readiness table to the current codebase, records the
 critical defects found in the audit, and gives an ordered, doable plan. Each phase
