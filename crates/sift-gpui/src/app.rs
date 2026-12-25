@@ -2,14 +2,16 @@
 
 use anyhow::Result;
 use directories::{ProjectDirs, UserDirs};
-use gpui_kit::component::Theme;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, IconName, Theme};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, FontWeight, ImageCache, ImageCacheError,
-    ImageCacheItem, IntoElement, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage,
-    Resource, SharedString, Styled, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, hash, img, px, relative, rgb, rgba, size, uniform_list,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, FontWeight, ImageCache, ImageCacheError, ImageCacheItem, IntoElement, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
+    PathPromptOptions, Render, RenderImage, Resource, SharedString, Styled, Subscription,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, hash, img, px,
+    relative, rgb, rgba, size, uniform_list,
 };
 use sift_core::error::ErrorCode;
 use sift_core::progress::{CancelToken, Progress, ProgressEvent};
@@ -20,25 +22,39 @@ use sift_gpui::model::{
     OverviewSummary, PlanTab, ProgressUpdate, ReviewSummary, ScanSummary, Screen, TimelineSummary,
     UiError, UiPayload, UndoSummary,
 };
+use sift_gpui::settings::{ThemeSetting, TileDensity, UiSettings};
+use sift_gpui::thumbs::ThumbnailStore;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use sift_gpui::design::{
-    ERROR, ERROR_CONTAINER, GRID_GAP, HEADER_HEIGHT, ON_ERROR_CONTAINER, ON_PRIMARY_CONTAINER,
-    ON_SURFACE, ON_SURFACE_VARIANT, OUTLINE_VARIANT, PRIMARY, PRIMARY_ACTIVE, PRIMARY_CONTAINER,
-    PRIMARY_HOVER, RADIUS, ROW_HEIGHT, SECONDARY_CONTAINER, SIDEBAR_WIDTH, SUCCESS, SURFACE,
-    SURFACE_CONTAINER, SURFACE_CONTAINER_HIGH, SURFACE_CONTAINER_LOW, SURFACE_CONTAINER_LOWEST,
-    TAB_HEIGHT, TERTIARY, TILE_HEIGHT, WARNING,
+    GRID_GAP, GRID_PADDING, HEADER_HEIGHT, Palette, RADIUS, TAB_HEIGHT, active, set_active,
 };
 use sift_gpui::library::{
-    DEFAULT_LIMIT, Library, MediaFilter, MediaItem, filtered_indices, filtered_indices_query,
-    grid_columns, grid_rows, scan_media,
+    DEFAULT_LIMIT, Library, MediaFilter, MediaItem, bento_row_count, bento_row_tiles,
+    filtered_indices, filtered_indices_query, grid_columns_for, scan_media,
 };
+
+gpui_kit::actions!(
+    sift_desktop,
+    [
+        ToggleSidebar,
+        ToggleTheme,
+        FocusSearch,
+        OpenSettings,
+        RescanApp,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleDetails,
+        CloseOverlay
+    ]
+);
 
 const IMAGE_CACHE_ITEMS: usize = 48;
 const DEDUP_KINDS: [&str; 5] = ["exact", "creation", "resized", "similar", "video"];
@@ -401,41 +417,56 @@ fn ui_font() -> &'static str {
         .as_str()
 }
 
-pub fn install_theme(cx: &mut App) {
+pub fn apply_component_theme(palette: Palette, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = ui_font().to_string().into();
         theme.font_size = px(14.);
         theme.radius = px(RADIUS);
         theme.radius_lg = px(RADIUS);
         theme.focus_ring = false;
-        theme.colors.primary = rgb(PRIMARY).into();
-        theme.colors.primary_active = rgb(PRIMARY_ACTIVE).into();
-        theme.colors.primary_hover = rgb(PRIMARY_HOVER).into();
-        theme.colors.primary_foreground = rgb(0xFFFFFF).into();
-        theme.colors.secondary = rgb(SECONDARY_CONTAINER).into();
-        theme.colors.secondary_active = rgb(PRIMARY_CONTAINER).into();
-        theme.colors.secondary_hover = rgb(PRIMARY_CONTAINER).into();
-        theme.colors.secondary_foreground = rgb(ON_PRIMARY_CONTAINER).into();
-        theme.colors.background = rgb(SURFACE).into();
-        theme.colors.foreground = rgb(ON_SURFACE).into();
-        theme.colors.border = rgb(OUTLINE_VARIANT).into();
-        theme.colors.muted = rgb(SURFACE_CONTAINER).into();
-        theme.colors.muted_foreground = rgb(ON_SURFACE_VARIANT).into();
-        theme.colors.accent = rgb(PRIMARY_CONTAINER).into();
-        theme.colors.accent_foreground = rgb(ON_PRIMARY_CONTAINER).into();
-        theme.colors.danger = rgb(ERROR).into();
-        theme.colors.danger_active = rgb(ERROR).into();
-        theme.colors.danger_hover = rgb(ERROR_CONTAINER).into();
-        theme.colors.danger_foreground = rgb(0xFFFFFF).into();
-        theme.colors.ring = rgb(PRIMARY).into();
-        theme.colors.caret = rgb(PRIMARY).into();
-        theme.colors.popover = rgb(SURFACE_CONTAINER_LOWEST).into();
-        theme.colors.popover_foreground = rgb(ON_SURFACE).into();
-        theme.colors.list = rgb(SURFACE_CONTAINER_LOWEST).into();
-        theme.colors.list_hover = rgb(SURFACE_CONTAINER_LOW).into();
-        theme.colors.list_active = rgb(SURFACE_CONTAINER).into();
-        theme.colors.input = rgb(OUTLINE_VARIANT).into();
+        theme.colors.primary = rgb(palette.primary).into();
+        theme.colors.primary_active = rgb(palette.primary_active).into();
+        theme.colors.primary_hover = rgb(palette.primary_hover).into();
+        theme.colors.primary_foreground = rgb(palette.on_primary).into();
+        theme.colors.secondary = rgb(palette.secondary_container).into();
+        theme.colors.secondary_active = rgb(palette.primary_container).into();
+        theme.colors.secondary_hover = rgb(palette.primary_container).into();
+        theme.colors.secondary_foreground = rgb(palette.on_primary_container).into();
+        theme.colors.background = rgb(palette.surface).into();
+        theme.colors.foreground = rgb(palette.on_surface).into();
+        theme.colors.border = rgb(palette.outline_variant).into();
+        theme.colors.muted = rgb(palette.surface_container).into();
+        theme.colors.muted_foreground = rgb(palette.on_surface_variant).into();
+        theme.colors.accent = rgb(palette.primary_container).into();
+        theme.colors.accent_foreground = rgb(palette.on_primary_container).into();
+        theme.colors.danger = rgb(palette.error).into();
+        theme.colors.danger_active = rgb(palette.error).into();
+        theme.colors.danger_hover = rgb(palette.error_container).into();
+        theme.colors.danger_foreground = rgb(palette.on_error).into();
+        theme.colors.ring = rgb(palette.primary).into();
+        theme.colors.caret = rgb(palette.primary).into();
+        theme.colors.popover = rgb(palette.surface_container_lowest).into();
+        theme.colors.popover_foreground = rgb(palette.on_surface).into();
+        theme.colors.list = rgb(palette.surface_container_lowest).into();
+        theme.colors.list_hover = rgb(palette.surface_container_low).into();
+        theme.colors.list_active = rgb(palette.surface_container).into();
+        theme.colors.input = rgb(palette.outline_variant).into();
     });
+}
+
+pub fn install_theme(cx: &mut App) {
+    apply_component_theme(Palette::light(), cx);
+}
+
+fn effective_dark(setting: ThemeSetting, window: &Window) -> bool {
+    match setting {
+        ThemeSetting::Light => false,
+        ThemeSetting::Dark => true,
+        ThemeSetting::System => matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -465,47 +496,66 @@ fn action_button(
         .cursor_pointer()
         .when(matches!(kind, ButtonKind::Primary), |button| {
             button
-                .bg(rgb(PRIMARY))
-                .text_color(rgb(0xFFFFFF))
-                .hover(|style| style.bg(rgb(PRIMARY_HOVER)))
+                .bg(rgb(active().primary))
+                .text_color(rgb(active().on_primary))
+                .hover(|style| style.bg(rgb(active().primary_hover)))
         })
         .when(matches!(kind, ButtonKind::Secondary), |button| {
             button
-                .bg(rgb(SURFACE_CONTAINER_LOWEST))
-                .text_color(rgb(ON_SURFACE))
+                .bg(rgb(active().surface_container_lowest))
+                .text_color(rgb(active().on_surface))
                 .border_1()
-                .border_color(rgb(OUTLINE_VARIANT))
-                .hover(|style| style.bg(rgb(SURFACE_CONTAINER_HIGH)))
+                .border_color(rgb(active().outline_variant))
+                .hover(|style| style.bg(rgb(active().surface_container_high)))
         })
         .when(matches!(kind, ButtonKind::Ghost), |button| {
             button
-                .bg(rgb(SURFACE))
-                .text_color(rgb(PRIMARY))
-                .hover(|style| style.bg(rgb(PRIMARY_CONTAINER)))
+                .bg(rgb(active().surface))
+                .text_color(rgb(active().primary))
+                .hover(|style| style.bg(rgb(active().primary_container)))
         })
         .when(matches!(kind, ButtonKind::Danger), |button| {
             button
-                .bg(rgb(ERROR))
-                .text_color(rgb(0xFFFFFF))
-                .hover(|style| style.bg(rgb(0x9B1515)))
+                .bg(rgb(active().error))
+                .text_color(rgb(active().on_error))
+                .hover(|style| style.opacity(0.9))
         })
         .when(matches!(kind, ButtonKind::DangerOutline), |button| {
             button
-                .bg(rgb(SURFACE_CONTAINER_LOWEST))
-                .text_color(rgb(ERROR))
+                .bg(rgb(active().surface_container_lowest))
+                .text_color(rgb(active().error))
                 .border_1()
-                .border_color(rgb(ERROR))
-                .hover(|style| style.bg(rgb(ERROR_CONTAINER)))
+                .border_color(rgb(active().error))
+                .hover(|style| style.bg(rgb(active().error_container)))
         })
         .child(label)
+}
+
+fn icon_button(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .size(px(34.))
+        .rounded(px(RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(rgb(active().on_surface_variant))
+        .hover(|style| style.bg(rgb(active().surface_container_high)))
+        .aria_label(label)
+        .child(Icon::new(icon).size(px(18.)))
 }
 
 fn section_card() -> gpui_kit::Div {
     div()
         .w_full()
-        .bg(rgb(SURFACE_CONTAINER_LOWEST))
+        .bg(rgb(active().surface_container_lowest))
         .border_1()
-        .border_color(rgb(OUTLINE_VARIANT))
+        .border_color(rgb(active().outline_variant))
         .rounded(px(RADIUS))
         .shadow_sm()
         .p(px(20.))
@@ -520,14 +570,14 @@ fn metric(label: &'static str, value: String) -> impl IntoElement {
         .child(
             div()
                 .text_size(px(12.))
-                .text_color(rgb(ON_SURFACE_VARIANT))
+                .text_color(rgb(active().on_surface_variant))
                 .child(label),
         )
         .child(
             div()
                 .text_size(px(22.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(ON_SURFACE))
+                .text_color(rgb(active().on_surface))
                 .child(value),
         )
 }
@@ -535,7 +585,7 @@ fn metric(label: &'static str, value: String) -> impl IntoElement {
 fn helper_text(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .text_size(px(13.))
-        .text_color(rgb(ON_SURFACE_VARIANT))
+        .text_color(rgb(active().on_surface_variant))
         .child(text.into())
 }
 
@@ -543,7 +593,7 @@ fn section_heading(text: &'static str) -> impl IntoElement {
     div()
         .text_size(px(15.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(ON_SURFACE))
+        .text_color(rgb(active().on_surface))
         .child(text)
 }
 
@@ -583,15 +633,34 @@ fn action_label(op: &str) -> String {
 }
 
 fn status_label(status: &str) -> (&'static str, u32) {
+    let palette = active();
     match status {
-        "ok" => ("Done", SUCCESS),
-        "failed" => ("Failed", ERROR),
-        "restored" => ("Restored", TERTIARY),
-        _ => ("Pending", WARNING),
+        "ok" => ("Done", palette.success),
+        "failed" => ("Failed", palette.error),
+        "restored" => ("Restored", palette.tertiary),
+        _ => ("Pending", palette.warning),
     }
 }
 
 fn modal_overlay(content: impl IntoElement) -> impl IntoElement {
+    let card = div()
+        .w(px(460.))
+        .max_w(relative(0.9))
+        .bg(rgb(active().surface_container_lowest))
+        .border_1()
+        .border_color(rgb(active().outline_variant))
+        .rounded(px(RADIUS))
+        .shadow_lg()
+        .p(px(24.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(content)
+        .with_animation(
+            "sift-modal-card",
+            Animation::new(Duration::from_millis(120)),
+            |element, t| element.opacity(t),
+        );
     div()
         .absolute()
         .top(px(0.))
@@ -602,21 +671,7 @@ fn modal_overlay(content: impl IntoElement) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(rgba(0x00000066))
-        .child(
-            div()
-                .w(px(460.))
-                .max_w(relative(0.9))
-                .bg(rgb(SURFACE_CONTAINER_LOWEST))
-                .border_1()
-                .border_color(rgb(OUTLINE_VARIANT))
-                .rounded(px(RADIUS))
-                .shadow_lg()
-                .p(px(24.))
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(content),
-        )
+        .child(card)
 }
 
 pub struct GalleryApp {
@@ -631,6 +686,14 @@ pub struct GalleryApp {
     cache: Entity<LruImageCache>,
     search_input: Entity<InputState>,
     _search_sub: Subscription,
+    _appearance_sub: Subscription,
+    settings: UiSettings,
+    settings_path: PathBuf,
+    palette: Palette,
+    is_dark: bool,
+    sidebar_dragging: bool,
+    thumbs: ThumbnailStore,
+    focus_handle: FocusHandle,
 }
 
 impl GalleryApp {
@@ -640,12 +703,31 @@ impl GalleryApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let model = AppModel::new(
+        let settings_path = config.data_dir.join("ui.settings.json");
+        let settings = UiSettings::load(&settings_path);
+        let is_dark = effective_dark(settings.theme, window);
+        let palette = if is_dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        set_active(palette);
+        apply_component_theme(palette, cx);
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+        let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
+            if this.settings.theme == ThemeSetting::System {
+                this.refresh_palette(window, cx);
+            }
+        });
+        let mut model = AppModel::new(
             library.root.clone(),
             config.out_dir.clone(),
             config.data_dir.clone(),
             config.cache_dir.clone(),
         );
+        model.screen = settings.last_screen;
+        let thumbs = ThumbnailStore::new(config.cache_dir.clone());
         let (msg_tx, msg_rx) = mpsc::channel::<WorkerMsg>();
         let cmd_tx = spawn_worker(config, msg_tx);
         let _ = cmd_tx.send(WorkerCmd::Open);
@@ -670,6 +752,14 @@ impl GalleryApp {
             cache,
             search_input,
             _search_sub: search_sub,
+            _appearance_sub: appearance_sub,
+            settings,
+            settings_path,
+            palette,
+            is_dark,
+            sidebar_dragging: false,
+            thumbs,
+            focus_handle,
         };
         cx.spawn(async move |this, cx| {
             let mut alive = true;
@@ -698,10 +788,199 @@ impl GalleryApp {
                         }
                     }
                 }
+                if alive
+                    && this
+                        .update(cx, |app, cx| {
+                            if app.thumbs.take_completed() > 0 {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                {
+                    alive = false;
+                }
             }
         })
         .detach();
         app
+    }
+
+    fn refresh_palette(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.is_dark = effective_dark(self.settings.theme, window);
+        self.palette = if self.is_dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        set_active(self.palette);
+        apply_component_theme(self.palette, cx);
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    fn persist_settings(&mut self) {
+        if let Err(err) = self.settings.save(&self.settings_path) {
+            self.model.error = Some(UiError::new(
+                "settings",
+                format!("Cannot save settings: {err}"),
+            ));
+        }
+    }
+
+    fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.model.navigate(screen);
+        self.settings.last_screen = screen;
+        self.persist_settings();
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.settings.sidebar_open = !self.settings.sidebar_open;
+        self.persist_settings();
+        cx.notify();
+    }
+
+    fn set_theme_setting(
+        &mut self,
+        theme: ThemeSetting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.theme = theme;
+        self.refresh_palette(window, cx);
+        self.persist_settings();
+    }
+
+    fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if self.is_dark {
+            ThemeSetting::Light
+        } else {
+            ThemeSetting::Dark
+        };
+        self.set_theme_setting(next, window, cx);
+    }
+
+    fn set_tile_density(&mut self, density: TileDensity, cx: &mut Context<Self>) {
+        self.settings.tile_density = density;
+        self.persist_settings();
+        cx.notify();
+    }
+
+    fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.settings.details_open = !self.settings.details_open;
+        self.persist_settings();
+        cx.notify();
+    }
+
+    fn start_resize(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_dragging = true;
+        cx.notify();
+    }
+
+    fn on_root_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_dragging {
+            let width = event.position.x.as_f32().clamp(184.0, 304.0);
+            if (self.settings.sidebar_width - width).abs() > 0.5 {
+                self.settings.sidebar_width = width;
+                cx.notify();
+            }
+        }
+    }
+
+    fn finish_resize(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_dragging {
+            self.sidebar_dragging = false;
+            self.persist_settings();
+            cx.notify();
+        }
+    }
+
+    fn on_action_toggle_sidebar(
+        &mut self,
+        _: &ToggleSidebar,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_sidebar(cx);
+    }
+
+    fn on_action_toggle_theme(
+        &mut self,
+        _: &ToggleTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cycle_theme(window, cx);
+    }
+
+    fn on_action_focus_search(
+        &mut self,
+        _: &FocusSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Library, cx);
+        self.search_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
+    fn on_action_open_settings(
+        &mut self,
+        _: &OpenSettings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Screen::Settings, cx);
+    }
+
+    fn on_action_rescan(&mut self, _: &RescanApp, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload_library(&ClickEvent::default(), window, cx);
+    }
+
+    fn on_action_zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        let next = self.settings.tile_density.next();
+        self.set_tile_density(next, cx);
+    }
+
+    fn on_action_zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        let prev = self.settings.tile_density.prev();
+        self.set_tile_density(prev, cx);
+    }
+
+    fn on_action_zoom_reset(&mut self, _: &ZoomReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_tile_density(TileDensity::Medium, cx);
+    }
+
+    fn on_action_toggle_details(
+        &mut self,
+        _: &ToggleDetails,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_details(cx);
+    }
+
+    fn on_action_close_overlay(
+        &mut self,
+        _: &CloseOverlay,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.confirm.is_some() {
+            self.model.clear_confirm();
+        } else if self.model.error.is_some() {
+            self.model.clear_error();
+        } else if self.selected.is_some() {
+            self.selected = None;
+        }
+        cx.notify();
     }
 
     fn handle_msg(&mut self, msg: WorkerMsg) {
@@ -912,12 +1191,23 @@ impl GalleryApp {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w(px(SIDEBAR_WIDTH))
+        let open = self.settings.sidebar_open;
+        let target_width = if open {
+            self.settings.sidebar_width
+        } else {
+            0.0
+        };
+        let start_width = if open {
+            0.0
+        } else {
+            self.settings.sidebar_width
+        };
+        let inner = div()
+            .w(px(self.settings.sidebar_width))
             .h_full()
-            .bg(rgb(SURFACE_CONTAINER_LOW))
+            .bg(rgb(active().surface_container_low))
             .border_r_1()
-            .border_color(rgb(OUTLINE_VARIANT))
+            .border_color(rgb(active().outline_variant))
             .flex()
             .flex_col()
             .child(
@@ -931,20 +1221,20 @@ impl GalleryApp {
                         div()
                             .size(px(28.))
                             .rounded(px(RADIUS))
-                            .bg(rgb(PRIMARY))
+                            .bg(rgb(active().primary))
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(15.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xFFFFFF))
+                            .text_color(rgb(active().on_primary))
                             .child("s"),
                     )
                     .child(
                         div()
                             .text_size(px(18.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(ON_SURFACE))
+                            .text_color(rgb(active().on_surface))
                             .child("sift"),
                     ),
             )
@@ -956,7 +1246,7 @@ impl GalleryApp {
                     .flex_col()
                     .gap(px(4.))
                     .children(Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
-                        let active = self.model.screen == screen;
+                        let selected_nav = self.model.screen == screen;
                         div()
                             .id(("nav", index))
                             .h(px(40.))
@@ -966,47 +1256,94 @@ impl GalleryApp {
                             .items_center()
                             .cursor_pointer()
                             .text_size(px(14.))
-                            .font_weight(if active {
+                            .font_weight(if selected_nav {
                                 FontWeight::MEDIUM
                             } else {
                                 FontWeight::NORMAL
                             })
-                            .when(active, |item| {
-                                item.bg(rgb(PRIMARY_CONTAINER))
-                                    .text_color(rgb(ON_PRIMARY_CONTAINER))
+                            .when(selected_nav, |item| {
+                                item.bg(rgb(active().primary_container))
+                                    .text_color(rgb(active().on_primary_container))
                             })
-                            .when(!active, |item| {
-                                item.text_color(rgb(ON_SURFACE_VARIANT)).hover(|style| {
-                                    style
-                                        .bg(rgb(SURFACE_CONTAINER_HIGH))
-                                        .text_color(rgb(ON_SURFACE))
-                                })
+                            .when(!selected_nav, |item| {
+                                item.text_color(rgb(active().on_surface_variant))
+                                    .hover(|style| {
+                                        style
+                                            .bg(rgb(active().surface_container_high))
+                                            .text_color(rgb(active().on_surface))
+                                    })
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.model.navigate(screen);
-                                cx.notify();
+                                this.navigate(screen, cx);
                             }))
                             .child(screen.label())
                     })),
             )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px(px(20.))
+                    .pb(px(16.))
+                    .text_size(px(11.))
+                    .text_color(rgb(active().on_surface_variant))
+                    .child("Ctrl+B hides this bar"),
+            );
+        div()
+            .h_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .with_animation(
+                if open {
+                    "sidebar-width-open"
+                } else {
+                    "sidebar-width-closed"
+                },
+                Animation::new(Duration::from_millis(180)),
+                move |element, t| element.w(px(start_width + (target_width - start_width) * t)),
+            )
+            .child(inner)
     }
 
-    fn render_header(&self) -> impl IntoElement {
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (icon, label) = if self.settings.sidebar_open {
+            (IconName::PanelLeftClose, "Hide sidebar")
+        } else {
+            (IconName::PanelLeftOpen, "Show sidebar")
+        };
+        let theme_icon = if self.is_dark {
+            IconName::Sun
+        } else {
+            IconName::Moon
+        };
         div()
             .h(px(HEADER_HEIGHT))
             .w_full()
-            .px(px(24.))
+            .px(px(16.))
             .flex()
             .items_center()
-            .bg(rgb(SURFACE))
+            .gap(px(8.))
+            .bg(rgb(active().surface))
             .border_b_1()
-            .border_color(rgb(OUTLINE_VARIANT))
+            .border_color(rgb(active().outline_variant))
+            .child(
+                icon_button("toggle-sidebar", icon, label)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
             .child(
                 div()
-                    .text_size(px(22.))
+                    .text_size(px(20.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(ON_SURFACE))
+                    .text_color(rgb(active().on_surface))
                     .child(self.model.screen.label()),
+            )
+            .child(div().flex_1())
+            .child(
+                icon_button("toggle-theme", theme_icon, "Switch theme")
+                    .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
+            )
+            .child(
+                icon_button("open-settings", IconName::Settings, "Settings")
+                    .on_click(cx.listener(|this, _, _, cx| this.navigate(Screen::Settings, cx))),
             )
     }
 
@@ -1017,8 +1354,8 @@ impl GalleryApp {
                 div()
                     .px(px(24.))
                     .py(px(10.))
-                    .bg(rgb(ERROR_CONTAINER))
-                    .text_color(rgb(ON_ERROR_CONTAINER))
+                    .bg(rgb(active().error_container))
+                    .text_color(rgb(active().on_error_container))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1032,7 +1369,7 @@ impl GalleryApp {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(rgb(ERROR))
+                                    .text_color(rgb(active().error))
                                     .child(err.code.clone()),
                             ),
                     )
@@ -1047,9 +1384,9 @@ impl GalleryApp {
                 div()
                     .px(px(24.))
                     .py(px(8.))
-                    .bg(rgb(SURFACE_CONTAINER_LOW))
+                    .bg(rgb(active().surface_container_low))
                     .text_size(px(12.))
-                    .text_color(rgb(ON_SURFACE_VARIANT))
+                    .text_color(rgb(active().on_surface_variant))
                     .child(result.clone()),
             );
         }
@@ -1059,7 +1396,7 @@ impl GalleryApp {
                     .px(px(24.))
                     .py(px(8.))
                     .text_size(px(12.))
-                    .text_color(rgb(ON_SURFACE_VARIANT))
+                    .text_color(rgb(active().on_surface_variant))
                     .child(note.clone()),
             );
         }
@@ -1080,9 +1417,9 @@ impl GalleryApp {
         };
         let mut card = div()
             .max_w(px(480.))
-            .bg(rgb(SURFACE_CONTAINER_LOWEST))
+            .bg(rgb(active().surface_container_lowest))
             .border_1()
-            .border_color(rgb(OUTLINE_VARIANT))
+            .border_color(rgb(active().outline_variant))
             .rounded(px(RADIUS))
             .shadow_md()
             .p(px(24.))
@@ -1093,7 +1430,7 @@ impl GalleryApp {
                 div()
                     .text_size(px(18.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(ON_SURFACE))
+                    .text_color(rgb(active().on_surface))
                     .child(title),
             )
             .child(helper_text(message));
@@ -1117,13 +1454,32 @@ impl GalleryApp {
     }
 
     fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let available_width = window.viewport_size().width.as_f32() - SIDEBAR_WIDTH;
-        let columns = grid_columns(available_width);
-        let rows = grid_rows(self.filtered.len(), columns);
+        let sidebar_width = if self.settings.sidebar_open {
+            self.settings.sidebar_width
+        } else {
+            0.0
+        };
+        let details_width = if self.settings.details_open {
+            264.0
+        } else {
+            0.0
+        };
+        let content_width =
+            (window.viewport_size().width.as_f32() - sidebar_width - details_width - 12.0)
+                .max(320.0);
+        let density = self.settings.tile_density;
+        let columns = grid_columns_for(content_width, density.base_width());
+        let rows = bento_row_count(self.filtered.len(), columns);
+        let usable =
+            (content_width - 2.0 * GRID_PADDING - GRID_GAP * (columns - 1) as f32).max(64.0);
+        let cell = (usable / columns as f32).max(48.0);
+        let gap = GRID_GAP;
         let view = cx.entity();
         let items = self.items.clone();
         let filtered = self.filtered.clone();
+        let total_filtered = self.filtered.len();
         let cache = self.cache.clone();
+        let thumbs = self.thumbs.clone();
         let selected = self.selected;
         let filter_tabs = div().flex().items_center().gap(px(4.)).children(
             MediaFilter::ALL
@@ -1143,22 +1499,27 @@ impl GalleryApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
                 }),
         );
+        let details_icon = if self.settings.details_open {
+            IconName::PanelRightClose
+        } else {
+            IconName::PanelRightOpen
+        };
         let toolbar = div()
             .h(px(56.))
             .w_full()
-            .px(px(24.))
+            .px(px(GRID_PADDING))
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(10.))
             .border_b_1()
-            .border_color(rgb(OUTLINE_VARIANT))
-            .child(Input::new(&self.search_input).w(px(240.)))
+            .border_color(rgb(active().outline_variant))
+            .child(Input::new(&self.search_input).w(px(230.)))
             .child(filter_tabs)
             .child(div().flex_1())
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(ON_SURFACE_VARIANT))
+                    .text_color(rgb(active().on_surface_variant))
                     .child(format!(
                         "{} of {} images",
                         self.filtered.len(),
@@ -1166,127 +1527,207 @@ impl GalleryApp {
                     )),
             )
             .child(
-                action_button("choose-root", "Choose folder", ButtonKind::Secondary)
+                icon_button("zoom-out", IconName::Minus, "Smaller tiles").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let prev = this.settings.tile_density.prev();
+                        this.set_tile_density(prev, cx);
+                    },
+                )),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(active().on_surface_variant))
+                    .child(density.label()),
+            )
+            .child(
+                icon_button("zoom-in", IconName::Plus, "Larger tiles").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let next = this.settings.tile_density.next();
+                        this.set_tile_density(next, cx);
+                    },
+                )),
+            )
+            .child(
+                icon_button("toggle-details", details_icon, "Toggle details panel")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
+            )
+            .child(
+                icon_button("choose-root", IconName::FolderOpen, "Choose folder")
                     .on_click(cx.listener(Self::open_picker)),
             )
             .child(
-                action_button("rescan-library", "Rescan", ButtonKind::Ghost)
+                icon_button("rescan-library", IconName::RefreshCw, "Rescan folder")
                     .on_click(cx.listener(Self::reload_library)),
             );
-        let mut body = div()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(toolbar);
-        if rows == 0 {
-            body = body.child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(24.))
-                    .child(
-                        div()
-                            .max_w(px(420.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(ON_SURFACE))
-                                    .child("No images to show"),
-                            )
-                            .child(helper_text("Choose another folder or clear the search.")),
-                    ),
-            );
+        let grid: AnyElement = if rows == 0 {
+            div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .child(
+                    div()
+                        .max_w(px(420.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(active().on_surface))
+                                .child("No images to show"),
+                        )
+                        .child(helper_text("Choose another folder or clear the search.")),
+                )
+                .into_any_element()
         } else {
-            body = body.child(
-                div().flex_1().min_h(px(0.)).w_full().child(
-                    uniform_list("media-grid", rows, move |range, _window, _cx| {
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .min_w(px(0.))
+                .child(
+                    uniform_list("bento-grid", rows, move |range, _window, _cx| {
+                        let thumbs = thumbs.clone();
                         range
                             .map(|row_index| {
-                                let mut cells: Vec<AnyElement> = Vec::with_capacity(columns);
-                                for column in 0..columns {
-                                    let position = row_index * columns + column;
-                                    if let Some(&item_index) = filtered.get(position) {
-                                        if let Some(item) = items.get(item_index) {
-                                            cells.push(
-                                                div()
-                                                    .flex_1()
-                                                    .h_full()
-                                                    .child(render_tile(
-                                                        item.clone(),
-                                                        item_index,
-                                                        cache.clone(),
-                                                        selected == Some(item_index),
-                                                        view.clone(),
-                                                    ))
-                                                    .into_any_element(),
-                                            );
-                                        }
-                                    } else {
-                                        cells.push(div().flex_1().into_any_element());
-                                    }
+                                let bento = bento_row_tiles(total_filtered, columns, row_index);
+                                let mut children: Vec<AnyElement> = Vec::with_capacity(bento.len());
+                                for tile in bento {
+                                    let item_index = filtered[tile.item_index];
+                                    let item = &items[item_index];
+                                    let thumb = thumbs.thumbnail(&item.path, 256);
+                                    let tile_width =
+                                        tile.span as f32 * cell + (tile.span - 1) as f32 * gap;
+                                    children.push(
+                                        div()
+                                            .w(px(tile_width))
+                                            .h(px(cell))
+                                            .child(render_tile(
+                                                item.clone(),
+                                                item_index,
+                                                cache.clone(),
+                                                selected == Some(item_index),
+                                                view.clone(),
+                                                tile_width,
+                                                cell,
+                                                thumb,
+                                            ))
+                                            .into_any_element(),
+                                    );
                                 }
                                 div()
-                                    .h(px(ROW_HEIGHT))
+                                    .h(px(cell + gap))
                                     .w_full()
                                     .flex()
-                                    .gap(px(GRID_GAP))
-                                    .px(px(24.))
-                                    .pb(px(GRID_GAP))
-                                    .children(cells)
+                                    .items_start()
+                                    .gap(px(gap))
+                                    .px(px(GRID_PADDING))
+                                    .children(children)
                                     .into_any_element()
                             })
                             .collect()
                     })
                     .h_full()
                     .w_full(),
-                ),
-            );
-        }
-        let detail = match selected {
-            Some(index) => self
-                .items
-                .get(index)
-                .map(|item| item.path.display().to_string())
-                .unwrap_or_default(),
-            None => format!("Folder: {}", self.model.root.display()),
+                )
+                .into_any_element()
         };
-        body.child(
+        let details: AnyElement = if self.settings.details_open {
+            self.render_details_panel().into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .flex()
+                    .child(grid)
+                    .child(details),
+            )
+            .into_any_element()
+    }
+
+    fn render_details_panel(&self) -> impl IntoElement {
+        let palette = active();
+        let content = div()
+            .w(px(264.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(rgb(palette.surface_container_low))
+            .border_l_1()
+            .border_color(rgb(palette.outline_variant))
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(palette.on_surface))
+                    .child("Details"),
+            );
+        let Some(path) = self.selected.and_then(|index| self.items.get(index)) else {
+            return content.child(helper_text("Select a photo to see its details."));
+        };
+        let meta = std::fs::metadata(&path.path).ok();
+        let mod_time = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| format_unix_time(d.as_secs()))
+            .unwrap_or_else(|| "Unknown".into());
+        let size = meta
+            .as_ref()
+            .map(|m| human_bytes(m.len() as i64))
+            .unwrap_or_else(|| "Unknown".into());
+        let row = |label: &'static str, value: String| {
             div()
-                .h(px(40.))
-                .w_full()
-                .px(px(24.))
                 .flex()
-                .items_center()
-                .border_t_1()
-                .border_color(rgb(OUTLINE_VARIANT))
-                .bg(rgb(SURFACE_CONTAINER_LOW))
+                .flex_col()
+                .gap(px(2.))
                 .child(
                     div()
-                        .flex_1()
-                        .truncate()
-                        .pr(px(16.))
-                        .text_size(px(12.))
-                        .text_color(rgb(ON_SURFACE_VARIANT))
-                        .child(detail),
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.on_surface_variant))
+                        .child(label),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(rgb(ON_SURFACE_VARIANT))
-                        .child(format!("{columns} columns")),
-                ),
-        )
-        .into_any_element()
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.on_surface))
+                        .truncate()
+                        .child(value),
+                )
+        };
+        content
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(palette.on_surface))
+                    .truncate()
+                    .child(path.name.clone()),
+            )
+            .child(row("Path", path.path.display().to_string()))
+            .child(row("Format", path.ext.to_ascii_uppercase()))
+            .child(row("Size", size))
+            .child(row("Modified", mod_time))
     }
 
     fn render_overview(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1440,14 +1881,14 @@ impl GalleryApp {
                                 div()
                                     .w(px(140.))
                                     .truncate()
-                                    .text_color(rgb(ON_SURFACE_VARIANT))
+                                    .text_color(rgb(active().on_surface_variant))
                                     .child(id.clone()),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .truncate()
-                                    .text_color(rgb(ON_SURFACE))
+                                    .text_color(rgb(active().on_surface))
                                     .child(path.clone()),
                             )
                             .into_any_element()
@@ -1484,9 +1925,9 @@ impl GalleryApp {
             .items_center()
             .gap(px(4.))
             .border_b_1()
-            .border_color(rgb(OUTLINE_VARIANT))
+            .border_color(rgb(active().outline_variant))
             .children(PlanTab::ALL.into_iter().enumerate().map(|(index, tab)| {
-                let active = self.model.plan_tab == tab;
+                let selected_tab = self.model.plan_tab == tab;
                 div()
                     .id(("plan-tab", index))
                     .h_full()
@@ -1495,15 +1936,17 @@ impl GalleryApp {
                     .items_center()
                     .cursor_pointer()
                     .border_b_2()
-                    .when(active, |element| element.border_color(rgb(PRIMARY)))
+                    .when(selected_tab, |element| {
+                        element.border_color(rgb(active().primary))
+                    })
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active {
-                        rgb(PRIMARY)
+                    .text_color(if selected_tab {
+                        rgb(active().primary)
                     } else {
-                        rgb(ON_SURFACE_VARIANT)
+                        rgb(active().on_surface_variant)
                     })
-                    .hover(|style| style.text_color(rgb(ON_SURFACE)))
+                    .hover(|style| style.text_color(rgb(active().on_surface)))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_plan_tab(tab, cx)))
                     .child(tab.label())
             }));
@@ -1742,10 +2185,10 @@ impl GalleryApp {
             .px(px(12.))
             .pb(px(8.))
             .border_b_1()
-            .border_color(rgb(OUTLINE_VARIANT))
+            .border_color(rgb(active().outline_variant))
             .text_size(px(11.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(ON_SURFACE_VARIANT))
+            .text_color(rgb(active().on_surface_variant))
             .child(div().w(px(140.)).child("Time"))
             .child(div().w(px(220.)).child("Action"))
             .child(div().w(px(88.)).child("Status"))
@@ -1775,18 +2218,18 @@ impl GalleryApp {
                         .px(px(12.))
                         .py(px(10.))
                         .border_b_1()
-                        .border_color(rgb(OUTLINE_VARIANT))
+                        .border_color(rgb(active().outline_variant))
                         .text_size(px(12.))
                         .child(
                             div()
                                 .w(px(140.))
-                                .text_color(rgb(ON_SURFACE_VARIANT))
+                                .text_color(rgb(active().on_surface_variant))
                                 .child(time.to_string()),
                         )
                         .child(
                             div()
                                 .w(px(220.))
-                                .text_color(rgb(ON_SURFACE))
+                                .text_color(rgb(active().on_surface))
                                 .truncate()
                                 .child(action_label(&entry.op)),
                         )
@@ -1801,7 +2244,7 @@ impl GalleryApp {
                             div()
                                 .flex_1()
                                 .truncate()
-                                .text_color(rgb(ON_SURFACE_VARIANT))
+                                .text_color(rgb(active().on_surface_variant))
                                 .child(path.clone()),
                         )
                         .into_any_element(),
@@ -1812,7 +2255,7 @@ impl GalleryApp {
                     div()
                         .pt(px(10.))
                         .text_size(px(12.))
-                        .text_color(rgb(ON_SURFACE_VARIANT))
+                        .text_color(rgb(active().on_surface_variant))
                         .child(format!(
                             "Showing the latest 200 of {} actions.",
                             self.model.history.len()
@@ -1833,12 +2276,12 @@ impl GalleryApp {
                 .gap(px(16.))
                 .py(px(10.))
                 .border_b_1()
-                .border_color(rgb(OUTLINE_VARIANT))
+                .border_color(rgb(active().outline_variant))
                 .child(
                     div()
                         .w(px(120.))
                         .text_size(px(13.))
-                        .text_color(rgb(ON_SURFACE_VARIANT))
+                        .text_color(rgb(active().on_surface_variant))
                         .child(label),
                 )
                 .child(
@@ -1846,7 +2289,7 @@ impl GalleryApp {
                         .flex_1()
                         .truncate()
                         .text_size(px(13.))
-                        .text_color(rgb(ON_SURFACE))
+                        .text_color(rgb(active().on_surface))
                         .child(value.display().to_string()),
                 )
         };
@@ -1861,6 +2304,92 @@ impl GalleryApp {
             .flex()
             .flex_col()
             .gap(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(section_heading("Appearance"))
+                    .child(helper_text(
+                        "Choose the theme. System follows your desktop setting.",
+                    ))
+                    .child(
+                        div().flex().items_center().gap(px(4.)).children(
+                            [
+                                ThemeSetting::System,
+                                ThemeSetting::Light,
+                                ThemeSetting::Dark,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, theme)| {
+                                let selected = self.settings.theme == theme;
+                                action_button(
+                                    ["theme-system", "theme-light", "theme-dark"][index],
+                                    theme.label(),
+                                    if selected {
+                                        ButtonKind::Primary
+                                    } else {
+                                        ButtonKind::Secondary
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.set_theme_setting(theme, window, cx)
+                                    },
+                                ))
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(section_heading("Library view"))
+                    .child(helper_text("Set the tile size and the details panel."))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(TileDensity::ALL.into_iter().enumerate().map(
+                                |(index, density)| {
+                                    let selected = self.settings.tile_density == density;
+                                    action_button(
+                                        ["density-small", "density-medium", "density-large"][index],
+                                        density.label(),
+                                        if selected {
+                                            ButtonKind::Primary
+                                        } else {
+                                            ButtonKind::Secondary
+                                        },
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| this.set_tile_density(density, cx),
+                                    ))
+                                },
+                            ))
+                            .child(div().w(px(12.)))
+                            .child(
+                                action_button(
+                                    "settings-details-toggle",
+                                    if self.settings.details_open {
+                                        "Details panel: on"
+                                    } else {
+                                        "Details panel: off"
+                                    },
+                                    if self.settings.details_open {
+                                        ButtonKind::Primary
+                                    } else {
+                                        ButtonKind::Secondary
+                                    },
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
+                            ),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -1958,7 +2487,7 @@ impl GalleryApp {
                     div()
                         .text_size(px(18.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ON_SURFACE))
+                        .text_color(rgb(active().on_surface))
                         .child(action.title()),
                 )
                 .child(helper_text(action.detail()))
@@ -1995,7 +2524,7 @@ impl GalleryApp {
                     div()
                         .text_size(px(18.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ON_SURFACE))
+                        .text_color(rgb(active().on_surface))
                         .child(update.op.label()),
                 )
                 .child(
@@ -2003,7 +2532,7 @@ impl GalleryApp {
                         .flex()
                         .justify_between()
                         .text_size(px(12.))
-                        .text_color(rgb(ON_SURFACE_VARIANT))
+                        .text_color(rgb(active().on_surface_variant))
                         .child(format!("Phase: {}", update.phase))
                         .child(format!(
                             "{} of {} {}",
@@ -2021,13 +2550,13 @@ impl GalleryApp {
                         .h(px(6.))
                         .w_full()
                         .rounded(px(3.))
-                        .bg(rgb(SURFACE_CONTAINER_HIGH))
+                        .bg(rgb(active().surface_container_high))
                         .child(
                             div()
                                 .h_full()
                                 .w(relative(fraction))
                                 .rounded(px(3.))
-                                .bg(rgb(PRIMARY)),
+                                .bg(rgb(active().primary)),
                         ),
                 )
                 .child(helper_text(update.message.clone()))
@@ -2071,28 +2600,83 @@ impl GalleryApp {
     }
 }
 
+fn format_unix_time(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_tile(
     item: MediaItem,
     index: usize,
     cache: Entity<LruImageCache>,
     selected: bool,
     view: Entity<GalleryApp>,
+    width: f32,
+    height: f32,
+    thumb: Option<PathBuf>,
 ) -> impl IntoElement {
-    let extension = SharedString::from(item.ext.to_ascii_uppercase());
     let name = SharedString::from(item.name);
+    let image: AnyElement = match thumb {
+        Some(path) => img(path)
+            .image_cache(&cache)
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .size_full()
+            .bg(rgb(active().surface_container_high))
+            .into_any_element(),
+    };
+    let caption: Option<AnyElement> = if selected {
+        Some(
+            div()
+                .absolute()
+                .left(px(0.))
+                .bottom(px(0.))
+                .w_full()
+                .px(px(10.))
+                .py(px(6.))
+                .bg(rgb(active().surface_container_highest))
+                .text_size(px(12.))
+                .text_color(rgb(active().on_surface))
+                .truncate()
+                .child(name.clone())
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
     div()
         .id(("tile", index))
-        .flex_1()
-        .h(px(TILE_HEIGHT))
-        .flex()
-        .flex_col()
-        .bg(rgb(SURFACE_CONTAINER_LOWEST))
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .bg(rgb(active().surface_container_lowest))
         .rounded(px(RADIUS))
         .border_1()
         .border_color(if selected {
-            rgb(PRIMARY)
+            rgb(active().primary)
         } else {
-            rgb(OUTLINE_VARIANT)
+            rgb(active().outline_variant)
         })
         .when(selected, |tile| tile.border_2())
         .shadow_sm()
@@ -2102,65 +2686,62 @@ fn render_tile(
         .on_click(move |_, _, cx| {
             view.update(cx, |this, cx| this.select(index, cx));
         })
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .overflow_hidden()
-                .bg(rgb(SURFACE_CONTAINER_HIGH))
-                .child(
-                    img(item.path)
-                        .image_cache(&cache)
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                ),
-        )
-        .child(
-            div()
-                .h(px(32.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(rgb(ON_SURFACE))
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ON_SURFACE_VARIANT))
-                        .child(extension),
-                ),
-        )
+        .child(image)
+        .when_some(caption, |tile, caption| tile.child(caption))
 }
 
 impl Render for GalleryApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        set_active(self.palette);
         let mut root = div()
+            .id("sift-root")
+            .track_focus(&self.focus_handle)
             .relative()
             .size_full()
             .flex()
             .font_family(ui_font())
-            .bg(rgb(SURFACE))
-            .text_color(rgb(ON_SURFACE))
-            .child(self.render_sidebar(cx))
-            .child(
+            .bg(rgb(active().surface))
+            .text_color(rgb(active().on_surface))
+            .on_action(cx.listener(Self::on_action_toggle_sidebar))
+            .on_action(cx.listener(Self::on_action_toggle_theme))
+            .on_action(cx.listener(Self::on_action_focus_search))
+            .on_action(cx.listener(Self::on_action_open_settings))
+            .on_action(cx.listener(Self::on_action_rescan))
+            .on_action(cx.listener(Self::on_action_zoom_in))
+            .on_action(cx.listener(Self::on_action_zoom_out))
+            .on_action(cx.listener(Self::on_action_zoom_reset))
+            .on_action(cx.listener(Self::on_action_toggle_details))
+            .on_action(cx.listener(Self::on_action_close_overlay))
+            .on_mouse_move(cx.listener(Self::on_root_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_resize))
+            .child(self.render_sidebar(cx));
+        if self.settings.sidebar_open {
+            root = root.child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.))
+                    .id("sidebar-resize")
+                    .w(px(5.))
                     .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_header())
-                    .child(self.render_body(window, cx)),
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(if self.sidebar_dragging {
+                        rgb(active().primary)
+                    } else {
+                        rgb(active().surface_container_low)
+                    })
+                    .hover(|style| style.bg(rgb(active().primary_container)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::start_resize)),
             );
+        }
+        root = root.child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(self.render_header(cx))
+                .child(self.render_body(window, cx)),
+        );
         if let Some(action) = self.model.confirm
             && self.model.busy.is_none()
         {
@@ -2211,6 +2792,17 @@ pub fn run(root: PathBuf, limit: usize) -> Result<(), String> {
         .run(move |cx| {
             gpui_kit::init(cx);
             install_theme(cx);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-b", ToggleSidebar, None),
+                KeyBinding::new("ctrl-f", FocusSearch, None),
+                KeyBinding::new("ctrl-i", ToggleDetails, None),
+                KeyBinding::new("ctrl-r", RescanApp, None),
+                KeyBinding::new("ctrl-minus", ZoomOut, None),
+                KeyBinding::new("ctrl-equal", ZoomIn, None),
+                KeyBinding::new("ctrl-0", ZoomReset, None),
+                KeyBinding::new("ctrl-shift-s", OpenSettings, None),
+                KeyBinding::new("escape", CloseOverlay, None),
+            ]);
             let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

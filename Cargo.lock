@@ -7355,8 +7355,12 @@ name = "sift-gpui"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "directories",
  "gpui-kit",
+ "image",
+ "serde",
+ "serde_json",
  "sift-core",
  "walkdir",
 ]
