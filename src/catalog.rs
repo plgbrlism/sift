@@ -35,6 +35,8 @@ pub struct CachedFile {
     pub size: i64,
     pub mtime_ns: i64,
     pub hash: String,
+    pub taken_at: Option<String>,
+    pub taken_src: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -73,6 +75,18 @@ pub struct NewFile<'a> {
     pub ext: &'a str,
     pub kind: Kind,
     pub identity: Option<&'a str>,
+    pub taken_at: Option<&'a str>,
+    pub taken_src: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct DatedFile {
+    pub path: String,
+    pub hash: String,
+    pub kind: String,
+    pub size: i64,
+    pub taken_at: Option<String>,
+    pub taken_src: String,
 }
 
 impl Catalog {
@@ -291,6 +305,13 @@ impl Catalog {
                  PRAGMA user_version = 9;",
             )?;
         }
+        if version < 10 {
+            self.conn.execute_batch(
+                "ALTER TABLE files ADD COLUMN taken_at TEXT;
+                 ALTER TABLE files ADD COLUMN taken_src TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version = 10;",
+            )?;
+        }
         Ok(())
     }
 
@@ -453,7 +474,8 @@ impl Catalog {
 
     pub fn cached_files(&self) -> Result<std::collections::HashMap<String, CachedFile>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, size, mtime_ns, hash FROM files WHERE hash IS NOT NULL AND hash != ''",
+            "SELECT path, size, mtime_ns, hash, taken_at, taken_src FROM files
+             WHERE hash IS NOT NULL AND hash != ''",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -462,6 +484,8 @@ impl Catalog {
                     size: r.get(1)?,
                     mtime_ns: r.get(2)?,
                     hash: r.get(3)?,
+                    taken_at: r.get(4)?,
+                    taken_src: r.get(5)?,
                 },
             ))
         })?;
@@ -477,8 +501,8 @@ impl Catalog {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO files (path, hash, size, mtime_ns, ext, kind, identity, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))
+                "INSERT INTO files (path, hash, size, mtime_ns, ext, kind, identity, taken_at, taken_src, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))
                  ON CONFLICT(path) DO UPDATE SET
                     hash       = excluded.hash,
                     size       = excluded.size,
@@ -486,6 +510,8 @@ impl Catalog {
                     ext        = excluded.ext,
                     kind       = excluded.kind,
                     identity   = excluded.identity,
+                    taken_at   = excluded.taken_at,
+                    taken_src  = excluded.taken_src,
                     last_seen  = datetime('now')",
             )?;
             for f in files {
@@ -496,7 +522,9 @@ impl Catalog {
                     f.mtime_ns,
                     f.ext,
                     f.kind.as_str(),
-                    f.identity
+                    f.identity,
+                    f.taken_at,
+                    f.taken_src
                 ])?;
             }
         }
@@ -510,18 +538,45 @@ impl Catalog {
         size: i64,
         mtime_ns: i64,
         identity: Option<&str>,
+        taken_at: Option<&str>,
+        taken_src: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO files (path, size, mtime_ns, ext, kind, identity, hash, last_seen)
-             VALUES (?1, ?2, ?3, '', '', ?4, NULL, datetime('now'))
+            "INSERT INTO files (path, size, mtime_ns, ext, kind, identity, hash, taken_at, taken_src, last_seen)
+             VALUES (?1, ?2, ?3, '', '', ?4, NULL, ?5, ?6, datetime('now'))
              ON CONFLICT(path) DO UPDATE SET
                 size = excluded.size,
                 mtime_ns = excluded.mtime_ns,
                 identity = excluded.identity,
+                taken_at = excluded.taken_at,
+                taken_src = excluded.taken_src,
                 last_seen = datetime('now')",
-            params![path, size, mtime_ns, identity],
+            params![path, size, mtime_ns, identity, taken_at, taken_src],
         )?;
         Ok(())
+    }
+
+    pub fn dated_media(&self) -> Result<Vec<DatedFile>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, hash, kind, size, taken_at, taken_src FROM files
+             WHERE hash IS NOT NULL AND hash != '' AND kind IN ('image', 'video')
+             ORDER BY path",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(DatedFile {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+                kind: r.get(2)?,
+                size: r.get(3)?,
+                taken_at: r.get(4)?,
+                taken_src: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn stats(&self) -> Result<Stats> {
@@ -1198,7 +1253,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn migrates_v1_catalog_to_v9() {
+    fn migrates_v1_catalog_to_v10() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1212,7 +1267,18 @@ mod tests {
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
-                "CREATE TABLE journal (
+                "CREATE TABLE files (
+                    path       TEXT PRIMARY KEY,
+                    hash       TEXT,
+                    size       INTEGER NOT NULL,
+                    mtime_ns   INTEGER NOT NULL,
+                    ext        TEXT NOT NULL,
+                    kind       TEXT NOT NULL,
+                    identity   TEXT,
+                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
+                 );
+                 CREATE TABLE journal (
                     id     INTEGER PRIMARY KEY AUTOINCREMENT,
                     ts     TEXT NOT NULL DEFAULT (datetime('now')),
                     op     TEXT NOT NULL,
@@ -1226,7 +1292,7 @@ mod tests {
             .unwrap();
         }
         let mut cat = Catalog::open(&path).unwrap();
-        assert_eq!(cat.schema_version().unwrap(), 9);
+        assert_eq!(cat.schema_version().unwrap(), 10);
         cat.insert_journal_meta("op", "test:kind", "src", "dst", "h", "meta", "ok")
             .unwrap();
         let rows = cat.journal_all().unwrap();
@@ -1236,6 +1302,8 @@ mod tests {
         // v8 video_signatures table exists after migration
         cat.put_video_signatures(&[("h", vec![])]).unwrap();
         assert!(cat.load_video_signatures().unwrap().is_empty());
+        // v10 capture-date columns exist
+        assert!(cat.dated_media().unwrap().is_empty());
         drop(cat);
         std::fs::remove_dir_all(&dir).unwrap();
     }

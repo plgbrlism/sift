@@ -1,4 +1,12 @@
-# Phase 2: Local Semantic Grouping
+# Phase 2: Local Semantic Grouping (Experimental, Opt-in)
+
+> **Status:** Experimental and opt-in. Not part of `sift run`, not required on Android.
+> Real-archive run (11,195 media, MobileCLIP2-S2) took ~32.5 min to embed pending
+> files and produced broad buckets: people 5,193 (51%), memes 3,209 (32%),
+> screenshots 1,989 (20%), unknown 293, documents 240, food 161, scenery 110.
+> Visual clusters mostly collected same-meme/screenshot templates and burst shots;
+> 950/1,298 clusters were already in one source folder. Default product path is
+> dedup plus the virtual date view (`05` kept as reference for reuse).
 
 ## Objective
 Group and categorize deduplicated photos and videos using local CPU vision embeddings with zero cloud calls.

@@ -919,3 +919,19 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 67/67.
+
+---
+
+## 2026-12-25 — Date timeline default; semantic pipeline demoted (Batch 23)
+
+### Achieved
+- Product pivot after real-archive report analysis: default sorter is dedup + virtual date timeline. Phase 2 semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) kept as opt-in experimental commands, excluded from default `run` and Android target.
+- Schema v10: `files.taken_at TEXT`, `files.taken_src TEXT` (`exif`/`video`/`filename`/`none`); `Catalog::dated_media`; scan extracts dates in parallel and reuses cached dates by `taken_src`; scan report adds `dated`.
+- `src/dates.rs`: EXIF via `kamadak-exif` (`DateTimeOriginal` > `DateTimeDigitized` > `DateTime`), MP4/MOV `mvhd` creation time (1904 epoch -> UTC date), validated filename dates (compact/separated calendar dates, unambiguous MM-DD-YYYY, 10-digit epoch seconds, 13-digit epoch ms); mtime never used.
+- `src/timeline.rs` + `sift dates [--granularity month|year|week]`: virtual groups newest first, ISO-8601 week keys, undated last; writes `manifests/dates.json` and `<out>/dates/index.html` (lazy previews); no files moved.
+- `sift run <roots...>` now scan -> dedup plan -> month date view (no model/taxonomy/network); `run.json` reports scan/dedup/date counts. CLI help marks semantic commands experimental.
+- Docs updated: README, 01, 02, 03, 05, 07, 08, 10, roadmap, ACKNOWLEDGEMENTS (kamadak-exif).
+
+### Verification
+- Real archive copied catalog: scan 11,195 reused hashes + dates in 2.15 s; `sift dates` 0.40 s -> 11,174 dated (EXIF 10,106, video 1,053, filename 15), 21 undated, 85 month groups.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.

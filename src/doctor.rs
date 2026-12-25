@@ -127,7 +127,7 @@ pub fn diagnose(
     }
     if !installed {
         warnings.push(format!(
-            "model {model} not downloaded at {}; run `sift models fetch --model {model}`",
+            "optional semantic model {model} not downloaded at {}; run `sift models fetch --model {model}` only if you want experimental embed/cluster/classify",
             dir.display()
         ));
     }
@@ -138,6 +138,7 @@ pub fn diagnose(
         "dedup.apply.json",
         "clean.json",
         "review.json",
+        "dates.json",
         "embed.json",
         "cluster.json",
         "classify.json",
@@ -296,7 +297,7 @@ mod tests {
             &dir.join("models"),
         )
         .unwrap();
-        assert_eq!(report.catalog_schema, 9);
+        assert_eq!(report.catalog_schema, 10);
         assert!(report.roots.iter().any(|r| !r.available));
         assert!(report.warnings.iter().any(|w| w.contains("root offline")));
         assert!(report.warnings.iter().any(|w| w.contains("not downloaded")));

@@ -1,6 +1,7 @@
 # Roadmap to an Industry-Standard Release
 
-Status: v0.2.0, audited 2026-12-24; real-archive validated 2026-12-25.
+Status: v0.2.0 + Batch 23, audited 2026-12-24; real-archive validated 2026-12-25.
+Default sorter is now dedup + virtual date timeline; Phase 2 semantic pipeline is experimental and opt-in.
 
 This document maps the release-readiness table to the current codebase, records the
 critical defects found in the audit, and gives an ordered, doable plan. Each phase
@@ -16,7 +17,9 @@ has a gate: do not start the next one until the gate passes.
 | Actual cleanup: reversible move or recycle | Critical | Done (Batch 17) | `sift clean [--apply]` moves verified duplicate copies to OS trash/recycle (Freedesktop trash Linux, Recycle Bin Windows, `~/.Trash` macOS); journal intent + hash verify + crash rollback; `sift undo` restores. Space returns when OS trash is emptied. |
 | Installable builds with `ffmpeg` and `libheif` handled | Critical | Partial | Installers build the binary only. `ffmpeg`/`ffprobe` are hard runtime requirements; system `libheif` is optional. No dependency check at install or startup. |
 | Review UI with side-by-side previews | High | Done (Batch 19) | `sift review` static HTML page with side-by-side keeper/copy thumbnails, approve/reject, downloads `review.decisions.json`; `sift organize` skips approved copies. No server. Browser JS not automated; organize consumption unit-tested. |
-| One-command workflow with sane defaults | High | Done (Batch 18) | `sift run <roots>` runs scan, dedup plan, model check/guided `--fetch-model`, embed, cluster, classify with bundled starter taxonomy, organize dry-run summary; `--apply` writes `sorted/`. `manifests/run.json`; live default model fetched; full 11,195-file archive run completed to `Pictures/sift-archive` (Batch 22). |
+| One-command workflow with sane defaults | High | Done (Batches 18, 23) | Default `sift run <roots>` now runs scan, dedup plan, and month date view with no model/network (Batch 23). Historical semantic run (Batch 22) completed on 11,195 files. |
+| Virtual date sorter (`year\|month\|week`) | High | Done (Batch 23) | `sift dates` reads EXIF, MP4/MOV `mvhd` creation time, validated filename dates; writes `manifests/dates.json` + `dates/index.html`; no files moved. Real archive: 11,174/11,195 dated (10,106 EXIF, 1,053 video, 15 filename), 21 undated, 85 month groups; scan date extraction 2.1 s, view build 0.4 s. |
+| Phase 2 semantic grouping | Low (experimental) | Built, opt-in (Batch 22) | Real run showed collapsed categories (people 51%, memes 32%, screenshots 20%) and 32.5 min embed for pending media; clusters mostly templates/bursts. Kept as explicit commands, excluded from default run and Android. |
 | Scale benchmarks at 10k, 100k and 1M files | High | Partial (Batch 20) | Release-binary scan/dedup exact at 10k (2.6s/34MB/39MB) and 100k (19.6s/94MB/391MB); real 11k archive pipeline completed (peak RSS ~1.84 GB signatures, ~0.97 GB embed; after fsync batching cluster 6.6s); 1M generation+scan exceeded 600s timeout locally (projections only). Embed/cluster memory bounds implemented; `docs/10-benchmarks.md`. |
 | Video near-duplicate detection | High | Done (Batch 16) | `video` kind in `dedup plan` using cached 256px keyframe dHash + luma confirmation; eval: 2/2 re-encoded pairs caught, 0 FP on 5 negative videos; published in `docs/09-eval.md`. Synthetic test set and grayscale-only signature remain limits. |
 | Pilot with real users | High | Missing | No pilots yet. |
@@ -25,7 +28,7 @@ has a gate: do not start the next one until the gate passes.
 | CI on Linux, Windows and macOS | Medium | Partial (Batch 21) | Matrix covers Linux x86/arm64, macOS arm64, Windows (Intel macOS dropped: no `ort-sys` prebuilt runtime); functional scan/plan/apply/undo/audit/doctor smoke added for Unix + Windows; local Linux verified only; CI run not yet observed. |
 | Signed releases and versioned catalog migrations | Medium | Partial (Batch 21) | Release workflow computes `SHA256SUMS` and keylessly signs it with cosign/Sigstore (id-token); v1→v9 catalog migration test added. Signature workflow not yet run on a tag locally. |
 | Short user docs and a support channel | Medium | Done (Batch 21) | `sift doctor` support bundle (`<out>/doctor/`), GitHub issue template asking for bundle, README support/troubleshooting + signature verify command, installer dependency checks. |
-| Android app | Low | Missing | Deferred until desktop users repeat. |
+| Android app | Medium | Missing | Target is a helpful local sorter: dedup + date timeline using MediaStore `DATE_TAKEN`; no ONNX/models. Start after desktop date view is used. |
 | RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
 | Custom or optional larger models | Low | Partial | `--model` accepts any compatible model id. No dimension or compatibility checks. |
 
@@ -113,7 +116,8 @@ Gate: space is reclaimed; every removed file can be restored; originals untouche
 Goal: a non-developer can run it end to end.
 
 - `sift run <roots>`: one command, sane defaults, bundled starter taxonomy,
-  guided model fetch, dry-run summary, then apply.
+  guided model fetch, dry-run summary, then apply. (Superseded in Batch 23:
+  default run is scan + dedup + month date view; semantic steps are opt-in.)
 - Static HTML review page: side-by-side keeper and copy previews, approve or
   reject, writes a decisions file consumed by `organize`.
 - Audit export: CSV and HTML from manifests and the journal.

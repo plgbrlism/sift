@@ -84,11 +84,21 @@ default SigLIP2 model (~4.6 GB) is downloaded.
   S0 13.494s / 100 embedded / 0 failed. Default S2 for quality; S0 is available via
   `--model RuteNL/MobileCLIP2-S0-OpenCLIP-ONNX`.
 
+## Date View (2026-12-25, Batch 23)
+
+Real archive, copied catalog, debug binary, warm page cache:
+
+- `scan` (reused all 11,195 hashes, extracted dates): 2.15 s wall, 0.79 s user.
+- `dates` month view: 0.40 s wall; 11,195 files, 11,174 dated
+  (EXIF 10,106, MP4/MOV 1,053, filename 15), 21 undated, 85 groups.
+- No model, no ffmpeg, no file copies; HTML uses lazy source previews.
+
 ## Real Archive Run (2026-12-25)
 
 Archive: `/home/paul/Pictures/google-photos-backup` — 11,195 media
 (10,142 images, 1,053 videos, ~44 GB). Output: default
-`/home/paul/Pictures/sift-archive`, command `sift run <archive> --apply`,
+`/home/paul/Pictures/sift-archive`, historical command `sift run <archive> --apply`
+(pre-Batch 23; default run no longer embeds or organizes),
 release binary, MobileCLIP2-S2, default batch 8, 1024px image cap.
 
 - Scan/hash: ~50 s; image signatures: ~9 min (peak RSS observed ~1.84 GB);

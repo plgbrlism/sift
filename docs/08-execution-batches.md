@@ -190,3 +190,14 @@ and are done.
 - Real archive run (`sift run --apply`) completed on 11,195 media: 1,135 duplicate groups / 10 quarantine copies, 11,195 embedded (0 failed), 1,298 clusters, 11,195 classified (293 unknown), 11,185 organized hardlinks into `/home/paul/Pictures/sift-archive` (10,892 sorted + 293 unknown).
 - Efficiency fix: removed per-file parent-directory fsync from `place_no_replace`; apply/cluster/organize now fsync each touched parent directory once at command end. Cached cluster 618.8 s -> 6.6 s, organize skip 1,122.9 s -> 0.12 s.
 - Docs/worklog/benchmarks updated.
+
+## Batch 23 — Date Timeline Default, Semantic Demotion (done)
+
+- Product pivot: default sorter is dedup + virtual date view; Phase 2 semantic commands remain opt-in experimental.
+- Schema v10: `files.taken_at` (`YYYY-MM-DD`), `files.taken_src` (`exif`/`video`/`filename`/`none`); scan extracts dates (parallel, cached by `taken_src`) and reports `dated`.
+- Date extraction (`src/dates.rs`): kamadak-exif tags `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time (1904 epoch converted to UTC date); validated filename patterns (compact/separated calendar dates, MM-DD-YYYY when unambiguous, 10-digit epoch seconds, 13-digit epoch ms); mtime never used; undated falls back to `undated`.
+- `sift dates [--granularity month|year|week]` (`src/timeline.rs`): virtual groups newest first + undated last; ISO-8601 week keys; writes `manifests/dates.json` and `<out>/dates/index.html` (lazy source previews, video preload none); no files moved.
+- `sift run <roots...>` reduced to scan -> dedup plan -> month date view; removed model/taxonomy/fetch/apply flags from default run; `run.json` reports scan/dedup/date counts. Semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) marked experimental in CLI help; `sift clean`/`review`/`audit`/`undo` unchanged.
+- Real archive validation on copied catalog: date extraction 11,195 media in 2.1 s: 11,174 dated (10,106 EXIF, 1,053 video, 15 filename), 21 undated; `dates` build 0.4 s, 85 month groups.
+- Docs updated: README, `01`, `02`, `03`, `05`, `07`, `08`, `10`, roadmap, WORKLOG, `ACKNOWLEDGEMENTS.md` (kamadak-exif).
+- Tests: filename patterns, ISO week boundaries, Unix dates, MP4 mvhd creation time, file URL escaping, schema v1->v10 migration, run without model + date view, overlap rejection; 70/70 green, clippy clean.

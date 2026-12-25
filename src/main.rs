@@ -4,6 +4,7 @@ mod catalog;
 mod classify;
 mod clean;
 mod cluster;
+mod dates;
 mod dedup;
 mod doctor;
 mod embed;
@@ -19,6 +20,7 @@ mod run;
 mod scan;
 mod signature;
 mod taxonomy;
+mod timeline;
 mod trash;
 mod undo;
 mod video;
@@ -91,9 +93,15 @@ enum Command {
     },
     /// write a support diagnostics bundle and print environment/root/model checks
     Doctor {
-        /// model id to check (default SigLIP2 SO400M)
+        /// optional model id to check
         #[arg(long)]
         model: Option<String>,
+    },
+    /// build virtual date view (manifest + HTML); no files moved; default month
+    Dates {
+        /// group granularity
+        #[arg(long, value_enum, default_value_t = timeline::Granularity::Month)]
+        granularity: timeline::Granularity,
     },
     /// export audit report (CSV or HTML) from journal and manifests
     Audit {
@@ -104,22 +112,10 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// one-command workflow: scan, dedup plan, model check, embed, cluster, classify, organize
+    /// one-command workflow: scan, dedup plan, and month date view (no model)
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
-        /// taxonomy TOML; default uses bundled starter at <out>/taxonomy.toml
-        #[arg(long)]
-        taxonomy: Option<PathBuf>,
-        /// model id (default SigLIP2 SO400M)
-        #[arg(long)]
-        model: Option<String>,
-        /// download the model now if missing (~4.6 GB for default)
-        #[arg(long)]
-        fetch_model: bool,
-        /// write organized copies/hardlinks into sorted/ (default dry-run summary)
-        #[arg(long)]
-        apply: bool,
     },
     /// move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)
     Clean {
@@ -136,24 +132,24 @@ enum Command {
         #[arg(long)]
         set: PathBuf,
     },
-    /// model files management (network only on fetch)
+    /// experimental: local model files management (network only on fetch)
     Models {
         #[command(subcommand)]
         command: ModelsCommand,
     },
-    /// taxonomy config helpers
+    /// experimental: taxonomy config helpers
     Taxonomy {
         #[command(subcommand)]
         command: TaxonomyCommand,
     },
-    /// classify embedded media against a taxonomy using prompts/examples
+    /// experimental: classify embedded media against a taxonomy using prompts/examples
     Classify {
         #[arg(long)]
         taxonomy: PathBuf,
         #[arg(long)]
         model: Option<String>,
     },
-    /// copy/hardlink classified media into sorted/<category>/ and _review/unknown/
+    /// experimental: copy/hardlink classified media into sorted/<category>/ and _review/unknown/
     Organize {
         #[arg(long)]
         taxonomy: PathBuf,
@@ -165,7 +161,7 @@ enum Command {
     },
     /// remove files created by sift (journaled quarantine/organize/cluster copies)
     Undo,
-    /// build HNSW index and mutual-neighbor visual clusters
+    /// experimental: build HNSW index and mutual-neighbor visual clusters
     Cluster {
         #[arg(long)]
         model: Option<String>,
@@ -176,7 +172,7 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         k: usize,
     },
-    /// embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
+    /// experimental: embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
     Embed {
         #[arg(long)]
         model: Option<String>,
@@ -574,6 +570,24 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        Command::Dates { granularity } => {
+            let progress = Progress::new("dates", &out, cli.progress);
+            let report = timeline::build(&cat, &out, granularity, &progress)?;
+            progress.finish();
+            let env = Envelope::new("dates", report, Vec::new());
+            emit(cli.json, &env, |r| {
+                println!(
+                    "date view ({}) : {} files, {} dated, {} undated, {} groups -> {} / {}",
+                    r.granularity,
+                    r.total_files,
+                    r.dated,
+                    r.undated,
+                    r.groups.len(),
+                    r.manifest,
+                    r.html
+                );
+            })?;
+        }
         Command::Doctor { model } => {
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let report = doctor::diagnose(&cat, &catalog_path, &out, &model, &model_base)?;
@@ -635,26 +649,14 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
-        Command::Run {
-            roots,
-            taxonomy,
-            model,
-            fetch_model,
-            apply,
-        } => {
+        Command::Run { roots } => {
             fsutil::ensure_out_outside_roots(&out, &roots)?;
-            let model = model.unwrap_or_else(|| models::default_model.to_string());
             let progress = Progress::new("run", &out, cli.progress);
             let report = run::run(
                 &mut cat,
                 &run::RunOptions {
                     roots,
                     out: out.clone(),
-                    model,
-                    model_dir: model_base.clone(),
-                    taxonomy,
-                    fetch_model,
-                    apply,
                 },
                 &progress,
             )?;
@@ -662,37 +664,20 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("run", report, Vec::new());
             emit(cli.json, &env, |r| {
                 println!(
-                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), embedded {} ({} failed), {} clusters, classified {} ({} unknown), organize {} planned{}",
-                    r.applied,
+                    "run: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), date view {} files ({} dated, {} undated, {} groups)",
                     r.files_scanned,
                     r.images,
                     r.videos,
                     r.duplicate_groups,
                     r.duplicate_copies,
                     r.bytes_reclaimable,
-                    r.embedded,
-                    r.embed_failed,
-                    r.clusters,
-                    r.classified,
-                    r.unknown,
-                    r.organize_planned,
-                    if r.applied {
-                        format!(
-                            ", {} placed ({} copied, {} hardlinked)",
-                            r.organize_placed, r.organize_copied, r.organize_hardlinked
-                        )
-                    } else {
-                        " [dry-run; pass --apply to write sorted/]".to_string()
-                    }
-                );
-                if r.model_fetched {
-                    println!("  model {} downloaded into {}", r.model, r.model_dir);
-                }
-                println!(
-                    "  taxonomy {} (starter created: {})",
-                    r.taxonomy, r.taxonomy_created
+                    r.total_files,
+                    r.dated,
+                    r.undated,
+                    r.date_groups
                 );
                 println!("  manifest: {}/manifests/run.json", r.out);
+                println!("  date view: {}", r.dates_html);
             })?;
         }
         Command::Clean { plan, apply } => {

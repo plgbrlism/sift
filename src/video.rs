@@ -62,23 +62,35 @@ fn read_u64_be(data: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(data.get(..8)?.try_into().ok()?))
 }
 
-fn parse_mvhd_payload(payload: &[u8]) -> Option<f64> {
+struct MvhdInfo {
+    duration_secs: Option<f64>,
+    creation_secs: Option<u64>,
+}
+
+fn parse_mvhd_payload(payload: &[u8]) -> Option<MvhdInfo> {
     let version = *payload.first()?;
-    let (timescale, duration) = if version == 1 {
+    let (creation, timescale, duration) = if version == 1 {
         (
+            read_u64_be(payload.get(4..12)?)?,
             read_u32_be(payload.get(20..24)?)? as f64,
             read_u64_be(payload.get(24..32)?)? as f64,
         )
     } else {
         (
+            u64::from(read_u32_be(payload.get(4..8)?)?),
             read_u32_be(payload.get(12..16)?)? as f64,
             read_u32_be(payload.get(16..20)?)? as f64,
         )
     };
-    if timescale == 0.0 || duration == 0.0 {
-        return None;
-    }
-    Some(duration / timescale)
+    let duration_secs = if timescale != 0.0 && duration != 0.0 {
+        Some(duration / timescale)
+    } else {
+        None
+    };
+    Some(MvhdInfo {
+        duration_secs,
+        creation_secs: creation.checked_sub(2_082_844_800),
+    })
 }
 
 fn scan_boxes<R: Read + Seek>(
@@ -86,7 +98,7 @@ fn scan_boxes<R: Read + Seek>(
     mut pos: u64,
     end: u64,
     want_mvhd: bool,
-) -> Option<f64> {
+) -> Option<MvhdInfo> {
     while pos + 8 <= end {
         file.seek(SeekFrom::Start(pos)).ok()?;
         let mut hdr = [0u8; 8];
@@ -181,7 +193,15 @@ pub fn extract_dedup_frames(
 pub fn mp4_duration(path: &Path) -> Option<f64> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    scan_boxes(&mut file, 0, len, false)
+    scan_boxes(&mut file, 0, len, false)?.duration_secs
+}
+
+/// MP4/MOV `mvhd` creation time as Unix seconds, when present and plausible.
+pub fn mp4_creation_secs(path: &Path) -> Option<u64> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let info = scan_boxes(&mut file, 0, len, false)?;
+    info.creation_secs.filter(|&s| s > 0)
 }
 
 pub fn extract_frames(
@@ -270,13 +290,23 @@ mod tests {
         let mut f = std::io::Cursor::new(moov);
         let len = f.get_ref().len() as u64;
         let d = scan_boxes(&mut f, 0, len, false).unwrap();
-        assert!((d - 12.5).abs() < 1e-6);
+        assert!((d.duration_secs.unwrap() - 12.5).abs() < 1e-6);
 
         let mut p1 = vec![0u8; 32];
         p1[0] = 1;
         p1[20..24].copy_from_slice(&600u32.to_be_bytes());
         p1[24..32].copy_from_slice(&3000u64.to_be_bytes());
         let box1 = boxed(b"mvhd", &p1);
-        assert!((parse_mvhd_payload(&box1[8..]).unwrap() - 5.0).abs() < 1e-6);
+        let parsed = parse_mvhd_payload(&box1[8..]).unwrap();
+        assert!((parsed.duration_secs.unwrap() - 5.0).abs() < 1e-6);
+
+        let mut pc = vec![0u8; 32];
+        pc[0] = 0;
+        pc[4..8].copy_from_slice(&(1_700_000_000u32 + 2_082_844_800).to_be_bytes());
+        pc[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        pc[16..20].copy_from_slice(&1000u32.to_be_bytes());
+        let boxc = boxed(b"mvhd", &pc);
+        let parsed = parse_mvhd_payload(&boxc[8..]).unwrap();
+        assert_eq!(parsed.creation_secs, Some(1_700_000_000));
     }
 }

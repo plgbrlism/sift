@@ -19,4 +19,5 @@ sift builds on these open-source projects and reference implementations.
   `open-clip-inference-rs`, `vid-fp`, `hoshihash`, `rupphash`.
 - `open_clip_inference` — OpenCLIP ONNX inference, MobileCLIP2 models.
 - `usearch` — HNSW vector index.
+- `kamadak-exif` — pure-Rust EXIF parsing for capture dates (BSD-2-Clause).
 - `ffmpeg` / `ffprobe` — video keyframes.

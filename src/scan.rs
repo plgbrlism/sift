@@ -31,6 +31,7 @@ pub struct ScanReport {
     pub reused: usize,
     pub hardlinked: usize,
     pub unique_hashes: usize,
+    pub dated: usize,
 }
 
 struct Entry {
@@ -214,6 +215,49 @@ fn scan_impl(
         ..Default::default()
     };
 
+    let mut dates: Vec<(Option<String>, String)> = vec![(None, String::new()); entries.len()];
+    let mut need_dates = Vec::new();
+    let mut date_cached = vec![false; entries.len()];
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(c) = cached.get(&e.path)
+            && c.size == e.size
+            && c.mtime_ns == e.mtime_ns
+            && !c.taken_src.is_empty()
+        {
+            dates[i] = (c.taken_at.clone(), c.taken_src.clone());
+            date_cached[i] = true;
+        } else {
+            need_dates.push(i);
+        }
+    }
+    for (i, (date, _)) in dates.iter().enumerate() {
+        if date_cached[i] && date.is_some() {
+            report.dated += 1;
+        }
+    }
+    if !need_dates.is_empty() {
+        progress.set_phase("dates", need_dates.len() as u64, "files");
+        let extracted: Vec<(usize, (Option<String>, &'static str))> = need_dates
+            .par_iter()
+            .map(|&i| {
+                let e = &entries[i];
+                progress.inc(1);
+                (i, crate::dates::extract(Path::new(&e.path), e.kind))
+            })
+            .collect();
+        for (i, (date, src)) in extracted {
+            report.dated += usize::from(date.is_some());
+            dates[i] = (
+                date,
+                if src.is_empty() {
+                    "none".into()
+                } else {
+                    src.into()
+                },
+            );
+        }
+    }
+
     let mut identity_hashes: HashMap<String, String> = HashMap::new();
     let mut resolved: Vec<Option<String>> = vec![None; entries.len()];
     let mut to_hash: Vec<usize> = Vec::new();
@@ -310,6 +354,12 @@ fn scan_impl(
             Kind::Image => report.images += 1,
             Kind::Video => report.videos += 1,
         }
+        let (taken_at, taken_src) = &dates[i];
+        let src = if taken_src.is_empty() {
+            "none"
+        } else {
+            taken_src.as_str()
+        };
         if let Some(h) = &resolved[i] {
             new_files.push(NewFile {
                 path: &e.path,
@@ -319,10 +369,19 @@ fn scan_impl(
                 ext: &e.ext,
                 kind: e.kind,
                 identity: e.identity.as_deref(),
+                taken_at: taken_at.as_deref(),
+                taken_src: src,
             });
         } else {
             // record metadata even when hashing failed so status reflects it
-            cat.touch_file(&e.path, e.size, e.mtime_ns, e.identity.as_deref())?;
+            cat.touch_file(
+                &e.path,
+                e.size,
+                e.mtime_ns,
+                e.identity.as_deref(),
+                taken_at.as_deref(),
+                src,
+            )?;
         }
     }
     cat.upsert_files(&new_files)?;

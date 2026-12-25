@@ -6,7 +6,12 @@
 [Source archive roots]
       │
       ▼
-[scan] ──▶ catalog: files(path, size, mtime) + content hashes (blake3)
+[scan] ──▶ catalog: files(path, size, mtime, taken_at, taken_src) + content hashes (blake3)
+      │
+      ├──▶ [dates] ──▶ virtual year | month (default) | ISO week groups
+      │                  EXIF > MP4/MOV mvhd creation time > filename pattern
+      │                  output/manifests/dates.json + output/dates/index.html
+      │                  (no files moved, no model)
       │
       ▼
 [Phase 1: dedup plan/apply]
@@ -16,7 +21,7 @@
       ├──(duplicates)──▶ output/_quarantine/<kind>/<root-id>/<relpath>
       │                    + output/manifests/dedup.plan.json + journal.jsonl
       │
-  (unique media)
+  (experimental, opt-in)
       │
       ▼
 [Phase 2: keyframes + embeddings]
@@ -35,14 +40,14 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 ```
 
 ## One-Command Run
-`sift run <roots...>` chains scan -> dedup plan -> model check/fetch -> embed -> cluster -> classify with the bundled starter taxonomy -> organize dry-run summary, then organize `--apply` when passed. Manifests for each stage are written plus `manifests/run.json`; every stage resumes from the catalog. Missing model without `--fetch-model` fails with guidance before scanning.
+`sift run <roots...>` chains scan -> dedup plan -> month date view. It needs no model, taxonomy, or network. Writes `manifests/{scan,dedup.plan,dates,run}.json` and `<out>/dates/index.html`; every stage resumes from the catalog. `sift dates --granularity year|month|week` reruns only the virtual date view.
 
 ## Catalog
 - Single SQLite database (WAL mode), default `<out>/.sift/catalog.sqlite`, overridable with `--catalog`.
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
 - Embedding decode is memory-bounded (default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern disabled); clustering uses f16 vectors directly without cloning to f32. See `10-benchmarks.md`.
 - Tables:
-  - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, first_seen, last_seen
+  - `files`: path, hash, size, mtime_ns, ext, kind (image/video), identity, taken_at (`YYYY-MM-DD`), taken_src (`exif`/`video`/`filename`/`none`), first_seen, last_seen
   - `signatures`: hash, dhash (u64), width, height, luma (64x64 blob)
   - `embeddings`: model_id, hash, dim, dtype (`f16`), vector, created_at
   - `frame_embeddings`: model_id, hash, frame_idx, ts_ms, dim, dtype, vector (per video keyframe)
@@ -73,6 +78,7 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
     dedup.plan.json
     dedup.apply.json
     clean.json
+    dates.json
     embed.json
     cluster.json
     classify.json
@@ -80,9 +86,16 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
     review.json
     run.json
     journal.jsonl
+  dates/index.html                 # virtual date view (year/month/week, lazy previews)
   review/index.html, thumbs/       # static review page + preview thumbnails
   taxonomy.toml                    # optional copy of the taxonomy used
 ```
+
+## Date View
+- `sift dates [--granularity month|year|week]` groups catalog media by capture date; default month.
+- Extraction priority: EXIF `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time; validated filename patterns (compact/separated calendar dates, 10-digit epoch seconds, 13-digit epoch ms). `mtime` is never used; untrusted/missing dates go to `undated`.
+- Week keys are ISO-8601 (`YYYY-Www`, Monday start). Groups sort newest first; undated last.
+- Writes `manifests/dates.json` (granularity, counts, source breakdown, groups with items) and `<out>/dates/index.html` (self-contained page, `<img loading="lazy">` and `<video preload="none">` pointing at source `file://` URLs). No files are moved or copied.
 
 ## Safety Rules
 - No permanent deletion. Apply commands copy/hardlink; originals untouched.

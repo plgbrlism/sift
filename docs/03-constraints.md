@@ -22,8 +22,9 @@
 - Unsupported formats are recorded as errors in JSON, never silently skipped.
 
 ## Engineering Constraints
+- **Date-first default:** Default `run` and `dates` use no model, no network, and no ONNX runtime. They read metadata only and write a virtual view; Android will use MediaStore `DATE_TAKEN`.
 - **Zero network in normal runs:** Model download happens only through an explicit `sift models fetch` command. After that, no network requests.
-- **CPU-first inference:** Default model is `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (MobileCLIP2-S2, ~405 MB) via `open_clip_inference`; MobileCLIP2-S0 is the lighter/faster option, S3 the heavier option via `--model`.
+- **Experimental CPU-first inference:** Opt-in semantic commands default to `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (MobileCLIP2-S2, ~405 MB) via `open_clip_inference`; MobileCLIP2-S0 is lighter, S3 heavier via `--model`. Not part of the Android target.
 - **Bounded memory:** Target under 2 GB RSS for normal runs; never exhaust 16 GB. Embed decode is bounded (default `--batch-size 4`, 2 decode workers, decoded images capped at 1024px on the long side before batching, video frames at model size), ONNX Runtime memory pattern disabled, and clustering holds embeddings once in f16 without copying. Measure with `scripts/bench_scale.py`; results in `10-benchmarks.md`.
 - **Resumability:** Every long command resumes from the catalog. Re-running skips unchanged files by size + mtime and cached content hashes.
 - **Determinism:** Same inputs produce same JSON ordering (sorted by path or group key).
