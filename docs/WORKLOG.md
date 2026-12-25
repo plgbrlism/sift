@@ -1177,4 +1177,5 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Notes
 - Local stable toolchain updated to Rust 1.101.0 (same as CI stable) because `gpui-macros 0.3.0` uses `str::trim_prefix_suffix` stabilized there.
-- Root workspace `cargo test --locked` / clippy / release build now also compile `sift-gpui` on Linux (heavy first build); macOS/Windows compile only the stub.
+- Root workspace `cargo test --locked` / clippy / release build now also compile `sift-gpui` on Linux (heavy first build; release build 7m14s locally); macOS/Windows compile only the stub.
+- CI Linux build deps extended with `libwayland-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libvulkan-dev`, `libfontconfig1-dev`, `libfreetype-dev` for GPUI; fontconfig dev headers were required by `yeslogic-fontconfig-sys`.
