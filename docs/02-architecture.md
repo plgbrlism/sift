@@ -8,18 +8,18 @@
       ▼
 [scan] ──▶ catalog: files(path, size, mtime, taken_at, taken_src) + content hashes (blake3)
       │
-      ├──▶ [dates] ──▶ virtual year | month (default) | ISO week groups
+      ├──▶ [dates] ──▶ year | month (default) | ISO week folders on --apply
       │                  EXIF > MP4/MOV mvhd creation time > filename pattern
-      │                  output/manifests/dates.json + output/dates/index.html
-      │                  (no files moved, no model)
+      │                  <out>/<key>/<root-id>/<relpath> hardlinks/copies
+      │                  <data-dir>/manifests/dates.json (no model)
       │
       ▼
 [Phase 1: dedup plan/apply]
       │   exact (size -> 16 KiB prefix -> full blake3)
       │   resized / similar / creation (dHash + 64x64 luma signature)
       │
-      ├──(duplicates)──▶ output/_quarantine/<kind>/<root-id>/<relpath>
-      │                    + output/manifests/dedup.plan.json + journal.jsonl
+      ├──(duplicates)──▶ <out>/_quarantine/<kind>/<root-id>/<relpath>
+      │                    + <data-dir>/manifests/dedup.plan.json + journal.jsonl
       │
   (experimental, opt-in)
       │
@@ -32,18 +32,18 @@
       ▼
 catalog: embeddings (f16, 512-dim, L2 normalized)
       │
-      ├──▶ [usearch HNSW] ──▶ kNN graph ──▶ visual clusters ──▶ output/_review/clusters/
+      ├──▶ [usearch HNSW] ──▶ kNN graph ──▶ visual clusters ──▶ <out>/_review/clusters/
       │
-      └──▶ [taxonomy zero-shot] ──▶ output/sorted/<category>/
-           + output/_review/unknown/
-           + output/manifests/classify.json
+      └──▶ [taxonomy zero-shot] ──▶ <out>/sorted/<category>/
+           + <out>/_review/unknown/
+           + <data-dir>/manifests/classify.json
 ```
 
 ## One-Command Run
-`sift run <roots...>` chains scan -> dedup plan -> month date view. It needs no model, taxonomy, or network. Writes `manifests/{scan,dedup.plan,dates,run}.json` and `<out>/dates/index.html`; every stage resumes from the catalog. `sift dates --granularity year|month|week` reruns only the virtual date view.
+`sift run <roots...> [--apply]` chains scan -> dedup plan -> month date sort. It needs no model, taxonomy, or network. Default is dry-run; `--apply` hardlinks/copies into `<out>/<YYYY-MM>/<root-id>/<relpath>`. Writes `<data-dir>/manifests/{scan,dedup.plan,dates,run}.json`; every stage resumes from the catalog. `sift dates --granularity year|month|week [--apply]` reruns only the date sort.
 
 ## Catalog
-- Single SQLite database (WAL mode), default `<out>/.sift/catalog.sqlite`, overridable with `--catalog`.
+- Single SQLite database (WAL mode), default `<data-dir>/catalog.sqlite`, overridable with `--catalog`.
 - Keyed by `blake3` content hash so renamed or moved files keep cached analysis.
 - Embedding decode is memory-bounded (default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern disabled); clustering uses f16 vectors directly without cloning to f32. See `10-benchmarks.md`.
 - Tables:
@@ -59,43 +59,40 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 - All writes are transactional per batch. Every long command checkpoints and resumes from the catalog.
 
 ## Output Layout
-Default output: platform pictures directory + `sift-archive` (for example `~/Pictures/sift-archive`), overridable with `--out`/`SIFT_OUT`. Models default to platform cache `sift/models` (`--model-dir`/`SIFT_MODEL_DIR`); legacy `<out>/.sift/models` stays supported.
+Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) holds media only. State lives in the platform data dir (`~/.local/share/sift` on Linux, `~/Library/Application Support/sift` on macOS, `%APPDATA%\sift` on Windows; `--data-dir`/`SIFT_DATA_DIR`). Cache lives in the platform cache dir (`~/.cache/sift` on Linux, `~/Library/Caches/sift` on macOS; `--cache-dir`/`SIFT_CACHE_DIR`).
 
 ```text
-<out>/
-  .sift/
-    catalog.sqlite
-    progress.json                  # live state while a command runs; removed on exit
-    frames/, hnsw-*.usearch
-  sorted/<category>/...            # classified, unique media (copy/hardlink)
+<out>/                             # media root only
+  2024-01/<root-id>/<relpath>      # date-sorted hardlinks/copies (month default)
+  undated/<root-id>/<relpath>
+  sorted/<category>/...            # experimental classified media
   _review/
     unknown/...                    # low-confidence or unmatched
     clusters/<cluster-id>/...      # visually similar group, review only
   _quarantine/
     <kind>/<root-id>/<relpath>     # duplicates, mirrored relative paths
+
+<data-dir>/
+  catalog.sqlite
+  progress.json                    # live state while a command runs; removed on exit
   manifests/
-    scan.json
-    dedup.plan.json
-    dedup.apply.json
-    clean.json
-    dates.json
-    embed.json
-    cluster.json
-    classify.json
-    organize.json
-    review.json
-    run.json
-    journal.jsonl
-  dates/index.html                 # virtual date view (year/month/week, lazy previews)
+    scan.json, dedup.plan.json, dedup.apply.json, clean.json, dates.json,
+    embed.json, cluster.json, classify.json, organize.json, review.json,
+    run.json, eval.json, audit.csv|html, journal.jsonl
   review/index.html, thumbs/       # static review page + preview thumbnails
+  doctor/report.json, summary.txt
   taxonomy.toml                    # optional copy of the taxonomy used
+
+<cache-dir>/
+  frames/, hnsw-*.usearch, models/
 ```
 
-## Date View
-- `sift dates [--granularity month|year|week]` groups catalog media by capture date; default month.
+## Date Sorter
+- `sift dates [--granularity month|year|week] [--apply]` groups catalog media by capture date; default month, dry-run unless `--apply`.
 - Extraction priority: EXIF `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time; validated filename patterns (compact/separated calendar dates, 10-digit epoch seconds, 13-digit epoch ms). `mtime` is never used; untrusted/missing dates go to `undated`.
 - Week keys are ISO-8601 (`YYYY-Www`, Monday start). Groups sort newest first; undated last.
-- Writes `manifests/dates.json` (granularity, counts, source breakdown, groups with items) and `<out>/dates/index.html` (self-contained page, `<img loading="lazy">` and `<video preload="none">` pointing at source `file://` URLs). No files are moved or copied.
+- Destination: `<out>/<key>/<root-id>/<relative-path>`, where key is `YYYY`, `YYYY-MM`, `YYYY-Www`, or `undated`. Removable dedup copies from `dedup.plan.json` are skipped (`skipped_dedup`).
+- Hardlink first with copy fallback, never overwrites, idempotent skip existing, journaled as `dates:<key>`; `sift undo` removes created links. Dry-run only writes `<data-dir>/manifests/dates.json`.
 
 ## Safety Rules
 - No permanent deletion. Apply commands copy/hardlink; originals untouched.
@@ -124,12 +121,12 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 
 | Path | Writer | Guarantee |
 |---|---|---|
-| `<out>/_quarantine/...`, `sorted/...`, `_review/...` | `fsutil::place_no_replace` via dedup apply / cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; parent fsync; existing destination never overwritten; orphan temp cleaned by reconciler |
+| `<out>/_quarantine/...`, `<out>/<date-key>/...`, `sorted/...`, `_review/...` | `fsutil::place_no_replace` via dedup apply / dates / cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; parent fsync; existing destination never overwritten; orphan temp cleaned by reconciler |
 | `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
-| `<out>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
-| `<out>/manifests/journal.jsonl` | `apply::journal_finish` | Audit line appended after committed journal status; SQLite journal is the source of truth |
-| `<out>/.sift/progress.json` | `progress::write_state` | Best-effort atomic temp + rename; throttle; removed on exit; stale file signals crash |
-| `<out>/.sift/frames/...` | `video::extract_frames` | Regenerable cache; ffmpeg writes hidden `.sift-tmp-<pid>.jpg`, fsync, rename; failure removes temp |
+| `<data-dir>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
+| `<data-dir>/manifests/journal.jsonl` | `apply::journal_finish` | Audit line appended after committed journal status; SQLite journal is the source of truth |
+| `<data-dir>/progress.json` | `progress::write_state` | Best-effort atomic temp + rename; throttle; removed on exit; stale file signals crash |
+| `<cache-dir>/frames/...` | `video::extract_frames` | Regenerable cache; ffmpeg writes hidden `.sift-tmp-<pid>.jpg`, fsync, rename; failure removes temp |
 | Model cache `<model-dir>/...` | `models::fetch` | Regenerable cache; temp + rename; verified model dir |
 | User taxonomy file | `taxonomy::init` | Writes only with `--force` when the file exists |
 | File removal | `undo` | Canonical path inside `--out`, not the source, content hash matches journal, intent journal row before unlink, empty parent dirs pruned only inside `--out` |
@@ -137,9 +134,9 @@ Default output: platform pictures directory + `sift-archive` (for example `~/Pic
 | Trash restore (`undo`) | `undo` + `trash` | Original path must be free (existing matching file treated as already restored); trashed hash re-verified before move; restore uses no-replace move; hash verified after restore; clean entry marked `restored`. macOS stores a hidden sidecar recording the original path for exact rollback |
 
 ## Review and Audit
-- `sift review` reads `manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<out>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/`. Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<out>/manifests/review.decisions.json`.
+- `sift review` reads `<data-dir>/manifests/dedup.plan.json`, renders review-only groups (`similar`) into a self-contained `<data-dir>/review/index.html` (embedded CSS/JS, no server/network) with 360px JPEG thumbnails under `review/thumbs/`. Approve/reject state lives in browser localStorage; the page downloads `review.decisions.json` for the user to save at `<data-dir>/manifests/review.decisions.json`.
 - `sift organize` validates approved decisions against the current plan (group id = blake3 of kind + keeper + copies) and adds approved copies to its skip set.
-- `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, clean/undo) and summarizes other manifests.
+- `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, date bucket, clean/undo) and summarizes other manifests.
 
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from upstream references (see `06-references.md`).

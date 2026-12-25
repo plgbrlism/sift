@@ -151,7 +151,7 @@ pub(crate) fn journal_start_clean(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn journal_finish(
     cat: &mut Catalog,
-    out: &Path,
+    state: &Path,
     id: i64,
     op_id: &str,
     op: &str,
@@ -162,14 +162,14 @@ pub(crate) fn journal_finish(
     status: &str,
 ) -> Result<()> {
     cat.set_journal_status(id, status)?;
-    append_journal_line(out, op_id, op, kind, src, dst, hash, "", status)
+    append_journal_line(state, op_id, op, kind, src, dst, hash, "", status)
 }
 
 /// Finish a clean journal entry, recording the trash location/meta atomically with status.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn journal_finish_clean(
     cat: &mut Catalog,
-    out: &Path,
+    state: &Path,
     id: i64,
     op_id: &str,
     op: &str,
@@ -181,12 +181,12 @@ pub(crate) fn journal_finish_clean(
     status: &str,
 ) -> Result<()> {
     cat.update_journal(id, Some(dst), Some(meta), status)?;
-    append_journal_line(out, op_id, op, kind, src, dst, hash, meta, status)
+    append_journal_line(state, op_id, op, kind, src, dst, hash, meta, status)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn append_journal_line(
-    out: &Path,
+    state: &Path,
     op_id: &str,
     op: &str,
     kind: &str,
@@ -196,7 +196,7 @@ fn append_journal_line(
     meta: &str,
     status: &str,
 ) -> Result<()> {
-    let journal_path = out.join("manifests").join("journal.jsonl");
+    let journal_path = state.join("manifests").join("journal.jsonl");
     append_jsonl(
         &journal_path,
         &JournalLine {
@@ -306,10 +306,11 @@ pub fn apply(
     cat: &mut Catalog,
     plan: &Plan,
     out: &Path,
+    state: &Path,
     progress: &Progress,
 ) -> Result<ApplyReport> {
     let roots = cat.roots()?;
-    let manifest_dir = out.join("manifests");
+    let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
 
     let total: u64 = plan
@@ -430,7 +431,7 @@ pub fn apply(
                     report.bytes += copy.size;
                     if let Err(e) = journal_finish(
                         cat,
-                        out,
+                        state,
                         jid,
                         &op_id,
                         &op,
@@ -457,7 +458,7 @@ pub fn apply(
                 Err(e) => {
                     let _ = journal_finish(
                         cat,
-                        out,
+                        state,
                         jid,
                         &op_id,
                         &op,
@@ -541,7 +542,7 @@ mod tests {
         let copy_path = plan.groups[0].copies[0].path.clone();
 
         let pg2 = crate::progress::Progress::noop();
-        let r1 = apply(&mut cat, &plan, &out, &pg2).unwrap();
+        let r1 = apply(&mut cat, &plan, &out, &out, &pg2).unwrap();
         assert_eq!(r1.placed, 1);
         assert_eq!(r1.errors.len(), 0);
         assert!(Path::new(&copy_path).exists(), "original remains");
@@ -557,7 +558,7 @@ mod tests {
         assert_eq!(journal_line["src"], copy_path.as_str());
         assert!(out.join("manifests").join("dedup.apply.json").exists());
 
-        let r2 = apply(&mut cat, &plan, &out, &pg2).unwrap();
+        let r2 = apply(&mut cat, &plan, &out, &out, &pg2).unwrap();
         assert_eq!(r2.placed, 0);
         assert_eq!(r2.skipped, 1);
         assert_eq!(r2.errors.len(), 0);
@@ -566,7 +567,7 @@ mod tests {
         // conflicting existing destination is reported, not overwritten
         fs::remove_file(&placed.dst).unwrap();
         fs::write(&placed.dst, b"different").unwrap();
-        let r3 = apply(&mut cat, &plan, &out, &pg2).unwrap();
+        let r3 = apply(&mut cat, &plan, &out, &out, &pg2).unwrap();
         assert_eq!(r3.conflicts, 1);
         assert_eq!(r3.placed, 0);
         assert_eq!(fs::read(&placed.dst).unwrap(), b"different");
@@ -589,7 +590,7 @@ mod tests {
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
-        let r = apply(&mut cat, &plan, &out, &pg).unwrap();
+        let r = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
         assert_eq!(r.placed, 1);
         let entries = cat.journal_entries().unwrap();
         assert_eq!(entries.len(), 1);
@@ -617,7 +618,7 @@ mod tests {
         let pg = crate::progress::Progress::noop();
         scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
         let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
-        let r = apply(&mut cat, &plan, &out, &pg).unwrap();
+        let r = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
         let dst = r.items[0].dst.clone();
         let hash = blake3::hash(b"same-bytes").to_hex().to_string();
 
@@ -724,7 +725,14 @@ mod tests {
             }],
             ..Default::default()
         };
-        let r = apply(&mut cat, &plan, &out, &crate::progress::Progress::noop()).unwrap();
+        let r = apply(
+            &mut cat,
+            &plan,
+            &out,
+            &out,
+            &crate::progress::Progress::noop(),
+        )
+        .unwrap();
         assert_eq!(r.groups, 0);
         assert_eq!(r.placed, 0);
         assert!(!out.join("_quarantine").exists());

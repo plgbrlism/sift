@@ -1,10 +1,14 @@
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::apply::{journal_finish, journal_start, locate, place};
 use crate::catalog::Catalog;
 use crate::dates;
+use crate::dedup::Plan;
 use crate::fsutil;
 use crate::progress::Progress;
 
@@ -26,6 +30,13 @@ impl Granularity {
 }
 
 #[derive(Debug, Serialize)]
+pub struct TimelineError {
+    pub path: String,
+    pub stage: String,
+    pub error: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct TimelineItem {
     pub hash: String,
     pub path: String,
@@ -33,6 +44,9 @@ pub struct TimelineItem {
     pub size: i64,
     pub taken_at: Option<String>,
     pub taken_src: String,
+    pub dst: String,
+    pub action: String,
+    pub status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,157 +60,59 @@ pub struct TimelineGroup {
 #[derive(Debug, Serialize)]
 pub struct TimelineReport {
     pub granularity: String,
+    pub applied: bool,
     pub total_files: usize,
     pub dated: usize,
     pub undated: usize,
     pub sources: BTreeMap<String, usize>,
+    pub placed: usize,
+    pub copied: usize,
+    pub hardlinked: usize,
+    pub skipped: usize,
+    pub skipped_dedup: usize,
     pub groups: Vec<TimelineGroup>,
-    pub html: String,
+    pub errors: Vec<TimelineError>,
     pub manifest: String,
     pub elapsed_ms: u128,
 }
 
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn file_url(path: &str) -> String {
-    let p = path.replace('\\', "/");
-    let mut out = if p.starts_with('/') {
-        "file://".to_string()
-    } else {
-        "file:///".to_string()
-    };
-    for b in p.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-fn render_html(report: &TimelineReport) -> String {
-    let mut nav = String::new();
-    let mut body = String::new();
-    for (i, group) in report.groups.iter().enumerate() {
-        let id = format!("g{i}");
-        nav.push_str(&format!(
-            "<a href=\"#{id}\" class=\"chip\">{} <span>{}</span></a>",
-            esc(&group.key),
-            group.count
-        ));
-        let open = if i == 0 { " open" } else { "" };
-        body.push_str(&format!(
-            "<details id=\"{id}\"{open}><summary><b>{}</b> <span class=\"muted\">{} files</span></summary><div class=\"grid\">",
-            esc(&group.key),
-            group.count
-        ));
-        for item in &group.items {
-            let url = file_url(&item.path);
-            let name = item.path.rsplit(['/', '\\']).next().unwrap_or(&item.path);
-            let title = esc(&item.path);
-            if item.kind == "video" {
-                body.push_str(&format!(
-                    "<a class=\"tile video\" href=\"{url}\" title=\"{title}\"><video preload=\"none\" muted src=\"{url}\"></video><span>{}</span></a>",
-                    esc(name)
-                ));
-            } else {
-                body.push_str(&format!(
-                    "<a class=\"tile\" href=\"{url}\" title=\"{title}\"><img loading=\"lazy\" src=\"{url}\" alt=\"{}\"><span>{}</span></a>",
-                    esc(name),
-                    esc(name)
-                ));
-            }
-        }
-        body.push_str("</div></details>");
-    }
-    let sources = report
-        .sources
-        .iter()
-        .map(|(k, v)| format!("{}: {v}", esc(k)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sift date view</title>
-<style>
-  :root {{ color-scheme: light dark; }}
-  body {{ font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #f4f5f7; color: #1d2330; }}
-  header {{ position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid #d8dde6; padding: 12px 20px; }}
-  h1 {{ font-size: 18px; margin: 0 0 6px; }}
-  .muted {{ color: #5a6475; font-size: 12px; }}
-  nav {{ display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 2px; }}
-  .chip {{ white-space: nowrap; text-decoration: none; color: inherit; background: #e7ecf3; border-radius: 999px; padding: 3px 10px; font-size: 12px; }}
-  .chip span {{ color: #5a6475; }}
-  main {{ max-width: 1400px; margin: 0 auto; padding: 14px 20px 60px; }}
-  details {{ background: #fff; border: 1px solid #d8dde6; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }}
-  summary {{ cursor: pointer; }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 10px; }}
-  .tile {{ display: block; background: #eef1f5; border-radius: 8px; overflow: hidden; text-decoration: none; color: inherit; }}
-  .tile img, .tile video {{ width: 100%; height: 130px; object-fit: cover; display: block; background: #e3e7ee; }}
-  .tile span {{ display: block; font-size: 10px; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-</style>
-</head>
-<body>
-<header>
-  <h1>sift date view — {granularity}</h1>
-  <div class="muted">{total} files: {dated} dated, {undated} undated. Sources: {sources}. Virtual view; no files moved.</div>
-  <nav>{nav}</nav>
-</header>
-<main>{body}</main>
-</body>
-</html>
-"#,
-        granularity = report.granularity,
-        total = report.total_files,
-        dated = report.dated,
-        undated = report.undated,
-        sources = sources,
-        nav = nav,
-        body = body,
-    )
-}
-
 pub fn build(
-    cat: &Catalog,
-    out: &std::path::Path,
+    cat: &mut Catalog,
+    out: &Path,
+    state: &Path,
     granularity: Granularity,
+    apply: bool,
     progress: &Progress,
 ) -> Result<TimelineReport> {
     let start = Instant::now();
+    let plan_opt: Option<Plan> =
+        match fs::read_to_string(state.join("manifests").join("dedup.plan.json")) {
+            Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
+            Err(_) => None,
+        };
+    let dedup_copies: HashSet<String> = match &plan_opt {
+        Some(plan) => plan
+            .groups
+            .iter()
+            .filter(|g| !g.review_only)
+            .flat_map(|g| g.copies.iter().map(|c| c.path.clone()))
+            .collect(),
+        None => HashSet::new(),
+    };
+    let roots = cat.roots()?;
     let files = cat.dated_media()?;
     progress.set_phase("group", files.len() as u64, "files");
     let mut dated = 0usize;
     let mut undated = 0usize;
+    let mut skipped_dedup = 0usize;
     let mut sources: BTreeMap<String, usize> = BTreeMap::new();
     let mut buckets: BTreeMap<String, Vec<TimelineItem>> = BTreeMap::new();
     for file in files {
         progress.inc(1);
-        let item = TimelineItem {
-            hash: file.hash,
-            path: file.path,
-            kind: file.kind,
-            size: file.size,
-            taken_at: file.taken_at.clone(),
-            taken_src: file.taken_src.clone(),
-        };
+        if dedup_copies.contains(&file.path) {
+            skipped_dedup += 1;
+            continue;
+        }
         let date = file
             .taken_at
             .as_deref()
@@ -218,7 +134,17 @@ pub fn build(
                 "undated".to_string()
             }
         };
-        buckets.entry(key).or_default().push(item);
+        buckets.entry(key).or_default().push(TimelineItem {
+            hash: file.hash,
+            path: file.path,
+            kind: file.kind,
+            size: file.size,
+            taken_at: file.taken_at,
+            taken_src: file.taken_src,
+            dst: String::new(),
+            action: String::new(),
+            status: String::new(),
+        });
     }
 
     let mut groups: Vec<TimelineGroup> = Vec::new();
@@ -252,41 +178,133 @@ pub fn build(
         });
     }
 
-    let html_path = out.join("dates").join("index.html");
-    let manifest_path = out.join("manifests").join("dates.json");
+    let total_files = dated + undated;
+    progress.set_phase(
+        if apply { "dates" } else { "plan" },
+        total_files as u64,
+        "files",
+    );
     let mut report = TimelineReport {
         granularity: granularity.as_str().into(),
-        total_files: dated + undated,
+        applied: apply,
+        total_files,
         dated,
         undated,
         sources,
-        groups,
-        html: html_path.to_string_lossy().into_owned(),
-        manifest: manifest_path.to_string_lossy().into_owned(),
+        placed: 0,
+        copied: 0,
+        hardlinked: 0,
+        skipped: 0,
+        skipped_dedup,
+        groups: Vec::new(),
+        errors: Vec::new(),
+        manifest: state
+            .join("manifests")
+            .join("dates.json")
+            .to_string_lossy()
+            .into_owned(),
         elapsed_ms: 0,
     };
-    progress.set_phase("html", 1, "file");
-    let html = render_html(&report);
-    fsutil::atomic_write(&html_path, html.as_bytes())?;
-    progress.inc(1);
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
+    for mut group in groups {
+        let key = group.key.clone();
+        let mut kept = Vec::with_capacity(group.items.len());
+        for mut item in group.items {
+            progress.inc(1);
+            let src = Path::new(&item.path);
+            let Some((root_id, rel)) = locate(&roots, &item.path) else {
+                report.errors.push(TimelineError {
+                    path: item.path.clone(),
+                    stage: "root".into(),
+                    error: "no scan root matches this path".into(),
+                });
+                continue;
+            };
+            let dst = out.join(&key).join(root_id).join(&rel);
+            item.dst = dst.to_string_lossy().into_owned();
+            if !src.exists() {
+                report.errors.push(TimelineError {
+                    path: item.path.clone(),
+                    stage: "missing".into(),
+                    error: "source file not found".into(),
+                });
+                continue;
+            }
+            if dst.exists() {
+                report.skipped += 1;
+                item.action = "skipped".into();
+                item.status = "skipped_exists".into();
+                kept.push(item);
+                continue;
+            }
+            if !apply {
+                item.action = "planned".into();
+                item.status = "planned".into();
+                kept.push(item);
+                continue;
+            }
+            let op = format!("dates:{key}");
+            let (jid, op_id) = match journal_start(cat, &op, &item.path, &item.dst, &item.hash) {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(TimelineError {
+                        path: item.path.clone(),
+                        stage: "journal_intent".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
+            match place(src, &dst) {
+                Ok(action) => {
+                    if let Some(parent) = dst.parent() {
+                        synced_dirs.insert(parent.to_path_buf());
+                    }
+                    if action == "hardlinked" {
+                        report.hardlinked += 1;
+                    } else {
+                        report.copied += 1;
+                    }
+                    report.placed += 1;
+                    if let Err(e) = journal_finish(
+                        cat, state, jid, &op_id, &op, &key, &item.path, &item.dst, &item.hash, "ok",
+                    ) {
+                        report.errors.push(TimelineError {
+                            path: item.path.clone(),
+                            stage: "journal_finish".into(),
+                            error: format!("{e:#}"),
+                        });
+                    }
+                    item.action = action.into();
+                    item.status = "placed".into();
+                    kept.push(item);
+                }
+                Err(e) => {
+                    let _ = journal_finish(
+                        cat, state, jid, &op_id, &op, &key, &item.path, &item.dst, &item.hash,
+                        "failed",
+                    );
+                    report.errors.push(TimelineError {
+                        path: item.path.clone(),
+                        stage: "place".into(),
+                        error: format!("{e:#}"),
+                    });
+                }
+            }
+        }
+        group.count = kept.len();
+        group.bytes = kept.iter().map(|i| i.size).sum();
+        group.items = kept;
+        if !group.items.is_empty() {
+            report.groups.push(group);
+        }
+    }
+    fsutil::sync_dirs(&synced_dirs)?;
     report.elapsed_ms = start.elapsed().as_millis();
+    let manifest = state.join("manifests").join("dates.json");
     fsutil::atomic_write(
-        &manifest_path,
+        &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn file_urls_escape_spaces_and_backslashes() {
-        assert_eq!(
-            file_url("/home/a b/x#1.jpg"),
-            "file:///home/a%20b/x%231.jpg"
-        );
-        assert_eq!(file_url("C:\\Pics\\a.jpg"), "file:///C:/Pics/a.jpg");
-    }
 }

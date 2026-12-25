@@ -6,7 +6,7 @@
 > screenshots 1,989 (20%), unknown 293, documents 240, food 161, scenery 110.
 > Visual clusters mostly collected same-meme/screenshot templates and burst shots;
 > 950/1,298 clusters were already in one source folder. Default product path is
-> dedup plus the virtual date view (`05` kept as reference for reuse).
+> dedup plus the dated-folder sorter (`05` kept as reference for reuse).
 
 ## Objective
 Group and categorize deduplicated photos and videos using local CPU vision embeddings with zero cloud calls.
@@ -16,13 +16,13 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 - Positions: videos under 3 seconds -> 1 frame at 50%; otherwise 3 frames at 20%, 50%, 80%.
 - Extract via `ffmpeg`, one frame per position, using the model's input size (`vision_cfg.image_size`, 256 for MobileCLIP2-S2) with shortest-side scale + center crop to match `open_clip_inference` preprocessing:
   `scale=S:S:force_original_aspect_ratio=increase,crop=S:S`.
-- Cache frames on disk by video content hash: `<out>/.sift/frames/<hash>/<idx>-<size>.jpg`; reused on rerun/re-embed.
+- Cache frames on disk by video content hash: `<cache-dir>/frames/<hash>/<idx>-<size>.jpg`; reused on rerun/re-embed.
 - Missing ffmpeg/ffprobe, corrupt video, or zero duration -> recorded in `embed.errors` (stage `video`), other media continue.
 - Use frames for both embeddings and optional review thumbnails.
 
 ## 2. Local Embeddings
 - Implementation: `open_clip_inference` 0.5 (`ort` ONNX Runtime), `VisionEmbedder` + `TextEmbedder`.
-- Default model: `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (MobileCLIP2-S2, ~405 MB; fast CPU model). Optional: S0 (smaller/faster), S3 (larger/slower) via `--model`. Model dir is the platform cache `sift/models/<model-id>` by default, overridable with `--model-dir` (legacy `<out>/.sift/models` fallback).
+- Default model: `RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX` (MobileCLIP2-S2, ~405 MB; fast CPU model). Optional: S0 (smaller/faster), S3 (larger/slower) via `--model`. Model dir is the platform cache `sift/models/<model-id>` by default, overridable with `--model-dir` (legacy model-dir fallback).
 - Embedding memory bounds (Batch 20): default `--batch-size 4` (was 8), decode pool 2 workers, `bound_image` downscales decoded images to <=1024px longest side (still well above model input); ORT built with `with_memory_pattern(false)`; cluster loads catalog f16 vectors directly and computes dot products without a second f32 copy.
 - Benchmark on target laptop (i5-8250U, 100 images, batch 8; historical pre-Batch-20 numbers):
   - S2: 24.1 s (0.24 s/image), 405 MB model dir.
@@ -42,7 +42,7 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 ## 4. Similarity Indexing
 - `usearch` 2.26 HNSW (cosine metric, F16 quantization, connectivity 16), built from cached f16 embeddings (`embeddings` table).
 - Target ~34k vectors x 512 dims x 2 bytes ≈ 35 MB of vector data; HNSW index stays well under 16 GB.
-- Index saved to `<out>/.sift/hnsw-<sanitized-model-id>.usearch` for inspection/reuse; rebuilt from catalog each `cluster` run for now.
+- Index saved to `<cache-dir>/hnsw-<sanitized-model-id>.usearch` for inspection/reuse; rebuilt from catalog each `cluster` run for now.
 - Supports kNN lookup for clustering and category prototype matching.
 
 ## 5. Visual Clustering
@@ -92,16 +92,16 @@ Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`
   - If `manifests/dedup.plan.json` exists, removable dedup copies (`exact`/`creation`/`resized`) are skipped (`skipped_dedup`) so only unique media is sorted.
   - Every placed file is journaled (`organize:<category>`) in catalog `journal` and `manifests/journal.jsonl`.
   - Manifest `manifests/organize.json` includes `applied`, counts, `skipped_dedup`, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`), errors.
-- `sift undo` removes only files sift created (journaled `quarantine:*`, `organize:*`, `cluster:*` entries), verifying each path is inside `--out` and not the original source; removes empty parent dirs; appends `undo` journal entries. Originals are never touched.
-- `embed`, `cluster`, `classify`, `organize`, `scan` write their manifests under `<out>/manifests/`.
+- `sift undo` removes only files sift created (journaled `quarantine:*`, `dates:*`, `organize:*`, `cluster:*` entries), verifying each path is inside `--out` and not the original source; removes empty parent dirs; appends `undo` journal entries. Originals are never touched.
+- `embed`, `cluster`, `classify`, `organize`, `scan` write their manifests under `<data-dir>/manifests/`.
 
 ## CLI Sketch
 ```bash
-sift --out <out> models fetch
-sift --out <out> embed --json
-sift --out <out> cluster --json
-sift --out <out> classify --taxonomy taxonomy.toml --json
-sift --out <out> organize --json
+sift models fetch
+sift embed --json
+sift cluster --json
+sift classify --taxonomy taxonomy.toml --json
+sift --out ~/Pictures/sift-sorted organize --json
 ```
 
 ## Open Items

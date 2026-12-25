@@ -948,3 +948,17 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - Real archive catalog copy: files 11,195, embeddings 11,195, journal 17,785 preserved after scan + dates; `user_version` left untouched (9 before and after); 11,174 dated / 21 undated / 85 month groups.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — Hardlink date sort; split media/data/cache dirs (Batch 24)
+
+### Achieved
+- Split paths: `--out` media only (default `Pictures/sift-sorted`); state in platform data dir (`catalog.sqlite`, `progress.json`, `manifests/`, `review/`, `doctor/`); frames/HNSW/models in platform cache dir. Added `--data-dir`/`SIFT_DATA_DIR`, `--cache-dir`/`SIFT_CACHE_DIR`.
+- Replaced virtual date HTML with `sift dates [--granularity ...] [--apply]`: dry-run plan, apply hardlinks into `<out>/<key>/<root-id>/<rel>` with `dates:<key>` journal + undo; skips dedup copies; removed date index.html. `sift run --apply` does month sort.
+- Updated modules/tests to pass state dir separately from media out; review/audit/doctor/eval moved to data dir.
+- Docs updated: README, 01, 02, 03, 04, 05, 07, 08, 09, 10, roadmap.
+
+### Verification
+- Real archive copied catalog: `dates --apply` 11,195 hardlinks (0 copies, 0 skipped, 0 errors) in 85 month folders; output dir has only date folders; state dir has catalog + manifests/journal.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.

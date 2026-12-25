@@ -71,8 +71,8 @@ fn rss_bytes() -> Option<u64> {
     None
 }
 
-fn progress_path(out: &Path) -> PathBuf {
-    out.join(".sift").join("progress.json")
+fn progress_path(state: &Path) -> PathBuf {
+    state.join("progress.json")
 }
 
 fn unix_secs() -> u64 {
@@ -117,7 +117,7 @@ impl Progress {
         }
     }
 
-    pub fn new(command: &str, out: &Path, mode: ProgressMode) -> Self {
+    pub fn new(command: &str, state_dir: &Path, mode: ProgressMode) -> Self {
         let enabled = mode != ProgressMode::Never;
         let tty = std::io::stderr().is_terminal();
         let show_bar = enabled && matches!(mode, ProgressMode::Auto | ProgressMode::Always) && tty;
@@ -132,7 +132,7 @@ impl Progress {
         Self {
             inner: Arc::new(Inner {
                 command: command.to_string(),
-                out: out.to_path_buf(),
+                out: state_dir.to_path_buf(),
                 enabled,
                 bar,
                 plain,
@@ -340,8 +340,8 @@ impl Drop for Inner {
     }
 }
 
-pub fn read_state(out: &Path) -> Option<serde_json::Value> {
-    let text = fs::read_to_string(progress_path(out)).ok()?;
+pub fn read_state(state: &Path) -> Option<serde_json::Value> {
+    let text = fs::read_to_string(progress_path(state)).ok()?;
     serde_json::from_str(&text).ok()
 }
 

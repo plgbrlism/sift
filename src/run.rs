@@ -12,6 +12,7 @@ use crate::timeline::{self, Granularity};
 
 #[derive(Debug, Serialize)]
 pub struct RunReport {
+    pub applied: bool,
     pub out: String,
     pub roots: Vec<String>,
     pub files_scanned: usize,
@@ -26,16 +27,24 @@ pub struct RunReport {
     pub dated: usize,
     pub undated: usize,
     pub date_groups: usize,
-    pub dates_html: String,
+    pub placed: usize,
+    pub copied: usize,
+    pub hardlinked: usize,
+    pub skipped: usize,
+    pub skipped_dedup: usize,
+    pub dates_manifest: String,
     pub elapsed_ms: u128,
 }
 
 pub struct RunOptions {
     pub roots: Vec<PathBuf>,
     pub out: PathBuf,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub apply: bool,
 }
 
-/// One-command workflow: scan -> dedup plan -> month date view. No model needed.
+/// One-command workflow: scan -> dedup plan -> month date sort (dry-run unless apply).
 pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<RunReport> {
     let start = Instant::now();
     if opts.roots.is_empty() {
@@ -44,7 +53,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
     fsutil::ensure_out_outside_roots(&opts.out, &opts.roots)?;
 
     let (scan_report, scan_errs) = scan_with_out(cat, &opts.roots, &opts.out, None, progress)?;
-    let scan_manifest = opts.out.join("manifests").join("scan.json");
+    let scan_manifest = opts.data_dir.join("manifests").join("scan.json");
     fsutil::atomic_write(
         &scan_manifest,
         format!(
@@ -57,21 +66,29 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         .as_bytes(),
     )?;
 
-    let frames_dir = opts.out.join(".sift").join("frames");
+    let frames_dir = opts.cache_dir.join("frames");
     let kinds: Vec<String> = ["exact", "creation", "resized", "similar", "video"]
         .iter()
         .map(|s| s.to_string())
         .collect();
     let plan = dedup::plan(cat, &kinds, &frames_dir, progress)?;
-    let plan_manifest = opts.out.join("manifests").join("dedup.plan.json");
+    let plan_manifest = opts.data_dir.join("manifests").join("dedup.plan.json");
     fsutil::atomic_write(
         &plan_manifest,
         format!("{}\n", serde_json::to_string_pretty(&plan)?).as_bytes(),
     )?;
 
-    let dates = timeline::build(cat, &opts.out, Granularity::Month, progress)?;
+    let dates = timeline::build(
+        cat,
+        &opts.out,
+        &opts.data_dir,
+        Granularity::Month,
+        opts.apply,
+        progress,
+    )?;
 
     let report = RunReport {
+        applied: opts.apply,
         out: opts.out.to_string_lossy().into_owned(),
         roots: opts.roots.iter().map(|r| r.display().to_string()).collect(),
         files_scanned: scan_report.files_found,
@@ -86,10 +103,15 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         dated: dates.dated,
         undated: dates.undated,
         date_groups: dates.groups.len(),
-        dates_html: dates.html,
+        placed: dates.placed,
+        copied: dates.copied,
+        hardlinked: dates.hardlinked,
+        skipped: dates.skipped,
+        skipped_dedup: dates.skipped_dedup,
+        dates_manifest: dates.manifest,
         elapsed_ms: start.elapsed().as_millis(),
     };
-    let manifest = opts.out.join("manifests").join("run.json");
+    let manifest = opts.data_dir.join("manifests").join("run.json");
     fsutil::atomic_write(
         &manifest,
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
@@ -116,25 +138,64 @@ mod tests {
     }
 
     #[test]
-    fn run_scans_dedups_and_builds_date_view_without_a_model() {
+    fn run_scans_dedups_and_plans_date_sort_without_a_model() {
         let dir = tmpdir("dates");
         let root = dir.join("root");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("IMG_20240101_011233.jpg"), b"x").unwrap();
-        // Not a valid image: hashing succeeds, date extraction falls back to filename.
         let out = dir.join("out");
-        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let state = dir.join("state");
+        let cache = dir.join("cache");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
         let opts = RunOptions {
             roots: vec![root],
             out: out.clone(),
+            data_dir: state.clone(),
+            cache_dir: cache,
+            apply: false,
         };
         let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
         assert_eq!(report.files_scanned, 1);
         assert_eq!(report.dated, 1);
         assert_eq!(report.date_groups, 1);
-        assert!(out.join("manifests").join("run.json").is_file());
-        assert!(out.join("manifests").join("dates.json").is_file());
-        assert!(out.join("dates").join("index.html").is_file());
+        assert_eq!(report.placed, 0);
+        assert!(state.join("manifests").join("run.json").is_file());
+        assert!(state.join("manifests").join("dates.json").is_file());
+        assert!(!out.exists());
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn run_apply_hardlinks_into_dated_folder_and_undo_removes() {
+        let dir = tmpdir("apply");
+        let root = dir.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("IMG_20240101_011233.jpg"), b"x").unwrap();
+        let out = dir.join("out");
+        let state = dir.join("state");
+        let cache = dir.join("cache");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        let opts = RunOptions {
+            roots: vec![root.clone()],
+            out: out.clone(),
+            data_dir: state.clone(),
+            cache_dir: cache,
+            apply: true,
+        };
+        let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
+        assert_eq!(report.placed, 1);
+        let placed: Vec<_> = walkdir::WalkDir::new(&out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .collect();
+        assert_eq!(placed.len(), 1);
+        assert!(placed[0].path().starts_with(out.join("2024-01")));
+        assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
+        assert!(!out.join("manifests").exists());
+        let u = crate::undo::undo(&mut cat, &out, &state, &Progress::noop()).unwrap();
+        assert_eq!(u.removed, 1);
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -148,6 +209,9 @@ mod tests {
         let opts = RunOptions {
             roots: vec![root.clone()],
             out: root.join("out"),
+            data_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            apply: true,
         };
         let err = run(&mut cat, &opts, &Progress::noop())
             .unwrap_err()

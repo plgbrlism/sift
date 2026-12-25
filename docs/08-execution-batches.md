@@ -201,3 +201,12 @@ and are done.
 - Real archive validation on copied catalog: date extraction 11,195 media in 2.1 s: 11,174 dated (10,106 EXIF, 1,053 video, 15 filename), 21 undated; `dates` build 0.4 s, 85 month groups.
 - Docs updated: README, `01`, `02`, `03`, `05`, `07`, `08`, `10`, roadmap, WORKLOG, `ACKNOWLEDGEMENTS.md` (kamadak-exif).
 - Tests: filename patterns, ISO week boundaries, Unix dates, MP4 mvhd creation time, file URL escaping, legacy catalog upgrade, run without model + date view, overlap rejection; 70/70 green, clippy clean.
+
+## Batch 24 — Hardlink Date Sort, Split State/Cache Dirs (done)
+
+- `--out` is media root only. State moved to platform data dir via `ProjectDirs` (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows): `catalog.sqlite`, `progress.json`, `manifests/*`, `journal.jsonl`, `review/`, `doctor/`. Frames, HNSW indices, models moved to platform cache dir (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS). New global flags `--data-dir`/`SIFT_DATA_DIR`, `--cache-dir`/`SIFT_CACHE_DIR`; default media output renamed `Pictures/sift-sorted`.
+- `sift dates [--granularity month|year|week] [--apply]` and `sift run <roots> [--apply]`: dry-run default writes `<data-dir>/manifests/dates.json`; `--apply` hardlinks/copies into `<out>/<key>/<root-id>/<relative-path>` (`YYYY-MM` default, `YYYY`, `YYYY-Www`, `undated`), skipping removable dedup copies. Journaled as `dates:<key>`, undoable; existing skipped; no date HTML generated.
+- Date HTML removed (`dates/index.html` deleted from outputs). Review HTML/thumbs now under `<data-dir>/review/`; audit/doctor/eval outputs in data dir.
+- Real archive validation on catalog copy: `dates --apply` placed 11,195 hardlinks in 85 month folders, 0 copies, 0 skipped, 0 errors; output root contained only date directories; state held catalog + manifests/journal.
+- Docs updated: README, `01`, `02`, `03`, `04`, `05`, `07`, `08`, `09`, `10`, roadmap, WORKLOG.
+- Tests: run dry-run leaves out absent; run --apply creates dated hardlink and undo removes; existing tests updated for split state params. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.

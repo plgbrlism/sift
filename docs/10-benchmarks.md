@@ -89,9 +89,14 @@ default SigLIP2 model (~4.6 GB) is downloaded.
 Real archive, copied catalog, debug binary, warm page cache:
 
 - `scan` (reused all 11,195 hashes, extracted dates): 2.15 s wall, 0.79 s user.
-- `dates` month view: 0.40 s wall; 11,195 files, 11,174 dated
+- `dates` dry-run month plan: 0.40 s wall; 11,195 files, 11,174 dated
   (EXIF 10,106, MP4/MOV 1,053, filename 15), 21 undated, 85 groups.
-- No model, no ffmpeg, no file copies; HTML uses lazy source previews.
+- `dates --apply` on same filesystem: 11,195 hardlinks in 85 date folders
+  (`2024-01/<root-id>/<rel>`); 0 copies, 0 skipped, 0 errors; ~116 s wall
+  (debug build; SQLite FULL journal sync per placement dominates). Cross-filesystem
+  output falls back to copies; test on tmpfs hit quota as expected.
+- No model, no ffmpeg; media output folder contains only date directories.
+  Reports/catalog/journal live in platform data dir; frames/indices in cache dir.
 
 ## Real Archive Run (2026-12-25)
 

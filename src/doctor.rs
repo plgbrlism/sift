@@ -31,6 +31,7 @@ pub struct DoctorReport {
     pub os: String,
     pub arch: String,
     pub out: String,
+    pub data_dir: String,
     pub catalog: String,
     pub model: String,
     pub model_dir: String,
@@ -71,11 +72,13 @@ pub fn diagnose(
     cat: &Catalog,
     catalog_path: &Path,
     out: &Path,
+    state: &Path,
     model: &str,
     model_dir_base: &Path,
 ) -> Result<DoctorReport> {
     let start = Instant::now();
     let out_abs = fsutil::resolve_existing(out);
+    let state_abs = fsutil::resolve_existing(state);
     let catalog = catalog_path.to_string_lossy().into_owned();
 
     let ffmpeg = tool_version("ffmpeg");
@@ -143,7 +146,7 @@ pub fn diagnose(
         "organize.json",
         "run.json",
     ];
-    let manifests_dir = out_abs.join("manifests");
+    let manifests_dir = state_abs.join("manifests");
     let manifests: Vec<String> = manifest_names
         .iter()
         .filter(|n| manifests_dir.join(n).is_file())
@@ -151,12 +154,13 @@ pub fn diagnose(
         .collect();
 
     let stats = cat.stats()?;
-    let bundle_dir = out_abs.join("doctor");
+    let bundle_dir = state_abs.join("doctor");
     let report = DoctorReport {
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         out: out_abs.to_string_lossy().into_owned(),
+        data_dir: state_abs.to_string_lossy().into_owned(),
         catalog,
         model: model.into(),
         model_dir: dir.to_string_lossy().into_owned(),
@@ -169,7 +173,7 @@ pub fn diagnose(
         bundle: bundle_dir.to_string_lossy().into_owned(),
         elapsed_ms: 0,
     };
-    write_bundle(&bundle_dir, out, &report)?;
+    write_bundle(&bundle_dir, &state_abs, &report)?;
     let mut report = report;
     report.elapsed_ms = start.elapsed().as_millis();
     fsutil::atomic_write(
@@ -182,8 +186,16 @@ pub fn diagnose(
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nout: {}\ncatalog: {}\nmodel: {}\n  dir: {} installed: {}\n",
-        r.version, r.os, r.arch, r.out, r.catalog, r.model, r.model_dir, r.model_installed
+        "sift {} ({}/{})\nout: {}\ndata: {}\ncatalog: {}\nmodel: {}\n  dir: {} installed: {}\n",
+        r.version,
+        r.os,
+        r.arch,
+        r.out,
+        r.data_dir,
+        r.catalog,
+        r.model,
+        r.model_dir,
+        r.model_installed
     ));
     s.push_str("tools:\n");
     for t in &r.tools {
@@ -229,12 +241,12 @@ fn summary_text(r: &DoctorReport) -> String {
     s
 }
 
-fn write_bundle(dir: &Path, out: &Path, report: &DoctorReport) -> Result<()> {
+fn write_bundle(dir: &Path, state: &Path, report: &DoctorReport) -> Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     fsutil::atomic_write(&dir.join("report.json"), b"{}\n")?;
     fsutil::atomic_write(&dir.join("summary.txt"), summary_text(report).as_bytes())?;
     // last 200 journal lines (if any)
-    let journal = out.join("manifests").join("journal.jsonl");
+    let journal = state.join("manifests").join("journal.jsonl");
     if journal.is_file() {
         let text = fs::read_to_string(&journal).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
@@ -246,7 +258,7 @@ fn write_bundle(dir: &Path, out: &Path, report: &DoctorReport) -> Result<()> {
         };
         fsutil::atomic_write(&dir.join("journal-tail.jsonl"), tail.as_bytes())?;
     }
-    let progress = out.join(".sift").join("progress.json");
+    let progress = state.join("progress.json");
     if progress.is_file() {
         let bytes = fs::read(&progress).unwrap_or_default();
         fsutil::atomic_write(&dir.join("progress.json"), &bytes)?;
@@ -274,14 +286,16 @@ mod tests {
     fn doctor_writes_bundle_and_flags_offline_root_and_missing_model() {
         let dir = tmpdir("bundle");
         let out = dir.join("out");
-        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let state = dir.join("state");
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
         let missing_root = dir.join("unplugged-drive");
         cat.add_roots(std::slice::from_ref(&missing_root)).unwrap();
-        let catalog_path = out.join(".sift").join("catalog.sqlite");
+        let catalog_path = state.join("catalog.sqlite");
         let report = diagnose(
             &cat,
             &catalog_path,
             &out,
+            &state,
             models::default_model,
             &dir.join("models"),
         )

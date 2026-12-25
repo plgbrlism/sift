@@ -54,8 +54,8 @@ fn val_str(v: &serde_json::Value) -> String {
     }
 }
 
-fn manifest_summary(out: &Path, name: &str, fields: &[&str]) -> Option<Vec<(String, String)>> {
-    let text = fs::read_to_string(out.join("manifests").join(name)).ok()?;
+fn manifest_summary(state: &Path, name: &str, fields: &[&str]) -> Option<Vec<(String, String)>> {
+    let text = fs::read_to_string(state.join("manifests").join(name)).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let mut rows = Vec::new();
     for &f in fields {
@@ -86,7 +86,7 @@ fn manifest_summary(out: &Path, name: &str, fields: &[&str]) -> Option<Vec<(Stri
     if rows.is_empty() { None } else { Some(rows) }
 }
 
-fn build_summaries(out: &Path) -> Vec<(String, Vec<(String, String)>)> {
+fn build_summaries(state: &Path) -> Vec<(String, Vec<(String, String)>)> {
     let specs: &[(&str, &[&str])] = &[
         (
             "scan.json",
@@ -95,6 +95,20 @@ fn build_summaries(out: &Path) -> Vec<(String, Vec<(String, String)>)> {
                 "report.images",
                 "report.videos",
                 "errors",
+            ],
+        ),
+        (
+            "dates.json",
+            &[
+                "applied",
+                "total_files",
+                "dated",
+                "undated",
+                "placed",
+                "copied",
+                "hardlinked",
+                "skipped",
+                "skipped_dedup",
             ],
         ),
         (
@@ -175,16 +189,16 @@ fn build_summaries(out: &Path) -> Vec<(String, Vec<(String, String)>)> {
     ];
     let mut out_rows = Vec::new();
     for (name, fields) in specs {
-        if let Some(rows) = manifest_summary(out, name, fields) {
+        if let Some(rows) = manifest_summary(state, name, fields) {
             out_rows.push((name.to_string(), rows));
         }
     }
     out_rows
 }
 
-fn load_reason_maps(out: &Path) -> (HashMap<String, String>, HashMap<String, String>) {
+fn load_reason_maps(state: &Path) -> (HashMap<String, String>, HashMap<String, String>) {
     let mut copy_reasons: HashMap<String, String> = HashMap::new();
-    if let Ok(text) = fs::read_to_string(out.join("manifests").join("dedup.plan.json"))
+    if let Ok(text) = fs::read_to_string(state.join("manifests").join("dedup.plan.json"))
         && let Ok(plan) = serde_json::from_str::<Plan>(&text)
     {
         for g in &plan.groups {
@@ -195,7 +209,7 @@ fn load_reason_maps(out: &Path) -> (HashMap<String, String>, HashMap<String, Str
         }
     }
     let mut class_reasons: HashMap<String, String> = HashMap::new();
-    if let Ok(text) = fs::read_to_string(out.join("manifests").join("classify.json"))
+    if let Ok(text) = fs::read_to_string(state.join("manifests").join("classify.json"))
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
         && let Some(items) = v.get("items").and_then(|i| i.as_array())
     {
@@ -248,6 +262,9 @@ fn reason_for(
             op.trim_start_matches("cluster:")
         );
     }
+    if op.starts_with("dates:") {
+        return format!("date bucket {kind}");
+    }
     if op == "undo" {
         return if src.is_empty() {
             "undo: removed sift-created copy".into()
@@ -274,11 +291,11 @@ struct ActionRow {
 
 pub fn export(
     cat: &Catalog,
-    out: &Path,
+    state: &Path,
     format: AuditFormat,
     file: Option<PathBuf>,
 ) -> Result<AuditReport> {
-    let (copy_reasons, class_reasons) = load_reason_maps(out);
+    let (copy_reasons, class_reasons) = load_reason_maps(state);
     let entries = cat.journal_all()?;
     let mut rows = Vec::with_capacity(entries.len());
     for (ts, e) in entries {
@@ -301,12 +318,12 @@ pub fn export(
             reason,
         });
     }
-    let summaries = build_summaries(out);
+    let summaries = build_summaries(state);
     let (ext, name) = match format {
         AuditFormat::Csv => ("csv", "audit.csv"),
         AuditFormat::Html => ("html", "audit.html"),
     };
-    let path = file.unwrap_or_else(|| out.join("manifests").join(name));
+    let path = file.unwrap_or_else(|| state.join("manifests").join(name));
     match format {
         AuditFormat::Csv => {
             let mut text = String::from("id,ts,op_id,op,kind,status,hash,src,dst,meta,reason\n");
@@ -421,6 +438,7 @@ mod tests {
     fn audit_csv_and_html_trace_reasons() {
         let dir = tmpdir("export");
         let out = dir.join("out");
+        let state = out.clone();
         fs::create_dir_all(out.join("manifests")).unwrap();
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
         let plan = Plan {
@@ -442,7 +460,7 @@ mod tests {
             ..Default::default()
         };
         fs::write(
-            out.join("manifests").join("dedup.plan.json"),
+            state.join("manifests").join("dedup.plan.json"),
             serde_json::to_string(&plan).unwrap(),
         )
         .unwrap();
@@ -456,7 +474,7 @@ mod tests {
             }]
         });
         fs::write(
-            out.join("manifests").join("classify.json"),
+            state.join("manifests").join("classify.json"),
             serde_json::to_string(&classify).unwrap(),
         )
         .unwrap();

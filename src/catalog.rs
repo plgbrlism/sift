@@ -1163,8 +1163,8 @@ impl Catalog {
     }
 }
 
-pub fn default_catalog_path(out: &Path) -> PathBuf {
-    out.join(".sift").join("catalog.sqlite")
+pub fn default_catalog_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("catalog.sqlite")
 }
 
 fn encode_f16(vec: &[f32]) -> Vec<u8> {
