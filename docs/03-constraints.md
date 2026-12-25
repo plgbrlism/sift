@@ -40,5 +40,5 @@
 - Output root must not overlap any scan root.
 
 ## Interface
-- Headless CLI and JSON output only. No TUI, no web dashboard.
+- GUI: `crates/sift-gpui` is an experimental Linux Wayland gallery spike using GPUI with Material Design 2; no TUI, web dashboard, or file mutations yet.
 - Human-readable logs go to stderr; JSON payloads go to stdout when `--json` is passed.

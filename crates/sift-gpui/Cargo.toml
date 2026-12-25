@@ -1,0 +1,22 @@
+[package]
+name = "sift-gpui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "sift gallery spike for Linux using GPUI and Material Design 2"
+license = "Apache-2.0"
+
+[lib]
+name = "sift_gpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sift-gpui"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+
+[dependencies]
+walkdir.workspace = true

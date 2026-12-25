@@ -1154,3 +1154,27 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - Workflow YAML checked locally after removal; required CI observed on push.
+
+---
+
+## 2026-12-25 - GPUI Linux Material Design 2 gallery spike
+
+### Achieved
+- Added workspace crate `crates/sift-gpui` (binary `sift-gpui`, lib `sift_gpui`).
+  - Linux target dependency: pinned `gpui-kit = 1.1.0` with `gpui-pre`, `component`, `assets` (`gpui = 0.3.0`, `gpui-component = 1.1.0`, all Apache-2.0; Rust 1.101+ for `trim_prefix_suffix`).
+  - Non-Linux targets compile a stub binary/lib dependencies only on `walkdir`, keeping required CI matrix slim.
+- Material Design 2 tokens in `src/design.rs`: primary `#6200EE`, primary variant `#3700B3`, secondary `#03DAC6`, error `#B00020`, surface/background, muted text, divider, 4dp corners, primary app bar, tabs, elevated cards, Roboto font. `Theme::update` pushes MD2 colors into gpui-component global theme.
+- `src/library.rs`: recursive read-only scan of supported images (`jpg/jpeg/png/webp/gif/bmp/tif/tiff/avif`), deterministic sort, default limit 10,000, total found count, `MediaFilter` (ALL/JPG/PNG/WEBP), responsive virtualized grid columns (2-8) and rows; CLI args `--root`, `--limit`, positional (default current dir).
+- `src/app.rs`: `uniform_list` virtualized row grid, bounded 48-image LRU cache adapted from GPUI `image_gallery.rs` example, filter tabs, OPEN FOLDER path prompt, RELOAD, click selection with status bar detail, error banner, empty state, summary card showing loaded/shown/found/columns/rows.
+- Docs updated: README (workspace, GPUI run section, out of scope), 02 architecture workspace layout, 03 constraints interface, 11 license audit counts (825 default / 954 all-features packages, no required GPL), 12 UI architecture spike status, ACKNOWLEDGEMENTS (GPUI example cache attribution), WORKLOG.
+
+### Verification
+- `cargo test --locked -p sift-gpui`: 4 unit tests pass (MD2 palette values, arg parsing, sorted scan/limit/filter, 10k grid math 1,667 rows at 6 columns).
+- `cargo clippy --locked -p sift-gpui --all-targets -- -D warnings`: clean.
+- `cargo build --locked -p sift-gpui`: binary built.
+- Wayland smoke: launched against real corpus (`/home/paul/Pictures/google-photos-backup/clean --limit 10000`) stayed running with no stderr until timeout; launched against a temporary 10,000-file hardlink snapshot under `/home/paul/Pictures/.sift-gpui-10k` (created and removed) and logged `loaded 10000 of 10000 images ... (Material Design 2, virtualized grid)`, stayed running until timeout. Originals untouched.
+- Open: no pixel screenshot assertion; core service API wiring, Windows/macOS GPUI, release packaging still pending.
+
+### Notes
+- Local stable toolchain updated to Rust 1.101.0 (same as CI stable) because `gpui-macros 0.3.0` uses `str::trim_prefix_suffix` stabilized there.
+- Root workspace `cargo test --locked` / clippy / release build now also compile `sift-gpui` on Linux (heavy first build); macOS/Windows compile only the stub.

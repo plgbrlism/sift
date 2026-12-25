@@ -153,6 +153,7 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 ## Workspace Layout
 - `crates/sift-core`: library engine (`catalog`, `scan`, `dates`, `dedup`, `mover`, `timeline`, `apply`, `clean`, `review`, `audit`, `undo`, `doctor`, `run`, typed `error`). Default features: none.
 - `crates/sift-cli`: thin clap CLI binary `sift`; depends on `sift-core`, owns flags, env, formatting, JSON envelopes, progress display.
+- `crates/sift-gpui`: experimental Linux Wayland gallery spike using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`) with Material Design 2 tokens; virtualized 10k image grid and bounded image cache. Other targets compile a stub.
 - Cargo feature `semantic` (default off): adds `models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize` and optional `hf-hub`/`open_clip_inference`/`usearch` dependencies. Android target builds without it.
 - Typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; CLI JSON envelope errors include `code` alongside path/stage/message; move/timeline errors serialize `code`.
 

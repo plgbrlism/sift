@@ -42,10 +42,10 @@ jobs:
         with:
           key: native-crt-md-v1
 
-      # ort-sys (ONNX Runtime) pulls openssl-sys on Linux
+      # ort-sys (ONNX Runtime) pulls openssl-sys on Linux; GPUI compiles Wayland/Vulkan friendly inputs
       - name: install Linux build deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev
 
       - name: fmt
         run: cargo fmt --check

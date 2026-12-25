@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sift-core", "crates/sift-cli"]
+members = ["crates/sift-core", "crates/sift-cli", "crates/sift-gpui"]
 resolver = "3"
 
 [workspace.package]

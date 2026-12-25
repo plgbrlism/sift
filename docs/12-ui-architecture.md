@@ -41,6 +41,21 @@ updating journal statuses/paths in one transaction. Reconcile handles `undo:move
 
 ## 3. GPUI Desktop
 
+### Linux Material Design 2 spike (2026-12-25)
+
+- `crates/sift-gpui` implements the first Linux Wayland gallery spike using pinned `gpui-kit = 1.1.0`
+  (`gpui = 0.3.0`, `gpui-component = 1.1.0`; requires Rust 1.101+). Non-Linux targets compile a stub so the
+  required CI matrix stays slim.
+- Google Material Design 2 light tokens (`design.rs`): primary `#6200EE`, primary variant `#3700B3`,
+  secondary `#03DAC6`, error `#B00020`, Roboto, 4dp corners, primary app bar, tabs, elevated cards/shadows,
+  bounded 48-image LRU cache, and MD2 colors pushed into the GPUI theme global.
+- Scans a folder read-only for supported images, default limit 10,000; responsive virtualized grid via
+  `uniform_list` rows (2-8 columns); JPG/PNG/WebP filter tabs; OPEN FOLDER, RELOAD, selection detail bar.
+- Not yet: core service API calls, apply/cancel/history screens, copy into media output, Windows/macOS UI,
+  release packaging. Keep CLI fallback.
+
+### Target Plan
+
 - New workspace crate `crates/sift-gpui` depending directly on `sift-core` (default slim features, no FFI).
 - Background executor or worker thread runs core operations; progress events flow over a channel to GPUI foreground.
 - Screens: onboarding/roots, overview, plan preview (Dates/Duplicates/Review tabs), progress sheet with cancel,
@@ -71,14 +86,14 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 
 - Phase 8 (completed): undo batching + safety tests; 11k undo 127 s.
 - Phase 9: core service API (progress events, cancellation, history, typed errors) + move clap types to CLI.
-- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds).
+- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 gallery spike done (2026-12-25); real screens need core service API next.
 - Phase 11: Android MediaStore/SAF storage adapter + FFI bridge + instrumentation.
 - Phase 12: Compose MVP + signed APK/AAB + device gate.
 - Phase 13: release industrialization (CI Linux/macOS/Windows/Android, signed desktop/Android, 1M benchmark, pilots).
 
 ## 6. Open Questions for Review
 
-1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API?
+1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland Material Design 2 spike first; core service API before real mutating UI.
 2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
 3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
 4. Keep semantic UI out of GPUI v1 too?

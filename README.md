@@ -23,7 +23,7 @@ Download the archive for your platform from the project releases page, extract i
 cargo install --path crates/sift-cli          # default build: dedup + date sorter, no model deps
 cargo install --path crates/sift-cli --features semantic  # adds experimental model commands
 ```
-Workspace crates: `crates/sift-core` (library engine) and `crates/sift-cli` (clap CLI binary `sift`). The default build has no ONNX/OpenCLIP/HNSW dependencies. Semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) require `--features semantic` and compile native ONNX dependencies (C++ toolchain, network, ONNX Runtime binaries). Windows MSVC builds force `/MD` via `.cargo/config.toml` (`CXXFLAGS_x86_64_pc_windows_msvc`) because `esaxx-rs` otherwise hardcodes `/MT` while `usearch`/`cxx` and the prebuilt `ort-sys` libraries use `/MD`.
+Workspace crates: `crates/sift-core` (library engine), `crates/sift-cli` (clap CLI binary `sift`), and `crates/sift-gpui` (experimental Linux Wayland gallery spike using GPUI and Material Design 2). The default build has no ONNX/OpenCLIP/HNSW dependencies. Semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) require `--features semantic` and compile native ONNX dependencies (C++ toolchain, network, ONNX Runtime binaries). Windows MSVC builds force `/MD` via `.cargo/config.toml` (`CXXFLAGS_x86_64_pc_windows_msvc`) because `esaxx-rs` otherwise hardcodes `/MT` while `usearch`/`cxx` and the prebuilt `ort-sys` libraries use `/MD`.
 
 ### From source
 Unix (Linux/macOS):
@@ -85,6 +85,16 @@ sift organize --taxonomy ~/taxonomy.toml --apply   # create sorted/ output
 
 Every command supports `--json`. Global flags: `--out`, `--data-dir`, `--cache-dir`, `--catalog`, `--json`, `--jobs`, `--model-dir`, `--progress auto|always|never`.
 
+## Experimental GPUI gallery (Linux Wayland)
+
+Material Design 2 desktop gallery spike using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`, Rust 1.101+). It scans a folder read-only, loads up to 10,000 supported images, and renders a virtualized grid with a bounded LRU image cache.
+
+```bash
+cargo run -p sift-gpui -- /path/to/photos --limit 10000
+```
+
+Material Design 2 light palette, Roboto typography, primary app bar, tabs, elevated cards, and 4dp corners. Filter tabs (`ALL`, `JPG`, `PNG`, `WEBP`), `OPEN FOLDER`, `RELOAD`, and tile selection work. This is a Linux Wayland spike only; no file moves and no core service API yet.
+
 ## Support and Troubleshooting
 Run `sift doctor` to check tools (`ffmpeg`, `ffprobe`, `libheif`), optional model availability, roots (online/offline), catalog counts and manifests. It writes a support bundle to `<data-dir>/doctor/` (`report.json`, `summary.txt`, last journal lines, progress snapshot). Attach that bundle to a GitHub issue using the bug report template. Installers check for `ffmpeg`/`ffprobe` (required for video) and `libheif` (optional for HEIC/HEIF/AVIF).
 
@@ -129,7 +139,7 @@ External/network drives: if a scan root is offline it is reported with stage `of
 - Cloud API calls or LLM token usage during normal operation.
 - Automatic permanent file deletion.
 - Frame-by-frame video comparison.
-- GUI/TUI/web dashboard (headless CLI, JSON, and static HTML views only).
+- GUI: only the experimental Linux Wayland GPUI gallery spike (`crates/sift-gpui`, Material Design 2); no TUI or web dashboard. No GUI file mutations yet.
 - Model-dependent sorting as a default or Android requirement; the mobile target is the local date sorter plus cleanup.
 
 ## Hardware Target

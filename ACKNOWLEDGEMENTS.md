@@ -12,6 +12,9 @@ sift builds on these open-source projects and reference implementations.
 - `img-fp` — `https://github.com/Danielnara24/img-fp`, commit `5bcacb3`
   - Files: `src/heif.rs` (dynamic `libheif` loader, trimmed to in-memory decode).
   - Local mirror: `source/img-fp`.
+- `gpui` — `https://github.com/zed-industries/gpui`, crates `gpui 0.3.0` (Apache-2.0)
+  - Adapted `examples/image_gallery.rs` LRU image cache pattern in
+    `crates/sift-gpui/src/app.rs` (`LruImageCache`).
 
 ## Reference and basis for the design
 
@@ -21,3 +24,4 @@ sift builds on these open-source projects and reference implementations.
 - `usearch` — HNSW vector index.
 - `kamadak-exif` — pure-Rust EXIF parsing for capture dates (BSD-2-Clause).
 - `ffmpeg` / `ffprobe` — video keyframes.
+- `gpui-kit` / `gpui-component` — GPUI desktop UI stack and Material Design 2 theme sync (Apache-2.0).
