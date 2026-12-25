@@ -1145,13 +1145,12 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ---
 
-## 2026-12-25 - Safety batch C: advisory macOS arm64 CI
+## 2026-12-25 - Safety batch C: CI macOS arm64 attempt removed
 
 ### Achieved
-- Added separate `macos-arm64` job in `.github/workflows/ci.yml` on `runs-on: macos-15` with `continue-on-error: true`; runs fmt, clippy, test, release build, Unix smoke, and functional smoke (scan, dedup plan/apply, undo, audit, doctor, dates apply/undo).
-- Required `build-test` matrix unchanged: linux-x86_64, linux-arm64, macos-x86_64 (`macos-15-intel`), windows-x86_64.
+- Added separate `macos-arm64` job on `macos-15` with `continue-on-error: true` (fmt, clippy, test, release build, Unix smoke, functional smoke).
+- Removed the job on user direction after `macos-15` arm64 queue went stale again; required `build-test` matrix remains linux-x86_64, linux-arm64, macos-x86_64 (`macos-15-intel`), windows-x86_64 with no queued arm64 dependency.
 - Docs updated: `03-constraints.md` CI matrix wording; `12-ui-architecture.md` question 5; `WORKLOG.md`.
 
 ### Verification
-- Workflow YAML parsed locally: jobs `build-test` and `macos-arm64`, arm64 job `continue-on-error: true`, runner `macos-15`.
-- Required CI and advisory arm64 job observed on push (see commit/CI run).
+- Workflow YAML checked locally after removal; required CI observed on push.
