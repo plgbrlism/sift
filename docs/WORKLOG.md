@@ -1106,7 +1106,8 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   completed restore, rollback/unstarted fail); catalog `mark_move_entries_restored`. Old copy/clean undo paths preserved.
 - Performance: 11k move + undo on hardlink snapshot: move 122.8 s (scan+move), undo 127.0 s vs 447.7 s before; output empty,
   source restored 11,196 files, 0 errors. Tests added: 260-file chunk undo restore, reconcile crash before/after undo move.
-- CI fix: review_approved_copy test now canonicalizes plan path to match scan catalog paths on macOS `/private/var` and
-  Windows `\\?\` prefixes; Linux, macOS and Windows test logic aligned.
+- CI fix: review_approved_copy test canonicalizes plan paths to match scan catalog paths on macOS `/private/var` and
+  Windows `\\?\` prefixes; mover unit tests use canonical temp dirs; `fsutil::sync_file` opens read-write because Windows
+  `FlushFileBuffers` requires a write handle.
 - Docs: added `docs/12-ui-architecture.md` (shared core/API contract, GPUI plan, Compose/Android plan, post-CLI roadmap);
   updated 00-index, 02/07/10/roadmap/README; restored and refreshed `docs/benchmarks-results.json` with slim release results.

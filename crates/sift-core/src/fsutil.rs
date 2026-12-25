@@ -39,7 +39,11 @@ pub fn resolve_existing(path: &Path) -> PathBuf {
 }
 
 pub fn sync_file(path: &Path) -> Result<()> {
-    File::open(path)
+    // windows FlushFileBuffers needs a write handle; open read-write
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
         .with_context(|| format!("open {} for sync", path.display()))?
         .sync_all()
         .with_context(|| format!("sync {}", path.display()))
