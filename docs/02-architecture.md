@@ -141,6 +141,12 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - `sift dedup apply` moves approved copies to staging; `sift dates` skips approved copies; `sift organize` validates approved decisions against the current plan (group id = blake3 of kind + keeper + copies) and adds approved copies to its skip set. Stale/malformed decisions fail loudly.
 - `sift audit --format csv|html` reads the catalog journal plus `dedup.plan.json` and `classify.json` to attach a reason to every action (duplicate of keeper, classification score/margin/source, cluster membership, date bucket, clean/undo) and summarizes other manifests.
 
+## Workspace Layout
+- `crates/sift-core`: library engine (`catalog`, `scan`, `dates`, `dedup`, `mover`, `timeline`, `apply`, `clean`, `review`, `audit`, `undo`, `doctor`, `run`, typed `error`). Default features: none.
+- `crates/sift-cli`: thin clap CLI binary `sift`; depends on `sift-core`, owns flags, env, formatting, JSON envelopes, progress display.
+- Cargo feature `semantic` (default off): adds `models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize` and optional `hf-hub`/`open_clip_inference`/`usearch` dependencies. Android target builds without it.
+- Typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; CLI JSON envelope errors include `code` alongside path/stage/message; move/timeline errors serialize `code`.
+
 ## Module Boundaries and Code Reuse
 - Own thin crate, borrowing selected modules from upstream references (see `06-references.md`).
 - Keep `ACKNOWLEDGEMENTS.md` updated with repo, commit, and copied files when code is reused.

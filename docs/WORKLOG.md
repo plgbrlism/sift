@@ -1052,3 +1052,24 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 78 unit + 9 integration tests pass.
+
+---
+
+## 2026-12-25 — CLI finalization batch 6: workspace split, typed errors, semantic feature flag
+
+### Achieved
+- Split into Cargo workspace:
+  - `crates/sift-core`: reusable library engine (all algorithms/catalog/move/review/sort modules).
+  - `crates/sift-cli`: clap CLI binary `sift`, thin wrapper over `sift-core`; integration tests moved to `crates/sift-cli/tests/`.
+- Semantic stack now behind Cargo feature `semantic` (default off):
+  - core: `classify`, `cluster`, `embed` and optional deps `hf-hub`, `open_clip_inference`, `usearch`; `models` fetch/ensure cfg-gated.
+  - CLI: semantic commands (`models`, `taxonomy`, `classify`, `organize`, `cluster`, `embed`) only present with `--features semantic`.
+  - doctor reports optional model as not downloaded / feature not enabled in slim build.
+- Added typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; `ScanError`, `MoveError`, `TimelineError` carry `code`; CLI JSON envelope errors include typed `code`.
+- CI adds semantic feature test step (`cargo test --locked --features semantic -p sift-core`).
+- Docs updated: README (workspace/install/features), 01, 02 (workspace layout + typed errors), 05, 07 (feature + error schema).
+
+### Verification
+- Default: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 68 core + 9 CLI integration tests pass.
+- Semantic: `cargo clippy --all-targets --features semantic -- -D warnings`, `cargo test --offline --features semantic`: 79 core + 9 integration pass.
+- `cargo build --release` workspace produces `target/release/sift` slim binary.

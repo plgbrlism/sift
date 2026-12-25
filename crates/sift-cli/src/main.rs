@@ -1,30 +1,8 @@
-mod apply;
-mod audit;
-mod catalog;
-mod classify;
-mod clean;
-mod cluster;
-mod dates;
-mod dedup;
-mod doctor;
-mod embed;
-mod eval;
-mod fsutil;
-mod heif;
-mod media;
-mod models;
-mod mover;
-mod organize;
-mod progress;
-mod review;
-mod run;
-mod scan;
-mod signature;
-mod taxonomy;
-mod timeline;
-mod trash;
-mod undo;
-mod video;
+use sift_core::{
+    apply, audit, clean, dedup, doctor, eval, fsutil, models, progress, review, run, timeline, undo,
+};
+#[cfg(feature = "semantic")]
+use sift_core::{classify, cluster, embed, organize, taxonomy};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -32,10 +10,11 @@ use directories::{ProjectDirs, UserDirs};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Catalog, default_catalog_path};
-use crate::dedup::Plan;
-use crate::progress::{Progress, ProgressMode};
-use crate::scan::{ScanError, scan_with_out};
+use sift_core::catalog::{Catalog, default_catalog_path};
+use sift_core::dedup::Plan;
+use sift_core::error::ErrorCode;
+use sift_core::progress::{Progress, ProgressMode};
+use sift_core::scan::{ScanError, scan_with_out};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -147,16 +126,19 @@ enum Command {
         #[arg(long)]
         set: PathBuf,
     },
+    #[cfg(feature = "semantic")]
     /// experimental: local model files management (network only on fetch)
     Models {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    #[cfg(feature = "semantic")]
     /// experimental: taxonomy config helpers
     Taxonomy {
         #[command(subcommand)]
         command: TaxonomyCommand,
     },
+    #[cfg(feature = "semantic")]
     /// experimental: classify embedded media against a taxonomy using prompts/examples
     Classify {
         #[arg(long)]
@@ -164,6 +146,7 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
+    #[cfg(feature = "semantic")]
     /// experimental: copy/hardlink classified media into sorted/<category>/ and _review/unknown/
     Organize {
         #[arg(long)]
@@ -176,6 +159,7 @@ enum Command {
     },
     /// remove files created by sift (journaled quarantine/dates/organize/cluster copies)
     Undo,
+    #[cfg(feature = "semantic")]
     /// experimental: build HNSW index and mutual-neighbor visual clusters
     Cluster {
         #[arg(long)]
@@ -187,6 +171,7 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         k: usize,
     },
+    #[cfg(feature = "semantic")]
     /// experimental: embed pending images/videos (keyframes) with local vision model; resumable, checkpointed
     Embed {
         #[arg(long)]
@@ -199,6 +184,7 @@ enum Command {
     },
 }
 
+#[cfg(feature = "semantic")]
 #[derive(Subcommand, Debug)]
 enum TaxonomyCommand {
     /// write a starter taxonomy.toml
@@ -210,6 +196,7 @@ enum TaxonomyCommand {
     },
 }
 
+#[cfg(feature = "semantic")]
 #[derive(Subcommand, Debug)]
 enum ModelsCommand {
     /// download/verify model files into the local model dir
@@ -241,7 +228,7 @@ enum DedupCommand {
 #[derive(Serialize)]
 struct StatusData {
     #[serde(flatten)]
-    catalog: crate::catalog::Stats,
+    catalog: sift_core::catalog::Stats,
     progress: Option<serde_json::Value>,
 }
 
@@ -484,6 +471,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -591,6 +579,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -752,6 +741,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -776,6 +766,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Models {
             command: ModelsCommand::Fetch { model },
         } => {
@@ -791,6 +782,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Taxonomy {
             command: TaxonomyCommand::Init { file, force },
         } => {
@@ -803,6 +795,7 @@ fn run(cli: Cli) -> Result<()> {
                 println!("wrote starter taxonomy {}", written.display());
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Classify { taxonomy, model } => {
             let roots: Vec<PathBuf> = cat
                 .roots()?
@@ -825,6 +818,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -850,6 +844,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Organize {
             taxonomy,
             model,
@@ -876,6 +871,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -911,6 +907,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -928,6 +925,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Cluster {
             model,
             threshold,
@@ -955,6 +953,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),
@@ -976,6 +975,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
+        #[cfg(feature = "semantic")]
         Command::Embed {
             model,
             limit,
@@ -1003,6 +1003,7 @@ fn run(cli: Cli) -> Result<()> {
                 .errors
                 .iter()
                 .map(|e| ScanError {
+                    code: ErrorCode::classify(&e.error),
                     path: e.path.clone(),
                     stage: e.stage.clone(),
                     error: e.error.clone(),

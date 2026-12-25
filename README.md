@@ -18,11 +18,12 @@ Requirements: `ffmpeg` and `ffprobe` on `PATH` for video dedup and experimental 
 ### Prebuilt binary (recommended)
 Download the archive for your platform from the project releases page, extract it, and put `sift` (or `sift.exe` on Windows) on `PATH`.
 
-### Cargo
+### Cargo / workspace
 ```sh
-cargo install sift-media     # installs the `sift` binary
+cargo install --path crates/sift-cli          # default build: dedup + date sorter, no model deps
+cargo install --path crates/sift-cli --features semantic  # adds experimental model commands
 ```
-The crate is `sift-media` because `sift` is taken on crates.io; the binary and CLI are `sift`. Building from crates.io compiles native dependencies and downloads ONNX Runtime binaries, so a C++ toolchain and network are needed at build time. Windows MSVC builds force `/MD` via `.cargo/config.toml` (`CXXFLAGS_x86_64_pc_windows_msvc`) because `esaxx-rs` otherwise hardcodes `/MT` while `usearch`/`cxx` and the prebuilt `ort-sys` libraries use `/MD`. For `cargo install` outside this repo set `set CXXFLAGS=/MD` (and `CFLAGS=/MD` if needed) before building on Windows.
+Workspace crates: `crates/sift-core` (library engine) and `crates/sift-cli` (clap CLI binary `sift`). The default build has no ONNX/OpenCLIP/HNSW dependencies. Semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) require `--features semantic` and compile native ONNX dependencies (C++ toolchain, network, ONNX Runtime binaries). Windows MSVC builds force `/MD` via `.cargo/config.toml` (`CXXFLAGS_x86_64_pc_windows_msvc`) because `esaxx-rs` otherwise hardcodes `/MT` while `usearch`/`cxx` and the prebuilt `ort-sys` libraries use `/MD`.
 
 ### From source
 Unix (Linux/macOS):
@@ -70,7 +71,7 @@ sift audit --format html                           # CSV or HTML audit report (j
 sift undo                                          # remove sift-created copies; restore cleaned files
 ```
 
-Experimental semantic commands (opt-in, model download required):
+Experimental semantic commands (opt-in build with `--features semantic`, model download required):
 
 ```bash
 sift models fetch                  # one-time download (MobileCLIP2-S2, ~405 MB); no network after this
@@ -95,10 +96,10 @@ External/network drives: if a scan root is offline it is reported with stage `of
 - **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification; video near-duplicates (`video`) via cached 256px keyframe dHash + luma confirmation. HEIC/HEIF/AVIF via dynamically loaded system `libheif`; video needs `ffmpeg`/`ffprobe`.
 - **Dedup apply:** move duplicate copies into `<out>/_staging/<op-id>/<root-id>/<rel>`; revalidates hashes, never overwrites; idempotent skip existing; journaled; `undo` restores originals.
 - **Clean:** dry-run by default; `--apply` re-verifies catalog and content hashes, requires keeper intact, then moves applied duplicate copies to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS). Journaled intent first; crash rollback; `sift undo` restores.
-- **Experimental Embed:** local ONNX `MobileCLIP2-S2` (`RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`, default; S0 optional faster, S3 optional larger) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Bounded memory: default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern off.
-- **Experimental Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
-- **Experimental Classify:** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max. Real-archive run showed broad default-bucket collapse (people 51%, memes 32%, screenshots 20%).
-- **Experimental Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies and review-approved similar copies (reads `manifests/review.decisions.json` if present); journaled.
+- **Experimental Embed (`--features semantic`):** local ONNX `MobileCLIP2-S2` (`RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`, default; S0 optional faster, S3 optional larger) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Bounded memory: default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern off.
+- **Experimental Cluster (`--features semantic`):** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
+- **Experimental Classify (`--features semantic`):** TOML taxonomy (`[[categories]]`: prompts, example folders/files, threshold, margin, prompt_weight); prompt text cache; example centroid cache; softmax/sigmoid decision with unknown fallback; video keyframe max. Real-archive run showed broad default-bucket collapse (people 51%, memes 32%, screenshots 20%).
+- **Experimental Organize (`--features semantic`):** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies and review-approved similar copies (reads `manifests/review.decisions.json` if present); journaled.
 - **Review:** `sift review` writes `<data-dir>/review/index.html`, a static side-by-side preview page for review-only (`similar`) dedup groups with thumbnails under `review/thumbs/` (bounded 2-thread thumbnail generation). Approve/reject buttons, then Download `decisions.json`; save it as `<data-dir>/manifests/review.decisions.json`. Approved copies are moved to staging by `sift dedup apply`, skipped by `sift dates`, and skipped by `sift organize`. No server or network.
 - **Audit:** `sift audit --format csv|html` exports every journal action with a reason (duplicate of keeper, classification scores, cluster membership, dates, clean/undo) plus a summary of available manifests; default `<data-dir>/manifests/audit.csv` or `audit.html`.
 - **Undo:** moves journaled moved files back to source (hash-checked, refuses edited destinations or occupied sources), removes old-format sift-created copies, and restores trashed duplicates from `clean`; never overwrites an occupied original path.

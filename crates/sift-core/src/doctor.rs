@@ -95,7 +95,10 @@ pub fn diagnose(
     let tools = vec![ffmpeg, ffprobe, libheif];
 
     let dir = models::model_dir(model_dir_base, model);
+    #[cfg(feature = "semantic")]
     let installed = open_clip_inference::model_manager::verify_model_dir(&dir).is_ok();
+    #[cfg(not(feature = "semantic"))]
+    let installed = false;
 
     let mut warnings = Vec::new();
     let mut roots = Vec::new();
@@ -127,8 +130,14 @@ pub fn diagnose(
         }
     }
     if !installed {
+        #[cfg(feature = "semantic")]
         warnings.push(format!(
             "optional semantic model {model} not downloaded at {}; run `sift models fetch --model {model}` only if you want experimental embed/cluster/classify",
+            dir.display()
+        ));
+        #[cfg(not(feature = "semantic"))]
+        warnings.push(format!(
+            "optional semantic model {model} not downloaded at {}; semantic feature is not enabled in this build",
             dir.display()
         ));
     }

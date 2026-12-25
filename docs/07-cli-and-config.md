@@ -36,7 +36,7 @@ sift undo                          Remove sift-created files from journal (quara
 sift status                        Show catalog counts, embeddings/frames/pending, classifications, active progress job
 ```
 
-Experimental semantic commands (opt-in, require model/taxonomy):
+Experimental semantic commands (not built by default; build CLI with `--features semantic`; model/taxonomy required):
 ```text
 sift models fetch [--model ID]    Download/verify model files into local model dir (default MobileCLIP2-S2)
 sift embed [--model ID] [--limit N] [--batch-size N]  Embed pending images + videos (keyframes), checkpoint per batch
@@ -62,11 +62,11 @@ All `--json` command output uses one top-level object:
   "command": "dedup plan",
   "version": 1,
   "ok": true,
-  "errors": [],
+  "errors": [{"code": "conflict", "path": "...", "stage": "...", "error": "..."}],
   "data": {}
 }
 ```
-`data` shape is command-specific. Errors include path, stage, and error kind.
+`data` shape is command-specific. Errors carry typed `code` (e.g. `conflict`, `source_changed`, `source_missing`, `disk_full`, `permission`, `invalid_input`, `io`, `internal`), path, stage, and message. Core reports (`dates.json` move errors, `mover::MoveError`) also carry `code`.
 
 ## Manifests
 Written under `<data-dir>/manifests/`:

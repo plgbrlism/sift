@@ -58,6 +58,9 @@ jobs:
       - name: build
         run: cargo build --release --locked
 
+      - name: semantic feature tests
+        run: cargo test --locked --features semantic -p sift-core
+
       - name: smoke test (unix)
         if: runner.os != 'Windows'
         run: |

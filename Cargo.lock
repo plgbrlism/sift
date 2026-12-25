@@ -3447,20 +3447,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "sift-media"
+name = "sift-cli"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
  "clap",
  "directories",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sift-core",
+ "walkdir",
+]
+
+[[package]]
+name = "sift-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
  "half",
  "hf-hub",
  "image",
  "indicatif 0.17.11",
  "kamadak-exif",
  "libloading",
- "ndarray",
  "open_clip_inference",
  "rayon",
  "rusqlite",

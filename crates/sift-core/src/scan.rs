@@ -9,12 +9,14 @@ use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 use crate::catalog::{Catalog, NewFile};
+use crate::error::ErrorCode;
 use crate::fsutil;
 use crate::media::{self, Kind};
 use crate::progress::Progress;
 
 #[derive(Debug, Default, Serialize)]
 pub struct ScanError {
+    pub code: ErrorCode,
     pub path: String,
     pub stage: String,
     pub error: String,
@@ -54,6 +56,7 @@ fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<
                 path: root.display().to_string(),
                 stage: "offline_root".into(),
                 error: "scan root unavailable (offline or unmounted); reconnect and rescan".into(),
+                code: ErrorCode::SourceMissing,
             });
             continue;
         }
@@ -81,6 +84,7 @@ fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<
                             .unwrap_or_default(),
                         stage: "walk".into(),
                         error: e.to_string(),
+                        code: ErrorCode::classify(&e.to_string()),
                     });
                     continue;
                 }
@@ -100,12 +104,14 @@ fn walk_roots(roots: &[PathBuf], out: Option<&Path>) -> (Vec<Entry>, usize, Vec<
                         path: path.display().to_string(),
                         stage: "metadata".into(),
                         error: e.to_string(),
+                        code: ErrorCode::classify(&e.to_string()),
                     }),
                 },
                 Err(e) => errors.push(ScanError {
                     path: path.display().to_string(),
                     stage: "metadata".into(),
                     error: e.to_string(),
+                    code: ErrorCode::classify(&e.to_string()),
                 }),
             }
         }
@@ -323,6 +329,7 @@ fn scan_impl(
             Err(err) => errors.push(ScanError {
                 path: entries[i].path.clone(),
                 stage: "hash".into(),
+                code: ErrorCode::classify(&err),
                 error: err,
             }),
         }
@@ -343,6 +350,7 @@ fn scan_impl(
                     path: entries[i].path.clone(),
                     stage: "hash".into(),
                     error: err.to_string(),
+                    code: ErrorCode::classify(&err.to_string()),
                 }),
             }
         }

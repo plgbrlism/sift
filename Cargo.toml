@@ -1,20 +1,14 @@
-[package]
-name = "sift-media"
+[workspace]
+members = ["crates/sift-core", "crates/sift-cli"]
+resolver = "3"
+
+[workspace.package]
 version = "0.2.0"
 edition = "2024"
 authors = ["sift contributors"]
-description = "Local zero-token photo and video sorter: dedup, date timeline, optional semantic grouping"
 repository = "https://github.com/plgbrlism/sift"
-readme = "README.md"
-categories = ["command-line-utilities", "multimedia::images"]
-keywords = ["cli", "photos", "dedup", "timeline", "exif"]
-exclude = ["source/**", ".github/**", "dist/**"]
 
-[[bin]]
-name = "sift"
-path = "src/main.rs"
-
-[dependencies]
+[workspace.dependencies]
 anyhow = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
@@ -25,7 +19,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 indicatif = "0.17"
 kamadak-exif = "0.6"
 libloading = "0.8"
-ndarray = "0.17"
 open_clip_inference = { version = "0.5", default-features = false, features = ["download-binaries", "copy-dylibs", "fast_image_resize"] }
 rayon = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -34,10 +27,3 @@ serde_json = "1"
 toml = "0.8"
 usearch = "2"
 walkdir = "2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
-
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-trash = { version = "5.4", default-features = false, features = ["freedesktop"] }

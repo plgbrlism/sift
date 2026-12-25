@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::{append_journal_line, new_op_id};
 use crate::catalog::Catalog;
+use crate::error::ErrorCode;
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
@@ -24,6 +25,7 @@ pub struct MoveRequest {
 
 #[derive(Debug, Serialize)]
 pub struct MoveError {
+    pub code: ErrorCode,
     pub path: String,
     pub stage: String,
     pub error: String,
@@ -189,6 +191,7 @@ fn execute_moves_inner(
                 Ok(_) => {
                     report.failed += 1;
                     report.errors.push(MoveError {
+                        code: ErrorCode::InvalidInput,
                         path: req.src.to_string_lossy().into_owned(),
                         stage: "source".into(),
                         error: "source is not a regular file".into(),
@@ -197,10 +200,12 @@ fn execute_moves_inner(
                 }
                 Err(e) => {
                     report.failed += 1;
+                    let error = format!("{e:#}");
                     report.errors.push(MoveError {
+                        code: ErrorCode::classify(&error),
                         path: req.src.to_string_lossy().into_owned(),
                         stage: "source".into(),
-                        error: format!("{e:#}"),
+                        error,
                     });
                     continue;
                 }
@@ -208,6 +213,7 @@ fn execute_moves_inner(
             if fs::symlink_metadata(&req.dst).is_ok() {
                 report.failed += 1;
                 report.errors.push(MoveError {
+                    code: ErrorCode::Conflict,
                     path: req.dst.to_string_lossy().into_owned(),
                     stage: "conflict".into(),
                     error: "destination exists".into(),
@@ -288,10 +294,12 @@ fn execute_moves_inner(
                         status: "failed".into(),
                         via: String::new(),
                     });
+                    let error = format!("{e:#}");
                     report.errors.push(MoveError {
+                        code: ErrorCode::classify(&error),
                         path: srcs[i].clone(),
                         stage: "move".into(),
-                        error: format!("{e:#}"),
+                        error,
                     });
                     if failpoint == Some("copy_write_enospc") {
                         bail!("simulated disk full");

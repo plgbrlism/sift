@@ -1,9 +1,14 @@
 #![allow(non_upper_case_globals)]
-use anyhow::{Context, Result, anyhow};
+#[cfg(feature = "semantic")]
+use anyhow::Context;
+#[cfg(feature = "semantic")]
+use anyhow::{Result, anyhow};
 use serde::Serialize;
+#[cfg(feature = "semantic")]
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "semantic")]
 use crate::progress::Progress;
 
 /// Default model: MobileCLIP2-S2 ONNX export (fast CPU vision-language model).
@@ -23,6 +28,7 @@ pub fn model_dir(base: &Path, model_id: &str) -> PathBuf {
     base.join(model_id)
 }
 
+#[cfg(feature = "semantic")]
 fn split_id(model_id: &str) -> Result<(&str, &str)> {
     model_id
         .split_once('/')
@@ -30,6 +36,7 @@ fn split_id(model_id: &str) -> Result<(&str, &str)> {
         .ok_or_else(|| anyhow!("invalid model id {model_id:?}: expected owner/name"))
 }
 
+#[cfg(feature = "semantic")]
 pub fn fetch(base: &Path, model_id: &str, progress: &Progress) -> Result<FetchReport> {
     let (owner, name) = split_id(model_id)?;
     let dest = model_dir(base, model_id);
@@ -78,6 +85,7 @@ pub fn fetch(base: &Path, model_id: &str, progress: &Progress) -> Result<FetchRe
     Ok(report)
 }
 
+#[cfg(feature = "semantic")]
 pub fn ensure_model(base: &Path, model_id: &str) -> Result<PathBuf> {
     let dir = model_dir(base, model_id);
     if let Err(e) = open_clip_inference::model_manager::verify_model_dir(&dir) {

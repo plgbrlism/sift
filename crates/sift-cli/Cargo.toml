@@ -1,0 +1,29 @@
+[package]
+name = "sift-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Local zero-token photo and video sorter CLI"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sift"
+path = "src/main.rs"
+
+[features]
+default = []
+semantic = ["sift-core/semantic"]
+
+[dependencies]
+sift-core = { path = "../sift-core" }
+anyhow.workspace = true
+clap.workspace = true
+directories.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+blake3.workspace = true
+walkdir.workspace = true

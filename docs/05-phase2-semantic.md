@@ -1,6 +1,6 @@
 # Phase 2: Local Semantic Grouping (Experimental, Opt-in)
 
-> **Status:** Experimental and opt-in. Not part of `sift run`, not required on Android.
+> **Status:** Experimental and opt-in behind Cargo feature `semantic` (default off). Not part of `sift run`, not compiled into Android/default builds.
 > Real-archive run (11,195 media, MobileCLIP2-S2) took ~32.5 min to embed pending
 > files and produced broad buckets: people 5,193 (51%), memes 3,209 (32%),
 > screenshots 1,989 (20%), unknown 293, documents 240, food 161, scenery 110.
