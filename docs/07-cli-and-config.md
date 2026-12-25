@@ -48,7 +48,7 @@ sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default;
 
 ## Behavior Contract
 - Plan/classify commands never modify media files.
-- Dry-run default. Dates/dedup apply moves are hash-revalidated, no-overwrite, journaled, and undoable; old copy/journal ops remain undoable. Experimental organize/cluster may copy/hardlink. `clean --apply` moves verified duplicates to OS trash/recycle; `undo` restores. `--out` may be inside a scan root; scan excludes it.
+- Dry-run default. Dates/dedup apply moves are hash-revalidated, no-overwrite, journaled, and undoable; same-fs moves prefer atomic no-replace rename, then hardlink+unlink, with copy+fsync+verify+unlink fallback for filesystems without hardlinks or atomic no-replace rename. Old copy/journal ops remain undoable. Experimental organize/cluster may copy/hardlink. `clean --apply` moves verified duplicates to OS trash/recycle; `undo` restores. `--out` may be inside a scan root; scan excludes it.
 - `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
 - Unavailable roots: `scan` records stage `offline_root` and continues other roots; `embed` skips missing paths (reported as `skipped_missing`) and leaves them pending for resume; `doctor` flags offline roots.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
@@ -73,7 +73,7 @@ Written under `<data-dir>/manifests/`:
 - `scan.json`: `{report, errors}`; report includes `dated` count.
 - `dates.json`: `granularity`, `applied`, `total_files`, `dated`, `undated`, `sources`, `placed`/`copied`/`hardlinked`/`skipped`/`skipped_dedup`, groups with per-item `dst`/`action`/`status`, `errors`, `manifest`, `elapsed_ms`.
 - `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`. Kinds: `exact`, `creation`, `resized`, `similar` (review-only), `video`.
-- `dedup.apply.json`: groups, copies, placed(moved)/skipped/conflicts, copied(cross-volume)/hardlinked(link-move), bytes, items, errors; staging path `<out>/_staging/stage-<plan-hash>/<root-id>/<rel>`.
+- `dedup.apply.json`: groups, copies, placed(moved)/skipped/conflicts, copied(cross-volume copy)/hardlinked(link-move; same-fs rename also reports `move`), bytes, items, errors; staging path `<out>/_staging/stage-<plan-hash>/<root-id>/<rel>`.
 - `embed.json`: model, total_media, already_embedded, pending, attempted, embedded, images_embedded, videos_embedded, frames_embedded, failed, batches, elapsed_ms, errors.
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.

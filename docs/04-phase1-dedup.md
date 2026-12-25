@@ -68,7 +68,7 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 - Apply command (`sift dedup apply [--plan FILE]`) reads the plan, skips `review_only` groups, and places losers at:
   `_staging/<op-id>/<root-id>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
-- Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs link+unlink or copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
+- Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
 - Writes `<data-dir>/manifests/dedup.apply.json` and appends to both `<data-dir>/manifests/journal.jsonl` and the catalog `journal` table.
 - Never deletes or moves originals by default.

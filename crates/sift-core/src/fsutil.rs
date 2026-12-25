@@ -38,6 +38,102 @@ pub fn resolve_existing(path: &Path) -> PathBuf {
     }
 }
 
+/// True when a filesystem operation failed because the destination exists.
+pub(crate) fn is_exists_error(e: &io::Error) -> bool {
+    if e.kind() == io::ErrorKind::AlreadyExists {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        matches!(e.raw_os_error(), Some(80 | 183))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Atomic rename that fails with `AlreadyExists` instead of replacing `dst`.
+pub fn rename_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
+    rename_no_replace_impl(src, dst)
+}
+
+#[cfg(any(
+    target_os = "android",
+    all(target_os = "linux", any(target_env = "gnu", target_env = "musl"))
+))]
+fn rename_no_replace_impl(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let csrc = CString::new(src.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    let cdst = CString::new(dst.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    let rc = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            csrc.as_ptr(),
+            libc::AT_FDCWD,
+            cdst.as_ptr(),
+            libc::RENAME_NOREPLACE as libc::c_uint,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_no_replace_impl(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let csrc = CString::new(src.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    let cdst = CString::new(dst.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    let rc = unsafe { libc::renamex_np(csrc.as_ptr(), cdst.as_ptr(), libc::RENAME_EXCL) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn rename_no_replace_impl(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |p: &Path| -> Vec<u16> {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let wsrc = wide(src);
+    let wdst = wide(dst);
+    let ok = unsafe { MoveFileExW(wsrc.as_ptr(), wdst.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    all(target_os = "linux", any(target_env = "gnu", target_env = "musl"))
+)))]
+fn rename_no_replace_impl(_src: &Path, _dst: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic no-replace rename not supported on this target",
+    ))
+}
+
 pub fn sync_file(path: &Path) -> Result<()> {
     // windows FlushFileBuffers needs a write handle; open read-write
     OpenOptions::new()
@@ -172,12 +268,27 @@ pub fn copy_create_new(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Move a regular file to a new path without replacing an existing destination.
-/// Uses hardlink+unlink on the same filesystem (atomic no-replace), else
+/// Uses atomic no-replace rename first, then same-fs hardlink+unlink, else
 /// exclusive create copy + fsync + unlink source.
 #[cfg(unix)]
 pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
     create_parent(dst)?;
     let src_parent = src.parent().map(|p| p.to_path_buf());
+    match rename_no_replace(src, dst) {
+        Ok(()) => {
+            if let Some(p) = dst.parent() {
+                sync_dir(p)?;
+            }
+            if let Some(p) = &src_parent {
+                sync_dir(p)?;
+            }
+            return Ok(());
+        }
+        Err(e) if is_exists_error(&e) => {
+            return Err(anyhow!("destination exists: {}", dst.display()));
+        }
+        Err(_) => {}
+    }
     match fs::hard_link(src, dst) {
         Ok(()) => {
             if let Some(p) = dst.parent() {
@@ -259,6 +370,73 @@ mod tests {
             std::env::temp_dir().join(format!("sift-fsutil-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    #[test]
+    fn rename_no_replace_refuses_existing_and_moves_new() {
+        let dir = tmpdir("rename");
+        let src = dir.join("src.jpg");
+        let dst = dir.join("dst.jpg");
+        fs::write(&src, b"source").unwrap();
+        fs::write(&dst, b"existing").unwrap();
+        let err = rename_no_replace(&src, &dst).unwrap_err();
+        assert!(is_exists_error(&err), "{err}");
+        assert_eq!(fs::read(&src).unwrap(), b"source");
+        assert_eq!(fs::read(&dst).unwrap(), b"existing");
+
+        fs::remove_file(&dst).unwrap();
+        rename_no_replace(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"source");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    #[test]
+    fn concurrent_rename_no_replace_has_single_winner() {
+        let dir = tmpdir("renamerace");
+        let src_a = dir.join("a.bin");
+        let src_b = dir.join("b.bin");
+        let dst = dir.join("dst.bin");
+        fs::write(&src_a, b"AAAA").unwrap();
+        fs::write(&src_b, b"BBBB").unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let b1 = barrier.clone();
+        let b2 = barrier;
+        let dst_a = dst.clone();
+        let dst_b = dst.clone();
+        let src_a_thread = src_a.clone();
+        let src_b_thread = src_b.clone();
+        let t1 = std::thread::spawn(move || {
+            b1.wait();
+            rename_no_replace(&src_a_thread, &dst_a).is_ok()
+        });
+        let t2 = std::thread::spawn(move || {
+            b2.wait();
+            rename_no_replace(&src_b_thread, &dst_b).is_ok()
+        });
+        let ok1 = t1.join().unwrap();
+        let ok2 = t2.join().unwrap();
+        assert_ne!(ok1, ok2, "exactly one rename must win");
+        let data = fs::read(&dst).unwrap();
+        assert!(data == b"AAAA" || data == b"BBBB");
+        let remaining = [src_a.exists(), src_b.exists()]
+            .into_iter()
+            .filter(|e| *e)
+            .count();
+        assert_eq!(remaining, 1, "loser source must remain");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

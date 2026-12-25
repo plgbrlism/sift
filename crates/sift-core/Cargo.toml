@@ -31,6 +31,9 @@ hf-hub = { workspace = true, optional = true }
 open_clip_inference = { workspace = true, optional = true }
 usearch = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

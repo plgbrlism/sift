@@ -3473,6 +3473,7 @@ dependencies = [
  "image",
  "indicatif 0.17.11",
  "kamadak-exif",
+ "libc",
  "libloading",
  "open_clip_inference",
  "rayon",

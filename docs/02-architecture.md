@@ -93,14 +93,14 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - Extraction priority: EXIF `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time; validated filename patterns (compact/separated calendar dates, 10-digit epoch seconds, 13-digit epoch ms). `mtime` is never used; untrusted/missing dates go to `undated`.
 - Week keys are ISO-8601 (`YYYY-Www`, Monday start). Groups sort newest first; undated last.
 - Destination: `<out>/<key>/<root-id>/<relative-path>`, where key is `YYYY`, `YYYY-MM`, `YYYY-Www`, or `undated`. Removable dedup copies from `dedup.plan.json` are skipped (`skipped_dedup`). `--out` may be inside a scan root; scan excludes the output tree.
-- Move engine: revalidate source hash immediately before mutation, never overwrite, same-fs link+unlink or cross-volume copy+fsync+verify+unlink source, batched journal intents/statuses, catalog path update, drop batch sync before status commit. Journaled as `move:dates:<key>`; `sift undo` moves files back to source (hash-checked, refuses edited destinations/occupied sources). Old `dates:` copy journals still remove links. Dry-run only writes `<data-dir>/manifests/dates.json`.
+- Move engine: revalidate source hash immediately before mutation, never overwrite, same-fs atomic no-replace rename first (Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW`), then hardlink+unlink, then cross-volume copy+fsync+verify+unlink source, batched journal intents/statuses, catalog path update, drop batch sync before status commit. Journaled as `move:dates:<key>`; `sift undo` moves files back to source (hash-checked, refuses edited destinations/occupied sources). Old `dates:` copy journals still remove links. Dry-run only writes `<data-dir>/manifests/dates.json`.
 - Dedup apply moves duplicate copies into `<out>/_staging/<op-id>/<root-id>/<relative-path>` (`move:staging:<kind>`), deterministic op id per plan for idempotency, undo restores originals. Old `quarantine:` journals remain undoable as copy removal.
 
 ## Safety Rules
 - No permanent deletion. Default dry-run; moves are journaled and reversible. Experimental organize/cluster may still copy/hardlink.
 - `--out` must not overlap a scan root (either direction); scan also filters the
   output tree if it sits under a root.
-- Place never replaces an existing destination: hardlink first; copy fallback
+- Place never replaces an existing destination: copy/hardlink placement uses hardlink first; copy fallback
   writes a synced temp, fsyncs, then links into place without overwrite.
 - Durable intent journal: intent row committed (`synchronous=FULL`) before any
   file is placed, status set to `ok`/`failed` after. Startup reconciler adopts
@@ -123,7 +123,7 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 
 | Path | Writer | Guarantee |
 |---|---|---|
-| `<out>/<date-key>/...`, `<out>/_staging/...` | `mover::execute_moves` via dates / dedup apply | Batched intent rows before move; hash revalidation; no-replace; same-fs link+unlink or copy+fsync+verify+unlink; dirs synced before status commit; reconcile adopts/fails; catalog paths updated |
+| `<out>/<date-key>/...`, `<out>/_staging/...` | `mover::execute_moves` via dates / dedup apply | Batched intent rows before move; hash revalidation; no-replace; same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink; dirs synced before status commit; reconcile adopts/fails; catalog paths updated |
 | legacy `<out>/_quarantine/...`, experimental `sorted/...`, `_review/...` | `fsutil::place_no_replace` via cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; existing destination never overwritten; orphan temp cleaned by reconciler |
 | `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
 | `<data-dir>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |

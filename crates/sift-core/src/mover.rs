@@ -49,6 +49,7 @@ pub struct MoveReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MoveVia {
+    Rename,
     Link,
     Copy,
 }
@@ -56,7 +57,7 @@ pub(crate) enum MoveVia {
 impl MoveVia {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            MoveVia::Link => "move",
+            MoveVia::Rename | MoveVia::Link => "move",
             MoveVia::Copy => "copy",
         }
     }
@@ -132,6 +133,13 @@ fn move_path_inner(
     fsutil::create_parent(dst)?;
 
     if !force_copy {
+        match fsutil::rename_no_replace(src, dst) {
+            Ok(()) => return Ok(MoveVia::Rename),
+            Err(e) if fsutil::is_exists_error(&e) => {
+                bail!("destination exists: {}", dst.display());
+            }
+            Err(_) => {}
+        }
         match fs::hard_link(src, dst) {
             Ok(()) => {
                 if let Err(e) = fs::remove_file(src) {
@@ -410,6 +418,26 @@ mod tests {
         assert!(err.contains("destination exists"), "{err}");
         assert_eq!(fs::read(&src).unwrap(), b"source");
         assert_eq!(fs::read(&dst).unwrap(), b"existing");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android"
+    ))]
+    #[test]
+    fn same_filesystem_move_uses_no_replace_rename() {
+        let dir = tmpdir("rename");
+        let src = dir.join("a.jpg");
+        let dst = dir.join("out").join("a.jpg");
+        fs::write(&src, b"rename-data").unwrap();
+        let expected = hash_bytes(b"rename-data");
+        let via = move_path(&src, &dst, &expected, false, None).unwrap();
+        assert_eq!(via, MoveVia::Rename);
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"rename-data");
         fs::remove_dir_all(&dir).unwrap();
     }
 

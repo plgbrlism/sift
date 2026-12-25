@@ -1111,3 +1111,18 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   `FlushFileBuffers` requires a write handle.
 - Docs: added `docs/12-ui-architecture.md` (shared core/API contract, GPUI plan, Compose/Android plan, post-CLI roadmap);
   updated 00-index, 02/07/10/roadmap/README; restored and refreshed `docs/benchmarks-results.json` with slim release results.
+
+---
+
+## 2026-12-25 - Safety batch A: no-replace rename moves for exFAT/FAT32
+
+### Achieved
+- `fsutil::rename_no_replace`: platform atomic no-replace rename using Linux/Android `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without replace flag. Added `libc` target dependency for Unix.
+- `mover::move_path_inner` now tries no-replace rename first on same-fs moves, then hardlink+unlink, then copy+fsync+verify+unlink fallback. `MoveVia::Rename` reports `move` in manifests to preserve schema. `fsutil::move_no_replace` (trash restore/path moves) also uses rename first.
+- Refuses existing destination on all paths, including raw Windows error codes 80/183; rename failures other than exists fall through safely (EXDEV/unsupported -> link/copy fallback).
+- Tests added: no-replace rename rejects existing dst and preserves both, concurrent rename has exactly one winner, same-fs mover uses rename path. Forced-copy fallback and ENOSPC cleanup tests remain passing.
+- Docs updated: 02 architecture move path/write table, 03 constraints, 04 phase1, 07 CLI behavior/apply manifest wording.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`: 73 core + 9 CLI integration pass.
+- exFAT/FAT32 loopback test gap: no `mkfs.exfat` installed and loop mount unavailable without root (`mount: Permission denied`). Forced-copy tests cover fallback; manual exFAT/FAT32 hardware test still open (verify renameat2/mount behavior and no-overwrite on a real volume).
