@@ -13,6 +13,8 @@ mod fsutil;
 mod heif;
 mod media;
 mod models;
+#[allow(dead_code)]
+mod mover;
 mod organize;
 mod progress;
 mod review;

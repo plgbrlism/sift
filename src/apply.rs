@@ -113,7 +113,7 @@ fn append_jsonl(path: &Path, line: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn new_op_id() -> String {
+pub(crate) fn new_op_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -185,7 +185,7 @@ pub(crate) fn journal_finish_clean(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_journal_line(
+pub(crate) fn append_journal_line(
     state: &Path,
     op_id: &str,
     op: &str,
@@ -258,6 +258,65 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
                         .errors
                         .push(format!("unfinished clean rollback of {}: {e:#}", entry.src));
                 }
+            }
+            continue;
+        }
+        if entry.op.starts_with("move:") {
+            if entry.src.is_empty() || entry.dst.is_empty() {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
+                continue;
+            }
+            let src = resolve_journal_path(&entry.src);
+            let dst = resolve_journal_path(&entry.dst);
+            let dst_canon = fsutil::resolve_existing(&dst);
+            let dst_meta = fs::symlink_metadata(&dst).ok();
+            let dst_ok = dst_meta
+                .as_ref()
+                .is_some_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                && dst_canon.starts_with(&out_canon)
+                && hash_file(&dst).map(|h| h == entry.hash).unwrap_or(false);
+            if !dst_ok {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
+                continue;
+            }
+            let mut completed = true;
+            if fs::symlink_metadata(&src).is_ok() {
+                let src_meta = fs::symlink_metadata(&src).ok();
+                let src_same = src_meta
+                    .as_ref()
+                    .is_some_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                    && hash_file(&src).map(|h| h == entry.hash).unwrap_or(false);
+                if src_same {
+                    match fs::remove_file(&src) {
+                        Ok(()) => {
+                            let _ =
+                                fsutil::sync_dir(src.parent().unwrap_or_else(|| Path::new(".")));
+                        }
+                        Err(e) => {
+                            completed = false;
+                            report
+                                .errors
+                                .push(format!("finish move remove {}: {e:#}", src.display()));
+                        }
+                    }
+                } else {
+                    completed = false;
+                    report.errors.push(format!(
+                        "unfinished move of {}: source still exists with different content",
+                        entry.src
+                    ));
+                }
+            }
+            if completed {
+                cat.rename_file_path(&entry.src, &entry.dst)?;
+                let _ = fsutil::sync_dir(dst.parent().unwrap_or_else(|| Path::new(".")));
+                cat.set_journal_status(entry.id, "ok")?;
+                report.adopted += 1;
+            } else {
+                cat.set_journal_status(entry.id, "failed")?;
+                report.failed += 1;
             }
             continue;
         }

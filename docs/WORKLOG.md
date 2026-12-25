@@ -996,3 +996,22 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70 (8 ignored red specs).
 - Red run: 0 passed, 8 failed as expected.
+
+---
+
+## 2026-12-25 — CLI finalization batch 3: reversible move engine core
+
+### Achieved
+- Added `src/mover.rs`:
+  - `MoveRequest`/`MoveReport`; full source hash revalidation before mutation; symlink/regular-file checks; destination no-overwrite.
+  - same-fs `hard_link` + unlink path; copy fallback (cross-volume/unsupported hardlink) with temp fsync, hash verify, mtime preserve, no-replace install, fsync dst, then unlink source; rollback dst on unlink failure.
+  - batched durable journal intents (256/batch transaction) and batched status + catalog path commits; parent dir fsync before status commit; JSONL audit lines.
+  - debug-only `SIFT_TEST_FAILPOINT` hooks: `intent_before_move`, `move_before_commit`, `copy_write_enospc` (forced copy partial write cleanup).
+- Catalog: `insert_journal_intents`, `commit_moves` (journal statuses + files path rename in one tx), `rename_file_path`.
+- Reconcile handles `move:` intents: adopts completed destination (updates catalog path), finishes both-present same-hash state by unlinking source, marks unstarted intents failed.
+- Undo handles `move:` ops by hash-verified move back to source with conflict refusal; old copy/date ops still remove links; user-edited destinations refused.
+- Unit tests: changed source refusal, collision no-overwrite, forced copy hash verify+unlink, disk-full partial cleanup, catalog path update+journal batch, failpoint intent/move reconcile, undo move edited/restore.
+- Batch 2 black-box specs remain ignored until batch 4 wires dates/dedup CLI to move engine.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 78/78 (8 ignored red specs).

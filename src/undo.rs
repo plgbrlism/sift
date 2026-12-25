@@ -205,6 +205,147 @@ pub fn undo(
             }
             continue;
         }
+        if entry.op.starts_with("move:") {
+            progress.inc(1);
+            if entry.src.is_empty() || entry.dst.is_empty() {
+                report.skipped += 1;
+                continue;
+            }
+            let dst = resolve_journal_path(&entry.dst);
+            let src = resolve_journal_path(&entry.src);
+            let dst_canon = dst
+                .canonicalize()
+                .unwrap_or_else(|_| fsutil::resolve_existing(&dst));
+            if !dst_canon.starts_with(&out_canon) {
+                report.errors.push(UndoError {
+                    path: entry.dst.clone(),
+                    stage: "outside_out".into(),
+                    error: "refusing to move path outside output root".into(),
+                });
+                continue;
+            }
+            if !dst.exists() {
+                report.skipped += 1;
+                continue;
+            }
+            if !dst.is_file() {
+                report.errors.push(UndoError {
+                    path: entry.dst.clone(),
+                    stage: "not_file".into(),
+                    error: "refusing to undo move of non-file".into(),
+                });
+                continue;
+            }
+            match hash_file(&dst) {
+                Ok(h) if h == entry.hash => {}
+                Ok(_) => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "modified".into(),
+                        error: "file content differs from journaled hash; refusing to move back"
+                            .into(),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "hash".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            }
+            if fs::symlink_metadata(&src).is_ok() {
+                report.errors.push(UndoError {
+                    path: entry.src.clone(),
+                    stage: "restore_conflict".into(),
+                    error: "original path is occupied; refusing to overwrite".into(),
+                });
+                continue;
+            }
+            let (jid, op_id) = match journal_start(cat, "undo", &entry.dst, &entry.src, &entry.hash)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "journal_intent".into(),
+                        error: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            };
+            match crate::mover::move_path(&dst, &src, &entry.hash, false, None) {
+                Ok(_) => {
+                    let verified = hash_file(&src).map(|h| h == entry.hash).unwrap_or(false);
+                    if verified {
+                        report.restored += 1;
+                        cat.set_journal_status(entry.id, "restored")?;
+                        let _ = journal_finish(
+                            cat,
+                            state,
+                            jid,
+                            &op_id,
+                            "undo",
+                            "undo",
+                            &entry.dst,
+                            &entry.src,
+                            &entry.hash,
+                            "ok",
+                        );
+                        let mut parent = dst.parent();
+                        while let Some(p) = parent {
+                            if p == out_canon || !p.starts_with(&out_canon) {
+                                break;
+                            }
+                            if fs::remove_dir(p).is_err() {
+                                break;
+                            }
+                            parent = p.parent();
+                        }
+                    } else {
+                        let _ = journal_finish(
+                            cat,
+                            state,
+                            jid,
+                            &op_id,
+                            "undo",
+                            "undo",
+                            &entry.dst,
+                            &entry.src,
+                            &entry.hash,
+                            "failed",
+                        );
+                        report.errors.push(UndoError {
+                            path: entry.src.clone(),
+                            stage: "hash_after_restore".into(),
+                            error: "restored file hash mismatch".into(),
+                        });
+                    }
+                }
+                Err(e) => {
+                    let _ = journal_finish(
+                        cat,
+                        state,
+                        jid,
+                        &op_id,
+                        "undo",
+                        "undo",
+                        &entry.dst,
+                        &entry.src,
+                        &entry.hash,
+                        "failed",
+                    );
+                    report.errors.push(UndoError {
+                        path: entry.dst.clone(),
+                        stage: "restore".into(),
+                        error: format!("{e:#}"),
+                    });
+                }
+            }
+            continue;
+        }
         if !is_sift_created(&entry.op) {
             continue;
         }

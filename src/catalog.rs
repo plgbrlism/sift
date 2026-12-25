@@ -341,6 +341,58 @@ impl Catalog {
         Ok(())
     }
 
+    /// Insert a batch of move intents in one transaction.
+    #[allow(dead_code)]
+    pub fn insert_journal_intents(
+        &mut self,
+        rows: &[(&str, &str, &str, &str, &str)],
+    ) -> Result<Vec<i64>> {
+        let tx = self.conn.transaction()?;
+        let mut ids = Vec::with_capacity(rows.len());
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO journal (op_id, op, src, dst, hash, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'intent')",
+            )?;
+            for (op_id, op, src, dst, hash) in rows {
+                stmt.execute(params![op_id, op, src, dst, hash])?;
+                ids.push(tx.last_insert_rowid());
+            }
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    /// Commit move statuses and catalog path updates together.
+    #[allow(dead_code)]
+    pub fn commit_moves(
+        &mut self,
+        statuses: &[(i64, &str)],
+        path_updates: &[(String, String)],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare("UPDATE journal SET status = ?1 WHERE id = ?2")?;
+            for (id, status) in statuses {
+                stmt.execute(params![status, id])?;
+            }
+            let mut rename = tx.prepare("UPDATE files SET path = ?1 WHERE path = ?2")?;
+            for (old, new) in path_updates {
+                rename.execute(params![new, old])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn rename_file_path(&mut self, old: &str, new: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE files SET path = ?1 WHERE path = ?2",
+            params![new, old],
+        )?;
+        Ok(())
+    }
+
     pub fn update_journal(
         &mut self,
         id: i64,
