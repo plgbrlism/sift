@@ -975,3 +975,24 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
 - Local Unix smoke run matches CI script.
+
+---
+
+## 2026-12-25 — CLI finalization batch 2: move safety red specs
+
+### Achieved
+- Added `tests/move_safety.rs` black-box safety specs, all initially `#[ignore]` so main CI stays green while behavior is pending batches 3-4:
+  - destination collision never overwrites and keeps source
+  - changed source after scan is revalidated and not moved
+  - symlink source is not followed or moved
+  - `--out` inside root allowed with scan exclusion and no recursion
+  - undo after user edits destination refuses and preserves edit
+  - crash failpoints `intent_before_move` and `move_before_commit` recover via reconcile
+  - disk-full failpoint `copy_write_enospc` keeps source, no partial/tmp files
+  - dedup duplicate moves to `<out>/_staging/<op-id>/` and undo restores
+- Verified all 8 specs fail against current code (`cargo test --test move_safety -- --ignored --test-threads=1`).
+- Failpoints use debug-only `SIFT_TEST_FAILPOINT` contract to be implemented by move engine.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70 (8 ignored red specs).
+- Red run: 0 passed, 8 failed as expected.
