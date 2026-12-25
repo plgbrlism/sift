@@ -1073,3 +1073,24 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Default: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 68 core + 9 CLI integration tests pass.
 - Semantic: `cargo clippy --all-targets --features semantic -- -D warnings`, `cargo test --offline --features semantic`: 79 core + 9 integration pass.
 - `cargo build --release` workspace produces `target/release/sift` slim binary.
+
+---
+
+## 2026-12-25 — CLI finalization batch 7: benchmarks, license audit, docs, 11k gate
+
+### Achieved
+- Workspace release scripts updated: `sift-cli` depends on `sift-core` with version; `scripts/release.sh` bumps both and publishes with `cargo publish --workspace`; `scripts/bench_scale.py` updated for `--out`/`--data-dir`/`--cache-dir`, dates stage, semantic flags.
+- Accuracy benchmark rerun on release slim build: synthetic 115-file eval set, 62/62 positive pairs detected (0% miss), 69 predicted pairs (62 TP, 7 FP), precision 89.86%, FPR 0.1078%, 1.097 s; matches docs/09 published metrics.
+- Release benchmark (slim workspace binary): 10k scan 0.772 s / dedup exact 0.041 s; 100k scan 7.125 s / dedup exact 0.285 s; peak RSS < 100 MB.
+- 11k move + undo safety gate on hardlink snapshot of real library (temp dirs, originals untouched):
+  - scan 11,195 media (1 unsupported) 106.155 s
+  - `dates --apply`: 11,195 moved (same-fs link moves), 85 month groups, 0 errors, 128.330 s
+  - `undo`: restored 11,195, 0 errors, 447.707 s
+  - sha256 manifest of all 11,196 files before/after identical; output empty; source restored.
+- License audit: created `docs/11-license-audit.md` from `cargo metadata --locked` default (158 packages, 0 missing licenses) and `--all-features` (512 packages, 0 missing); no GPL/AGPL; MPL-2.0 option-ext via directories, semantic adds colored/r-efi dual; workspace crates Apache-2.0.
+- Docs updated: README docs link, 00-index, 09-eval rerun, 10-benchmarks release + 11k gate, roadmap status, 11-license-audit new, WORKLOG.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` + `--features semantic`, `cargo test --offline --locked` default 68 core + 9 integration; semantic 79 core + 9 integration.
+- 11k gate passed (hashes match, moved and restored).
+- Open: undo per-entry SQLite FULL sync makes 11k undo 7.5 min; batch it later if needed.

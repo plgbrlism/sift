@@ -6,10 +6,11 @@ Usage:
   scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup --workdir target/bench
   scripts/bench_scale.py --sizes 10k --stages run --binary target/release/sift
 
-Stages: scan, dedup, embed, cluster, classify, organize, run.
+Stages: scan, dedup, dates, embed, cluster, classify, organize, run.
 Default `dedup` stage runs `dedup plan --kinds exact` (no image decode) on
-synthetic placeholder `.jpg` files; use real media + model for full pipeline
-runs. Outputs a markdown table and JSON.
+synthetic placeholder `.jpg` files; use real media for full pipeline runs.
+Semantic stages require a CLI built with `--features semantic`.
+Outputs a markdown table and JSON.
 """
 import argparse
 import json
@@ -95,17 +96,15 @@ def run_measured(cmd: list[str], env: dict | None = None) -> dict:
         err_f.close()
 
 
-def stage_commands(binary: str, out: Path, root: Path, stages: list[str], kinds: str, model: str | None):
-    base = [binary, "--out", str(out), "--progress", "never", "--json"]
-    if model:
-        base += ["--model", model]
+def stage_commands(binary: str, out: Path, data: Path, cache: Path, root: Path, stages: list[str], kinds: str, model: str | None):
+    base = [binary, "--out", str(out), "--data-dir", str(data), "--cache-dir", str(cache), "--progress", "never", "--json"]
 
     def ensure_taxonomy():
-        tax = out / "taxonomy.toml"
+        tax = data / "taxonomy.toml"
         if not tax.is_file():
-            out.mkdir(parents=True, exist_ok=True)
+            data.mkdir(parents=True, exist_ok=True)
             subprocess.run(
-                [binary, "--out", str(out), "--progress", "never", "taxonomy", "init", "--file", str(tax)],
+                [binary, "--out", str(out), "--data-dir", str(data), "--cache-dir", str(cache), "--progress", "never", "taxonomy", "init", "--file", str(tax)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
@@ -118,16 +117,18 @@ def stage_commands(binary: str, out: Path, root: Path, stages: list[str], kinds:
             cmds[st] = base + ["scan", str(root)]
         elif st == "dedup":
             cmds[st] = base + ["dedup", "plan", "--kinds", kinds]
+        elif st == "dates":
+            cmds[st] = base + ["dates", "--apply"]
         elif st == "embed":
-            cmds[st] = base + ["embed"]
+            cmds[st] = base + ["embed"] + (["--model", model] if model else [])
         elif st == "cluster":
-            cmds[st] = base + ["cluster"]
+            cmds[st] = base + ["cluster"] + (["--model", model] if model else [])
         elif st == "classify":
             tax = ensure_taxonomy()
-            cmds[st] = base + ["classify", "--taxonomy", tax]
+            cmds[st] = base + ["classify", "--taxonomy", tax] + (["--model", model] if model else [])
         elif st == "organize":
             tax = ensure_taxonomy()
-            cmds[st] = base + ["organize", "--taxonomy", tax, "--apply"]
+            cmds[st] = base + ["organize", "--taxonomy", tax, "--apply"] + (["--model", model] if model else [])
         elif st == "run":
             cmds[st] = base + ["run", str(root), "--apply"]
         else:
@@ -163,16 +164,21 @@ def main():
         print(f"generating/checking {n} files in {root} ...", file=sys.stderr)
         make_dataset(root, n)
         out = work / f"out-{n}"
-        if out.exists():
-            shutil.rmtree(out)
-        out.mkdir(parents=True)
-        cmds = stage_commands(binary, out, root, stages, args.kinds, args.model)
+        data = work / f"data-{n}"
+        cache = work / f"cache-{n}"
+        for p in (out, data, cache):
+            if p.exists():
+                shutil.rmtree(p)
+            p.mkdir(parents=True)
+        cmds = stage_commands(binary, out, data, cache, root, stages, args.kinds, args.model)
         for st in stages:
             cmd = cmds[st]
             print(f"[{n}] {st}: {' '.join(cmd)}", file=sys.stderr)
             m = run_measured(cmd)
             set_app, set_alloc = dir_bytes(root)
             out_app, out_alloc = dir_bytes(out)
+            _, data_alloc = dir_bytes(data)
+            out_alloc += data_alloc
             row = {
                 "files": n,
                 "stage": st,
@@ -196,7 +202,8 @@ def main():
                 break
         if not args.keep:
             shutil.rmtree(set_dir, ignore_errors=True)
-            shutil.rmtree(out, ignore_errors=True)
+            for p in (out, data, cache):
+                shutil.rmtree(p, ignore_errors=True)
 
     print("\n| Files | Stage | Wall s | CPU s | Peak RSS MB | Set disk MB (alloc) | Out disk MB (alloc) | Exit |")
     print("|---:|---|---:|---:|---:|---:|---:|---:|")

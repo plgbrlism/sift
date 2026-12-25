@@ -16,7 +16,7 @@ default = []
 semantic = ["sift-core/semantic"]
 
 [dependencies]
-sift-core = { path = "../sift-core" }
+sift-core = { path = "../sift-core", version = "0.2.0" }
 anyhow.workspace = true
 clap.workspace = true
 directories.workspace = true

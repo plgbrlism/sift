@@ -67,6 +67,9 @@ fi
 tmp="$(mktemp)"
 awk -v ver="$next" 'BEGIN{done=0} /^version = "/ && !done {sub(/^version = "[^"]*"/, "version = \"" ver "\""); done=1} {print}' Cargo.toml > "$tmp"
 mv "$tmp" Cargo.toml
+tmp="$(mktemp)"
+sed -E "s/(sift-core = \{ path = \"\.\.\/sift-core\", version = \")[^\"]*(\" \})/\1${next}\2/" crates/sift-cli/Cargo.toml > "$tmp"
+mv "$tmp" crates/sift-cli/Cargo.toml
 if [[ $skip_update -eq 1 ]]; then
   cargo update -w
 else
@@ -76,20 +79,20 @@ fi
 # --- gate --------------------------------------------------------------------
 if ! cargo fmt --check || ! cargo clippy --all-targets -- -D warnings || ! cargo test; then
   echo "checks failed; rolling back the bump" >&2
-  git checkout -- Cargo.toml Cargo.lock
+  git checkout -- Cargo.toml Cargo.lock crates/sift-cli/Cargo.toml
   exit 1
 fi
 
 # --- commit (must precede publish: cargo publish refuses a dirty tree) -------
 prev_head=$(git rev-parse HEAD)
-git add Cargo.toml Cargo.lock
+git add Cargo.toml Cargo.lock crates/sift-cli/Cargo.toml
 git commit -m "release: bump to version $next"
 
 # --- publish to crates.io (from the committed tree; before any push) ---------
 if [[ $skip_publish -eq 1 ]]; then
   echo "    (skip: crates.io publish)"
 else
-  publish_out=$(cargo publish 2>&1) && publish_ok=1 || publish_ok=0
+  publish_out=$(cargo publish --workspace 2>&1) && publish_ok=1 || publish_ok=0
   if [[ $publish_ok -eq 1 ]]; then
     echo "$publish_out" | tail -3
   elif printf '%s\n' "$publish_out" | grep -qiE "already (exists|uploaded)"; then

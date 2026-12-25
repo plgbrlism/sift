@@ -128,3 +128,33 @@ scan 1m32s; dedup plan 6m45s; embed 41m40s wall with **peak RSS 8.69 GB**;
 cluster 4.6 s; classify 1.7 s; organize 1.37 s. Batch 20 added memory bounds
 (decode cap, batch 4, f16 cluster); a fresh full-archive run is in progress for
 updated numbers.
+
+
+## Workspace Slim Release Benchmarks (2026-12-25, CLI finalization batch 7)
+
+Binary: `target/release/sift` (workspace `sift-core` + `sift-cli`, default features, no semantic deps),
+`scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup --workdir target/bench7`.
+
+| Files | Stage | Wall s | CPU s | Peak RSS MB | Set disk MB (alloc) | Out disk MB (alloc) |
+|---:|---|---:|---:|---:|---:|---:|
+| 10,000 | scan | 0.772 | 2.772 | 24.4 | 39.1 | 4.1 |
+| 10,000 | dedup plan exact | 0.041 | 0.030 | 19.2 | 39.1 | 4.1 |
+| 100,000 | scan | 7.125 | 31.626 | 97.7 | 390.6 | 39.9 |
+| 100,000 | dedup plan exact | 0.285 | 0.275 | 72.6 | 390.6 | 39.9 |
+
+Synthetic placeholder JPEGs; wall includes startup; out disk includes state data dir. Exact dedup rejects
+invalid image signatures only when perceptual kinds are requested; exact stage is hash-only.
+
+### 11k Move + Undo Safety Gate (2026-12-25)
+
+Fixture: hardlink snapshot of real library under `/home/paul/Pictures/.sift-11k-snapshot`
+(11,196 files: 11,195 media + 1 unsupported; originals untouched), output/state/cache under temp dirs,
+release slim binary.
+
+- `scan`: 11,195 hashed, 0 reused, 1 unsupported skipped; 106.155 s wall.
+- `dates --apply` (month): 11,195 moved (11,195 same-fs link moves, 0 cross-volume copies), 11,174 dated,
+  21 undated, 85 groups, 0 errors; 128.330 s wall. Source tree left only 1 unsupported file; output 11,195 files.
+- `undo`: restored 11,195 moved files, removed 0, skipped 0, errors 0; 447.707 s wall. Output empty;
+  source tree back to 11,196 files. sha256 manifest of all 11,196 files before and after `diff` exact match.
+- Open benchmark finding: undo still journals per-file with SQLite `synchronous=FULL` (batching undo like
+  `mover::execute_moves` would cut the 7.5 min undo time substantially).

@@ -1,6 +1,6 @@
 # Roadmap to an Industry-Standard Release
 
-Status: v0.2.0 + Batch 23, audited 2026-12-24; real-archive validated 2026-12-25.
+Status: v0.2.0 + CLI finalization batches 1-7, audited 2026-12-24; moved-date safe gate validated 2026-12-25.
 Default sorter is now dedup + dated-folder hardlink sorter; Phase 2 semantic pipeline is experimental and opt-in.
 
 This document maps the release-readiness table to the current codebase, records the

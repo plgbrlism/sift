@@ -132,3 +132,10 @@ Runs all dedup kinds including `video`.
 - `predicted[]`: `kind`, `groups`, `predicted_pairs`, `true_positive_pairs`,
   `false_positive_pairs`, `precision`, `false_positive_rate`,
   `false_positive_examples` (up to 5).
+
+
+## Rerun (2026-12-25, workspace slim release build)
+
+- Command: `scripts/make_eval_set.py --out /tmp/opencode/sift-eval-7` (115 files, 63 label items) then release `sift eval --set ...` with temp `--out/--data-dir/--cache-dir`.
+- Result: 62/62 positive pairs detected, miss 0%; predicted 69 pairs (62 TP, 7 FP), precision 89.86%, FPR 0.1078%; same per-kind numbers as above (exact/creation/resized/video 100% precision/recall; similar 85.11% precision review-only).
+- Wall time: 1.097 s (release slim binary, no semantic feature).
