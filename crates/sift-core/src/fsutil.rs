@@ -40,16 +40,13 @@ pub fn resolve_existing(path: &Path) -> PathBuf {
 
 /// True when a filesystem operation failed because the destination exists.
 pub(crate) fn is_exists_error(e: &io::Error) -> bool {
-    if e.kind() == io::ErrorKind::AlreadyExists {
-        return true;
-    }
     #[cfg(target_os = "windows")]
     {
-        matches!(e.raw_os_error(), Some(80 | 183))
+        e.kind() == io::ErrorKind::AlreadyExists || matches!(e.raw_os_error(), Some(80 | 183))
     }
     #[cfg(not(target_os = "windows"))]
     {
-        false
+        e.kind() == io::ErrorKind::AlreadyExists
     }
 }
 
