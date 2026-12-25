@@ -371,7 +371,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("sift-mover-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        dir
+        dir.canonicalize().unwrap()
     }
 
     fn hash_bytes(bytes: &[u8]) -> String {
