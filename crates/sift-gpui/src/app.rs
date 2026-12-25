@@ -9,9 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
     Focusable, FontWeight, ImageCache, ImageCacheError, ImageCacheItem, IntoElement, KeyBinding,
-    KeyDownEvent, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage, Resource,
-    SharedString, Styled, Subscription, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowOptions, div, hash, img, px, relative, rgb, rgba, size, uniform_list,
+    ListAlignment, ListState, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage,
+    Resource, SharedString, Styled, Subscription, TitlebarOptions, Window, WindowAppearance,
+    WindowBounds, WindowOptions, div, hash, img, list, px, relative, rgb, rgba, size,
 };
 use sift_core::error::ErrorCode;
 use sift_core::progress::{CancelToken, Progress, ProgressEvent};
@@ -37,8 +37,8 @@ use sift_gpui::design::{
     TAB_HEIGHT, active, set_active,
 };
 use sift_gpui::library::{
-    BentoBand, DEFAULT_LIMIT, Library, MediaFilter, MediaItem, bento_bands, filtered_indices,
-    filtered_indices_query, grid_columns_for, scan_media,
+    BentoBand, DEFAULT_LIMIT, Library, MediaFilter, MediaItem, bento_bands_expanded,
+    filtered_indices, filtered_indices_query, grid_columns_for, scan_media,
 };
 
 gpui_kit::actions!(
@@ -551,26 +551,6 @@ fn icon_button(
         .child(Icon::new(icon).size(px(18.)))
 }
 
-fn overlay_button(id: &'static str, label: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .h(px(36.))
-        .px(px(12.))
-        .rounded(px(RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(0xFFFFFF))
-        .border_1()
-        .border_color(rgba(0xFFFFFF33))
-        .hover(|style| style.bg(rgba(0xFFFFFF1A)))
-        .aria_label(label)
-        .child(label)
-}
-
 fn section_card() -> gpui_kit::Div {
     div()
         .w_full()
@@ -714,12 +694,13 @@ pub struct GalleryApp {
     is_dark: bool,
     thumbs: ThumbnailStore,
     focus_handle: FocusHandle,
-    preview: Option<usize>,
+    grid_list: ListState,
+    grid_list_key: Option<(usize, usize, Option<usize>, u32)>,
     bento_cache: Option<BentoCache>,
 }
 
 struct BentoCache {
-    key: (usize, usize),
+    key: (usize, usize, Option<usize>),
     bands: Rc<Vec<BentoBand>>,
 }
 
@@ -786,7 +767,8 @@ impl GalleryApp {
             is_dark,
             thumbs,
             focus_handle,
-            preview: None,
+            grid_list: ListState::new(0, ListAlignment::Top, px(600.)),
+            grid_list_key: None,
             bento_cache: None,
         };
         cx.spawn(async move |this, cx| {
@@ -856,7 +838,6 @@ impl GalleryApp {
     }
 
     fn navigate(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        self.preview = None;
         self.model.navigate(screen);
         self.settings.last_screen = screen;
         self.persist_settings();
@@ -901,55 +882,13 @@ impl GalleryApp {
         cx.notify();
     }
 
-    fn open_preview(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = Some(index);
-        self.preview = Some(index);
-        self.focus_handle.focus(window, cx);
-        cx.notify();
-    }
-
-    fn close_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview = None;
-        cx.notify();
-    }
-
-    fn preview_step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(current) = self.preview else {
-            return;
+    fn toggle_tile(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.selected = if self.selected == Some(index) {
+            None
+        } else {
+            Some(index)
         };
-        let Some(position) = self.filtered.iter().position(|&index| index == current) else {
-            return;
-        };
-        let next = position as isize + delta;
-        if next < 0 || next >= self.filtered.len() as isize {
-            return;
-        }
-        let index = self.filtered[next as usize];
-        self.selected = Some(index);
-        self.preview = Some(index);
         cx.notify();
-    }
-
-    fn on_root_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.preview.is_none() {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "left" | "up" => {
-                window.prevent_default();
-                self.preview_step(-1, cx);
-            }
-            "right" | "down" => {
-                window.prevent_default();
-                self.preview_step(1, cx);
-            }
-            _ => {}
-        }
     }
 
     fn on_action_toggle_sidebar(
@@ -1025,9 +964,7 @@ impl GalleryApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.preview.is_some() {
-            self.preview = None;
-        } else if self.model.confirm.is_some() {
+        if self.model.confirm.is_some() {
             self.model.clear_confirm();
         } else if self.model.error.is_some() {
             self.model.clear_error();
@@ -1189,6 +1126,11 @@ impl GalleryApp {
             self.filter,
             query.as_ref(),
         ));
+        if let Some(selected) = self.selected
+            && !self.filtered.contains(&selected)
+        {
+            self.selected = None;
+        }
     }
 
     fn set_filter(&mut self, filter: MediaFilter, cx: &mut Context<Self>) {
@@ -1196,7 +1138,6 @@ impl GalleryApp {
             return;
         }
         self.filter = filter;
-        self.preview = None;
         self.recompute_filtered(cx);
         cx.notify();
     }
@@ -1205,7 +1146,6 @@ impl GalleryApp {
         self.total_found = library.total_found;
         self.items = Rc::new(library.items);
         self.selected = None;
-        self.preview = None;
         self.recompute_filtered(cx);
     }
 
@@ -1544,7 +1484,10 @@ impl GalleryApp {
             (window.viewport_size().width.as_f32() - sidebar_width - details_width).max(320.0);
         let density = self.settings.tile_density;
         let columns = grid_columns_for(content_width, density.base_width());
-        let key = (self.filtered.len(), columns);
+        let selected_pos = self
+            .selected
+            .and_then(|selected| self.filtered.iter().position(|&index| index == selected));
+        let key = (self.filtered.len(), columns, selected_pos);
         if self
             .bento_cache
             .as_ref()
@@ -1552,7 +1495,7 @@ impl GalleryApp {
         {
             self.bento_cache = Some(BentoCache {
                 key,
-                bands: Rc::new(bento_bands(key.0, columns)),
+                bands: Rc::new(bento_bands_expanded(key.0, columns, key.2)),
             });
         }
         let bands = self
@@ -1564,6 +1507,14 @@ impl GalleryApp {
             (content_width - 2.0 * GRID_PADDING - GRID_GAP * (columns - 1) as f32).max(64.0);
         let cell = (usable / columns as f32).max(48.0);
         let gap = GRID_GAP;
+        let list_key = (self.filtered.len(), columns, selected_pos, cell.to_bits());
+        if self.grid_list_key != Some(list_key) {
+            let scroll_top = self.grid_list.logical_scroll_top();
+            self.grid_list
+                .reset_with_uniform_height(bands.len(), px(2.0 * cell + 2.0 * gap));
+            self.grid_list.scroll_to(scroll_top);
+            self.grid_list_key = Some(list_key);
+        }
         let view = cx.entity();
         let items = self.items.clone();
         let filtered = self.filtered.clone();
@@ -1681,56 +1632,46 @@ impl GalleryApp {
                 .min_h(px(0.))
                 .min_w(px(0.))
                 .child(
-                    uniform_list("bento-grid", bands.len(), move |range, _window, _cx| {
-                        let bands = bands.clone();
-                        let filtered = filtered.clone();
-                        let items = items.clone();
-                        let cache = cache.clone();
-                        let thumbs = thumbs.clone();
-                        let view = view.clone();
-                        range
-                            .map(move |band_index| {
-                                let band = &bands[band_index];
-                                let mut children: Vec<AnyElement> =
-                                    Vec::with_capacity(band.tiles.len());
-                                for tile in &band.tiles {
-                                    let item_index = filtered[tile.item_index];
-                                    let item = &items[item_index];
-                                    let thumb = thumbs.thumbnail(&item.path, 256);
-                                    let tile_width =
-                                        tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap;
-                                    let tile_height =
-                                        tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
-                                    let x = GRID_PADDING + tile.col as f32 * (cell + gap);
-                                    let y = tile.row as f32 * (cell + gap);
-                                    children.push(
-                                        div()
-                                            .absolute()
-                                            .left(px(x))
-                                            .top(px(y))
-                                            .w(px(tile_width))
-                                            .h(px(tile_height))
-                                            .child(render_tile(
-                                                item.clone(),
-                                                item_index,
-                                                cache.clone(),
-                                                selected == Some(item_index),
-                                                view.clone(),
-                                                tile_width,
-                                                tile_height,
-                                                thumb,
-                                            ))
-                                            .into_any_element(),
-                                    );
-                                }
+                    list(self.grid_list.clone(), move |band_index, _window, _cx| {
+                        let band = &bands[band_index];
+                        let mut children: Vec<AnyElement> = Vec::with_capacity(band.tiles.len());
+                        for tile in &band.tiles {
+                            let item_index = filtered[tile.item_index];
+                            let item = &items[item_index];
+                            let expanded = selected == Some(item_index);
+                            let thumb =
+                                thumbs.thumbnail(&item.path, if expanded { 1024 } else { 256 });
+                            let tile_width = tile.cols as f32 * cell + (tile.cols - 1) as f32 * gap;
+                            let tile_height =
+                                tile.rows as f32 * cell + (tile.rows - 1) as f32 * gap;
+                            let x = GRID_PADDING + tile.col as f32 * (cell + gap);
+                            let y = tile.row as f32 * (cell + gap);
+                            children.push(
                                 div()
-                                    .relative()
-                                    .h(px(2.0 * cell + 2.0 * gap))
-                                    .w_full()
-                                    .children(children)
-                                    .into_any_element()
-                            })
-                            .collect()
+                                    .absolute()
+                                    .left(px(x))
+                                    .top(px(y))
+                                    .w(px(tile_width))
+                                    .h(px(tile_height))
+                                    .child(render_tile(
+                                        item.clone(),
+                                        item_index,
+                                        cache.clone(),
+                                        expanded,
+                                        view.clone(),
+                                        tile_width,
+                                        tile_height,
+                                        thumb,
+                                    ))
+                                    .into_any_element(),
+                            );
+                        }
+                        div()
+                            .relative()
+                            .h(px(band.rows as f32 * (cell + gap)))
+                            .w_full()
+                            .children(children)
+                            .into_any_element()
                     })
                     .h_full()
                     .w_full(),
@@ -2669,124 +2610,6 @@ impl GalleryApp {
         .into_any_element()
     }
 
-    fn render_preview_modal(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(item) = self.items.get(index) else {
-            return div().into_any_element();
-        };
-        let position = self
-            .filtered
-            .iter()
-            .position(|&item_index| item_index == index)
-            .map(|position| position + 1)
-            .unwrap_or(0);
-        let total = self.filtered.len();
-        if position > 0
-            && let Some(next_index) = self.filtered.get(position)
-            && let Some(next_item) = self.items.get(*next_index)
-        {
-            let _ = self.thumbs.thumbnail(&next_item.path, 1600);
-        }
-        let preview = self.thumbs.thumbnail(&item.path, 1600);
-        let body: AnyElement = match preview {
-            Some(path) => img(path)
-                .image_cache(&self.cache)
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.))
-                .text_color(rgb(0xFFFFFFB3))
-                .child("Loading preview...")
-                .into_any_element(),
-        };
-        div()
-            .id("preview-overlay")
-            .occlude()
-            .absolute()
-            .top(px(0.))
-            .left(px(0.))
-            .w_full()
-            .h_full()
-            .bg(rgba(0x000000E6))
-            .flex()
-            .flex_col()
-            .with_animation(
-                "preview-overlay",
-                Animation::new(Duration::from_millis(140)),
-                |element, t| element.opacity(t),
-            )
-            .child(
-                div()
-                    .h(px(64.))
-                    .w_full()
-                    .px(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(0xFFFFFF))
-                                    .truncate()
-                                    .child(item.name.clone()),
-                            )
-                            .child(div().text_size(px(12.)).text_color(rgb(0xFFFFFFB3)).child(
-                                format!(
-                                    "{} · {}",
-                                    item.ext.to_ascii_uppercase(),
-                                    item.path.display()
-                                ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .when(position > 1, |buttons| {
-                                buttons.child(overlay_button("preview-prev", "Previous").on_click(
-                                    cx.listener(|this, _, _, cx| this.preview_step(-1, cx)),
-                                ))
-                            })
-                            .when(position < total, |buttons| {
-                                buttons.child(overlay_button("preview-next", "Next").on_click(
-                                    cx.listener(|this, _, _, cx| this.preview_step(1, cx)),
-                                ))
-                            })
-                            .child(
-                                overlay_button("preview-close", "Close")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx))),
-                            ),
-                    ),
-            )
-            .child(div().flex_1().min_h(px(0.)).w_full().p(px(24.)).child(body))
-            .child(
-                div()
-                    .h(px(44.))
-                    .px(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .text_color(rgb(0xFFFFFF99))
-                    .child("Use arrow keys to move. Press Esc to close.")
-                    .child(format!("{position} of {total}")),
-            )
-            .into_any_element()
-    }
-
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.model.ready && self.model.busy.is_none() {
             return div()
@@ -2900,8 +2723,8 @@ fn render_tile(
         .overflow_hidden()
         .cursor_pointer()
         .hover(|style| style.shadow_md())
-        .on_click(move |_, window, cx| {
-            view.update(cx, |this, cx| this.open_preview(index, window, cx));
+        .on_click(move |_, _, cx| {
+            view.update(cx, |this, cx| this.toggle_tile(index, cx));
         })
         .child(image)
         .when_some(caption, |tile, caption| tile.child(caption))
@@ -2929,7 +2752,6 @@ impl Render for GalleryApp {
             .on_action(cx.listener(Self::on_action_zoom_reset))
             .on_action(cx.listener(Self::on_action_toggle_details))
             .on_action(cx.listener(Self::on_action_close_overlay))
-            .on_key_down(cx.listener(Self::on_root_key_down))
             .child(self.render_sidebar(cx));
         root = root.child(
             div()
@@ -2948,11 +2770,6 @@ impl Render for GalleryApp {
         }
         if let Some(progress) = self.model.busy.clone() {
             root = root.child(self.render_progress_modal(&progress, cx));
-        }
-        if let Some(index) = self.preview
-            && self.model.busy.is_none()
-        {
-            root = root.child(self.render_preview_modal(index, cx));
         }
         root
     }

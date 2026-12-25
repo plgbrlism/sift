@@ -630,3 +630,10 @@ Status: 2026-12-25.
 - The Library grid uses asymmetric bento bands with mixed tile sizes. The layout is stable for each filter and column count.
 - Select a photo to open a large preview. Use the arrow keys or Previous and Next to move between photos. Press `Esc` or Close to return to the grid.
 - UI settings save the theme, sidebar open state, tile size, details panel, and last screen. Old `sidebar_width` fields are ignored.
+
+## Update 2026-12-25: in-grid photo expansion
+
+- Remove the full-window photo preview overlay and arrow-key preview navigation.
+- Select a photo to expand its tile inside the bento grid. The tile spans up to 5x5 cells and uses a cached 1024 px thumbnail.
+- Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
+- Bands before the expanded tile keep their layout. Tiles after it flow below the expanded band.

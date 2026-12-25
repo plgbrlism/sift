@@ -18,7 +18,7 @@ struct Request {
 pub struct ThumbnailStore {
     cache_dir: PathBuf,
     tx: Sender<Request>,
-    preview_tx: Sender<Request>,
+    large_tx: Sender<Request>,
     requested: Arc<Mutex<HashSet<PathBuf>>>,
     failed: Arc<Mutex<HashSet<PathBuf>>>,
     completed: Arc<Mutex<Vec<()>>>,
@@ -27,7 +27,7 @@ pub struct ThumbnailStore {
 impl ThumbnailStore {
     pub fn new(cache_dir: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Request>();
-        let (preview_tx, preview_rx) = mpsc::channel::<Request>();
+        let (large_tx, large_rx) = mpsc::channel::<Request>();
         let requested = Arc::new(Mutex::new(HashSet::new()));
         let failed = Arc::new(Mutex::new(HashSet::new()));
         let completed = Arc::new(Mutex::new(Vec::new()));
@@ -60,14 +60,14 @@ impl ThumbnailStore {
             });
         };
         let rx = Arc::new(Mutex::new(rx));
-        let preview_rx = Arc::new(Mutex::new(preview_rx));
+        let large_rx = Arc::new(Mutex::new(large_rx));
         spawn_worker("sift-thumb-0".into(), rx.clone());
         spawn_worker("sift-thumb-1".into(), rx);
-        spawn_worker("sift-thumb-preview".into(), preview_rx);
+        spawn_worker("sift-thumb-large".into(), large_rx);
         Self {
             cache_dir: cache_dir.join("thumbs"),
             tx,
-            preview_tx,
+            large_tx,
             requested,
             failed,
             completed,
@@ -79,6 +79,7 @@ impl ThumbnailStore {
     }
 
     /// Return a ready thumbnail path, or queue one and return None.
+    /// Sizes above 512 px use the large-image worker for expanded grid tiles.
     pub fn thumbnail(&self, src: &Path, size: u32) -> Option<PathBuf> {
         let dst = self.thumbnail_path(src, size)?;
         if dst.is_file() {
@@ -95,11 +96,7 @@ impl ThumbnailStore {
         let mut requested = self.requested.lock().unwrap_or_else(|e| e.into_inner());
         if requested.insert(dst.clone()) {
             let _ = fs::create_dir_all(&self.cache_dir);
-            let sender = if size > 512 {
-                &self.preview_tx
-            } else {
-                &self.tx
-            };
+            let sender = if size > 512 { &self.large_tx } else { &self.tx };
             let _ = sender.send(Request {
                 src: src.to_path_buf(),
                 dst,
@@ -189,21 +186,25 @@ mod tests {
         let src = dir.join("image.png");
         test_png(&src);
         let small = store.thumbnail_path(&src, 128).unwrap();
-        let large = store.thumbnail_path(&src, 256).unwrap();
+        let large = store.thumbnail_path(&src, 1024).unwrap();
         assert_ne!(small, large);
         assert_eq!(store.thumbnail(&src, 128), None);
+        assert_eq!(store.thumbnail(&src, 1024), None);
         let deadline = Instant::now() + Duration::from_secs(5);
-        let ready = loop {
-            if let Some(path) = store.thumbnail(&src, 128) {
-                break path;
+        loop {
+            let small_ready = store.thumbnail(&src, 128).is_some();
+            let large_ready = store.thumbnail(&src, 1024).is_some();
+            if small_ready && large_ready {
+                break;
             }
-            assert!(Instant::now() < deadline, "thumbnail did not finish");
+            assert!(Instant::now() < deadline, "thumbnails did not finish");
             std::thread::sleep(Duration::from_millis(20));
-        };
-        assert!(ready.is_file());
+        }
+        assert!(small.is_file());
+        assert!(large.is_file());
         let deadline = Instant::now() + Duration::from_secs(5);
         let completed = loop {
-            if store.take_completed() >= 1 {
+            if store.take_completed() >= 2 {
                 break true;
             }
             if Instant::now() >= deadline {
@@ -211,7 +212,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert!(completed, "worker did not report completion");
+        assert!(completed, "workers did not report completion");
         let _ = fs::remove_dir_all(&dir);
     }
 

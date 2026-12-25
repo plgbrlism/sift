@@ -1243,3 +1243,21 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - Critical tests: bento bands cover all cells without overlap and vary by band; old settings JSON with `sidebar_width` loads; thumbnail generation and cache key. No extra preview UI tests.
 - Wayland smoke with temp `SIFT_DATA_DIR`/`SIFT_CACHE_DIR`/`SIFT_OUT`, old dark settings JSON, and 30 real images: app loaded 30 of 1,328 images, ignored `sidebar_width`, generated 7 cached thumbnails, and stayed alive until timeout.
 - Open check: manual visual review for sidebar collapse, bento shapes, and preview overlay.
+
+---
+
+## 2026-12-25 - GPUI grid expansion replaces full-window preview
+
+### Achieved
+- Removed the full-window preview overlay, scrim, Previous/Next/Close buttons, arrow-key preview navigation, focus swap, and 1600 px preview requests.
+- Clicking a grid tile now expands it in place inside the bento layout: 5x5 cells at 5 or more columns, 4x4 at 4, 3x3 at 3, and 2x3 at 2. The expanded band uses a cached 1024 px thumbnail from the large worker; normal tiles stay at 256 px.
+- Clicking another tile moves the expansion. Clicking the expanded tile again or pressing `Esc` collapses it. Filter or search changes clear selection when the selected photo is hidden.
+- Layout cache key now includes the selected filtered position. Bands before the expanded tile keep the normal layout; tiles after it flow below. Switched the virtualized grid from `uniform_list` to GPUI `list` so expanded bands can have variable height, and preserved the scroll anchor across layout resets.
+- Docs updated: README grid interaction text; roadmap appended with the in-grid expansion update; WORKLOG appended.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`.
+- `cargo test --locked`: 80 core + 12 CLI integration + 16 GPUI lib + 1 GPUI worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
+- Critical tests: expanded layout covers every item once with no overlap, clamps tile span per column count, keeps prefix bands equal to normal layout, and collapses to normal layout. Thumbnail test covers both 128 px and 1024 px worker paths.
+- Wayland smoke with temp folders and real images: app loaded, generated thumbnails, and stayed alive until timeout.
+- Open check: manual visual review for expanded tile sizing, scroll behavior, and click/collapse interaction.

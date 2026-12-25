@@ -66,7 +66,7 @@ The app remembers the theme, sidebar open state, tile size, details panel, and l
 
 Use the sidebar button or `Ctrl+B` to show or hide the sidebar. The open sidebar shows icons and labels. The closed sidebar shows icons only. Use the theme button in the header to switch between light and dark theme.
 
-Select a photo to open a large preview. Use the arrow keys or Previous and Next to move between photos. Press `Esc` or Close to return to the grid.
+Select a photo to expand its tile inside the grid. The expanded tile spans up to 5x5 cells. Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
 
 Keys:
 
@@ -76,7 +76,7 @@ Keys:
 - `Ctrl+R`: rescan the folder.
 - `Ctrl+-`, `Ctrl+=`, `Ctrl+0`: change tile size.
 - `Ctrl+Shift+S`: open Settings.
-- `Esc`: close the preview or a dialog, or clear the selection.
+- `Esc`: collapse the expanded photo, close a dialog, or clear the selection.
 
 The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
 
