@@ -508,6 +508,7 @@ mod tests {
             2
         );
         assert!(entries.iter().all(|e| e.status == "ok"));
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -556,6 +557,7 @@ mod tests {
         assert_eq!(rep.adopted, 0);
         assert!(req.src.exists());
         assert!(cat.journal_intents().unwrap().is_empty());
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -587,6 +589,7 @@ mod tests {
         let entries = cat.journal_entries().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].status, "ok");
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -609,6 +612,7 @@ mod tests {
         assert_eq!(rep.restored, 1);
         assert_eq!(fs::read(&req.src).unwrap(), b"move-data");
         assert!(!req.dst.exists());
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -655,6 +659,7 @@ mod tests {
             count
         );
         assert!(files_or_empty(&out).is_empty());
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -712,6 +717,7 @@ mod tests {
         let entries = cat.journal_entries().unwrap();
         assert!(entries.iter().all(|e| e.op != "move:test:2024-01"));
         assert_eq!(entries.iter().filter(|e| e.op == "undo:move").count(), 1);
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
