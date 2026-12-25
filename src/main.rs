@@ -13,7 +13,6 @@ mod fsutil;
 mod heif;
 mod media;
 mod models;
-#[allow(dead_code)]
 mod mover;
 mod organize;
 mod progress;
@@ -45,7 +44,7 @@ use crate::scan::{ScanError, scan_with_out};
     about = "Local zero-token photo and video sorter"
 )]
 struct Cli {
-    /// media output root only, for dated hardlinks (default: platform Pictures/sift-sorted)
+    /// media output root only, for dated moves (default: platform Pictures/sift-sorted)
     #[arg(long, global = true, env = "SIFT_OUT")]
     out: Option<PathBuf>,
 
@@ -107,12 +106,12 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
-    /// sort media into dated folders (hardlink first); dry-run unless --apply; default month
+    /// move media into dated folders; dry-run unless --apply; default month
     Dates {
         /// group granularity
         #[arg(long, value_enum, default_value_t = timeline::Granularity::Month)]
         granularity: timeline::Granularity,
-        /// create hardlinks/copies in <out>/<date-key>/<root-id>/<relative-path>
+        /// move files into <out>/<date-key>/<root-id>/<relative-path>
         #[arg(long)]
         apply: bool,
     },
@@ -129,7 +128,7 @@ enum Command {
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
-        /// create hardlinks/copies in <out>/<date-key>/<root-id>/<relative-path>
+        /// move files into <out>/<date-key>/<root-id>/<relative-path>
         #[arg(long)]
         apply: bool,
     },
@@ -231,7 +230,7 @@ enum DedupCommand {
                                   "video".to_string()])]
         kinds: Vec<String>,
     },
-    /// copy/hardlink duplicate copies into _quarantine/; originals untouched
+    /// move duplicate copies into <out>/_staging/<op-id>/; originals untouched
     Apply {
         /// plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
@@ -341,7 +340,7 @@ fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Command::Scan { roots } => {
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let progress = Progress::new("scan", &data_dir, cli.progress);
             let (report, errors) = scan_with_out(&mut cat, &roots, &out, cli.jobs, &progress)?;
             progress.finish();
@@ -471,7 +470,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let plan_path =
                 plan.unwrap_or_else(|| data_dir.join("manifests").join("dedup.plan.json"));
             let text = std::fs::read_to_string(&plan_path)
@@ -493,13 +492,13 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("dedup apply", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "{} groups: {} placed ({} hardlinked, {} copied), {} skipped, {} conflicts, {} bytes",
+                    "{} groups: {} moved ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
                     r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
                 );
             })?;
         }
         Command::Eval { set } => {
-            fsutil::ensure_out_outside_roots(&out, std::slice::from_ref(&set))?;
+            fsutil::ensure_out_not_covering_roots(&out, std::slice::from_ref(&set))?;
             let progress = Progress::new("eval", &data_dir, cli.progress);
             let report = eval::evaluate(&set, &progress)?;
             progress.finish();
@@ -600,7 +599,7 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "dates ({}) {}: {} files, {} dated, {} undated, {} groups, {} placed ({} copied, {} hardlinked), {} skipped, {} dedup skipped, {} errors -> {}",
+                    "dates ({}) {}: {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
                     r.granularity,
                     if r.applied { "applied" } else { "dry-run" },
                     r.total_files,
@@ -617,7 +616,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
                 if !r.applied {
                     println!(
-                        "  [dry-run; pass --apply to create dated hardlinks in {}]",
+                        "  [dry-run; pass --apply to move files into dated folders in {}]",
                         out.display()
                     );
                 }
@@ -685,7 +684,7 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Run { roots, apply } => {
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let progress = Progress::new("run", &data_dir, cli.progress);
             let report = run::run(
                 &mut cat,
@@ -702,7 +701,7 @@ fn run(cli: Cli) -> Result<()> {
             let env = Envelope::new("run", report, Vec::new());
             emit(cli.json, &env, |r| {
                 println!(
-                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} placed ({} copied, {} hardlinked), {} skipped, {} dedup skipped",
+                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped",
                     if r.applied { "applied" } else { "dry-run" },
                     r.files_scanned,
                     r.images,
@@ -722,7 +721,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
                 if !r.applied {
                     println!(
-                        "  [dry-run; pass --apply to create dated hardlinks in {}]",
+                        "  [dry-run; pass --apply to move files into dated folders in {}]",
                         r.out
                     );
                 }
@@ -735,7 +734,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let plan_path =
                 plan.unwrap_or_else(|| data_dir.join("manifests").join("dedup.plan.json"));
             let progress = Progress::new("clean", &data_dir, cli.progress);
@@ -810,7 +809,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let opts = classify::ClassifyOptions {
                 taxonomy,
@@ -861,7 +860,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let opts = organize::OrganizeOptions {
                 taxonomy,
@@ -939,7 +938,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let opts = cluster::ClusterOptions {
                 model,
@@ -987,7 +986,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|(_, p)| PathBuf::from(p))
                 .collect();
-            fsutil::ensure_out_outside_roots(&out, &roots)?;
+            fsutil::ensure_out_not_covering_roots(&out, &roots)?;
             let model = model.unwrap_or_else(|| models::default_model.to_string());
             let opts = embed::EmbedOptions {
                 model,

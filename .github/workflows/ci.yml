@@ -95,9 +95,9 @@ jobs:
           "$bin" "${common[@]}" scan "$root" >/dev/null
           "$bin" "${common[@]}" dedup plan --kinds exact >/dev/null
           "$bin" "${common[@]}" dedup apply --json >/dev/null
-          test -n "$(find "$out/_quarantine" -type f | head -1)"
+          test -n "$(find "$out/_staging" -type f | head -1)"
           "$bin" "${common[@]}" undo >/dev/null
-          test -z "$(find "$out/_quarantine" -type f 2>/dev/null | head -1)"
+          test -z "$(find "$out/_staging" -type f 2>/dev/null | head -1)"
           test -f "$root/a.jpg"
           test -f "$root/b.jpg"
           "$bin" "${common[@]}" audit --format csv >/dev/null
@@ -134,8 +134,9 @@ jobs:
           Run-Sift @common scan $root
           Run-Sift @common dedup plan --kinds exact
           Run-Sift @common dedup apply --json
-          if (-not (Get-ChildItem -Recurse -File (Join-Path $out "_quarantine") | Select-Object -First 1)) { throw "quarantine empty" }
+          if (-not (Get-ChildItem -Recurse -File (Join-Path $out "_staging") | Select-Object -First 1)) { throw "staging empty" }
           Run-Sift @common undo
+          if (Get-ChildItem -Recurse -File (Join-Path $out "_staging") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "staging not cleared after undo" }
           Run-Sift @common audit --format csv
           if (-not (Test-Path (Join-Path $data "manifests\audit.csv"))) { throw "audit missing" }
           Run-Sift @common doctor --json

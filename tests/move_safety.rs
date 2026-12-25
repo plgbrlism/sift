@@ -121,7 +121,6 @@ fn write_dated(root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn collision_never_overwrites_existing_destination() {
     let s = Sandbox::new("collision");
     let src = write_dated(&s.root, "IMG_20240101_011233.jpg", b"first");
@@ -144,7 +143,6 @@ fn collision_never_overwrites_existing_destination() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn changed_source_is_revalidated_and_not_moved() {
     let s = Sandbox::new("changed");
     let src = write_dated(&s.root, "IMG_20240202_101010.jpg", b"scanned");
@@ -161,7 +159,6 @@ fn changed_source_is_revalidated_and_not_moved() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn symlink_source_is_not_followed_or_moved() {
     let s = Sandbox::new("symlink");
     let real = write_dated(&s.root, "IMG_20240303_120000.jpg", b"real");
@@ -185,7 +182,6 @@ fn symlink_source_is_not_followed_or_moved() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn out_inside_root_is_allowed_with_exclusion() {
     let s = Sandbox::new("inplace");
     let out = s.root.join("sorted");
@@ -224,7 +220,6 @@ fn out_inside_root_is_allowed_with_exclusion() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn undo_after_user_edits_refuses_and_preserves_edit() {
     let s = Sandbox::new("undoedit");
     let src = write_dated(&s.root, "IMG_20240505_140000.jpg", b"original");
@@ -239,7 +234,6 @@ fn undo_after_user_edits_refuses_and_preserves_edit() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn crash_at_intent_and_move_steps_recovers_without_data_loss() {
     for failpoint in ["intent_before_move", "move_before_commit"] {
         let s = Sandbox::new(failpoint);
@@ -271,7 +265,6 @@ fn crash_at_intent_and_move_steps_recovers_without_data_loss() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 3-4"]
 fn disk_full_during_move_keeps_source_and_leaves_no_partial_file() {
     let s = Sandbox::new("diskfull");
     let src = write_dated(&s.root, "IMG_20240707_160000.jpg", b"disk-full-data");
@@ -293,7 +286,6 @@ fn disk_full_during_move_keeps_source_and_leaves_no_partial_file() {
 }
 
 #[test]
-#[ignore = "red spec: awaiting move engine batches 4"]
 fn dedup_dup_moves_to_staging_and_undo_restores() {
     let s = Sandbox::new("staging");
     let a = write_dated(&s.root, "a.jpg", b"same");

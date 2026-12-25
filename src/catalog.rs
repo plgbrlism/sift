@@ -342,7 +342,6 @@ impl Catalog {
     }
 
     /// Insert a batch of move intents in one transaction.
-    #[allow(dead_code)]
     pub fn insert_journal_intents(
         &mut self,
         rows: &[(&str, &str, &str, &str, &str)],
@@ -364,7 +363,6 @@ impl Catalog {
     }
 
     /// Commit move statuses and catalog path updates together.
-    #[allow(dead_code)]
     pub fn commit_moves(
         &mut self,
         statuses: &[(i64, &str)],

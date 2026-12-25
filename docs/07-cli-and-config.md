@@ -4,7 +4,7 @@
 ```text
 sift [--out <DIR>] [--data-dir <DIR>] [--cache-dir <DIR>] [--catalog <FILE>] [--json] [--jobs <N>] [--model-dir <DIR>] [--progress auto|always|never] <command> ...
 ```
-- `--out`: media output root only, for dated hardlinks/copies. Default platform pictures `sift-sorted`; env `SIFT_OUT`.
+- `--out`: media output root only, for dated moves. Default platform pictures `sift-sorted`; env `SIFT_OUT`.
 - `--data-dir`: state directory for catalog, manifests, journal, review, doctor. Default platform data dir `sift` (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows); env `SIFT_DATA_DIR`.
 - `--cache-dir`: cache directory for frames, HNSW index, models. Default platform cache `sift` (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS); env `SIFT_CACHE_DIR`.
 - `--catalog`: catalog path. Default `<data-dir>/catalog.sqlite`.
@@ -24,9 +24,9 @@ sift [--out <DIR>] [--data-dir <DIR>] [--cache-dir <DIR>] [--catalog <FILE>] [--
 ```text
 sift scan <roots...>              Walk roots, record files, capture dates, compute content hashes
 sift run <roots...> [--apply]     Default workflow: scan, dedup plan, month date sort (dry-run unless --apply; no model)
-sift dates [--granularity month|year|week] [--apply]  Date sort manifest; --apply hardlinks into <out>/<key>/<root-id>/<rel>
+sift dates [--granularity month|year|week] [--apply]  Date sort manifest; --apply moves into <out>/<key>/<root-id>/<rel>
 sift dedup plan [--kinds ...]     Kinds: exact,creation,resized,similar,video (default all); writes manifests/dedup.plan.json, no changes
-sift dedup apply [--plan <FILE>]  Copy/hardlink duplicates into <out>/_quarantine/; default plan is <data-dir>/manifests/dedup.plan.json
+sift dedup apply [--plan <FILE>]  Move duplicates into <out>/_staging/<op-id>/; default plan is <data-dir>/manifests/dedup.plan.json
 sift clean [--plan <FILE>] [--apply]  Dry-run list verified duplicates; --apply moves them to OS trash/recycle; undo restores
 sift eval --set <DIR>              Measure dedup accuracy against DIR/labels.json; writes manifests/eval.json
 sift review [--plan FILE]          Static HTML review page for review-only matches; writes <data-dir>/review/index.html + thumbs/
@@ -48,7 +48,7 @@ sift organize --taxonomy <FILE> [--model ID] [--apply]  Dry-run plan by default;
 
 ## Behavior Contract
 - Plan/classify commands never modify media files.
-- Apply/organize copy or hardlink only; never delete or move originals by default. `clean --apply` is the explicit reversible move to OS trash/recycle; `undo` restores.
+- Dry-run default. Dates/dedup apply moves are hash-revalidated, no-overwrite, journaled, and undoable; old copy/journal ops remain undoable. Experimental organize/cluster may copy/hardlink. `clean --apply` moves verified duplicates to OS trash/recycle; `undo` restores. `--out` may be inside a scan root; scan excludes it.
 - `--out` overlapping a scan root is rejected for scan and for commands that write into `--out`; scan skips the output tree even if reached.
 - Unavailable roots: `scan` records stage `offline_root` and continues other roots; `embed` skips missing paths (reported as `skipped_missing`) and leaves them pending for resume; `doctor` flags offline roots.
 - Every command exits non-zero on fatal error and reports partial progress in JSON.
@@ -71,9 +71,9 @@ All `--json` command output uses one top-level object:
 ## Manifests
 Written under `<data-dir>/manifests/`:
 - `scan.json`: `{report, errors}`; report includes `dated` count.
-- `dates.json`: `granularity`, `applied`, `total_files`, `dated`, `undated`, `sources` (`exif`/`video`/`filename` counts), `placed`/`copied`/`hardlinked`/`skipped`/`skipped_dedup`, `groups` (`key`, `count`, `bytes`, `items` with `hash`, `path`, `kind`, `size`, `taken_at`, `taken_src`, `dst`, `action`, `status`), `errors`, `manifest`, `elapsed_ms`. Group order newest first, `undated` last.
+- `dates.json`: `granularity`, `applied`, `total_files`, `dated`, `undated`, `sources`, `placed`/`copied`/`hardlinked`/`skipped`/`skipped_dedup`, groups with per-item `dst`/`action`/`status`, `errors`, `manifest`, `elapsed_ms`.
 - `dedup.plan.json`: kinds, groups (`kind`, `hash`, `keeper`, `copies`, `review_only`), counts, `bytes_reclaimable`, `errors`. Kinds: `exact`, `creation`, `resized`, `similar` (review-only), `video`.
-- `dedup.apply.json`: groups, copies, placed/skipped/conflicts, hardlinked/copied, bytes, items, errors.
+- `dedup.apply.json`: groups, copies, placed(moved)/skipped/conflicts, copied(cross-volume)/hardlinked(link-move), bytes, items, errors; staging path `<out>/_staging/stage-<plan-hash>/<root-id>/<rel>`.
 - `embed.json`: model, total_media, already_embedded, pending, attempted, embedded, images_embedded, videos_embedded, frames_embedded, failed, batches, elapsed_ms, errors.
 - `cluster.json`: model, vectors, k, threshold, clusters (id, size, representative_hash, representative, mean_similarity, members `{hash, paths}`), clustered_vectors, singletons, copied/hardlinked/skipped, index_path, elapsed_ms, errors.
 - `classify.json`: taxonomy, taxonomy_hash, model, total_embedded, already_classified, pending, classified, unknown, counts, items (`hash`, `category`, `score`, `margin`, `source`), errors.

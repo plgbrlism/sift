@@ -1,13 +1,13 @@
 # sift
 
-A local, zero-token, CPU-friendly CLI photo and video sorter for Rust: trims duplicate media and hardlinks it into folders sorted by capture date. Semantic clustering and classification remain available as experimental, opt-in commands.
+A local, zero-token, CPU-friendly CLI photo and video sorter for Rust: trims duplicate media and moves it into folders sorted by capture date. Semantic clustering and classification remain available as experimental, opt-in commands.
 
 ## Why I Built This
 Sorting thousands of accumulated photos and videos by hand takes too much time, and cloud AI/LLM sorting is slow, expensive in tokens, and sends private files online. For most archives the useful first steps are simple: remove duplicate copies, recover real capture dates, and browse by date.
 
 `sift` defaults to two things that work offline and need no model:
-1. **Cut the clutter first:** find exact duplicate media and near-duplicate images, then place copies in `_quarantine/` without touching originals.
-2. **Sort by capture date:** read EXIF, MP4/MOV creation time, and validated filename dates; dry-run plans first, then `--apply` hardlinks/copies media into `<out>/<YYYY-MM>/<root-id>/<relative-path>` (or year/week/undated). No files are moved.
+1. **Cut the clutter first:** find exact duplicate media and near-duplicate images, then move duplicate copies to reversible `_staging/<op-id>/` without touching keepers.
+2. **Sort by capture date:** read EXIF, MP4/MOV creation time, and validated filename dates; dry-run plans first, then `--apply` moves media into `<out>/<YYYY-MM>/<root-id>/<relative-path>` (or year/week/undated). Moves are reversible with `undo`.
 
 Local vision embeddings, HNSW clusters, taxonomy classification, and category folders are still built, but marked experimental and opt-in (`embed`, `cluster`, `classify`, `organize`). Real-archive results showed the categories collapse into broad buckets, so they are not part of the default workflow or the Android target.
 
@@ -52,7 +52,7 @@ One command runs the default workflow: scan, dedup plan, and month date sort (no
 
 ```bash
 sift --out ~/Pictures/sorted-backup-by-sift run ~/Pictures/archive            # dry-run plan
-sift --out ~/Pictures/sorted-backup-by-sift run ~/Pictures/archive --apply    # hardlink into YYYY-MM/
+sift --out ~/Pictures/sorted-backup-by-sift run ~/Pictures/archive --apply    # move into YYYY-MM/
 sift --out ~/Pictures/sorted-backup-by-sift dates --granularity month --apply
 sift --out ~/Pictures/sorted-backup-by-sift dates --granularity week --apply
 ```
@@ -91,9 +91,9 @@ External/network drives: if a scan root is offline it is reported with stage `of
 
 ## What It Does
 - **Run:** one-command default workflow: scan → dedup plan → month date sort (dry-run unless `--apply`). Writes `run.json` in data dir; no model or network needed.
-- **Dates:** `sift dates [--granularity month|year|week] [--apply]` groups media from capture dates. Source priority: EXIF `DateTimeOriginal`/`DateTimeDigitized`/`DateTime`, MP4/MOV `mvhd` creation time, then validated filename patterns (date tokens, epoch seconds/ms); missing dates go to `undated`. mtime is never used. Dry-run writes `dates.json`; `--apply` hardlinks/copies into `<out>/<key>/<root-id>/<relative-path>` (key `YYYY-MM` default, `YYYY`, `YYYY-Www`, or `undated`), skipping removable dedup copies. Journaled; `undo` removes created links.
+- **Dates:** `sift dates [--granularity month|year|week] [--apply]` groups media from capture dates. Source priority: EXIF `DateTimeOriginal`/`DateTimeDigitized`/`DateTime`, MP4/MOV `mvhd` creation time, then validated filename patterns (date tokens, epoch seconds/ms); missing dates go to `undated`. mtime is never used. Dry-run writes `dates.json`; `--apply` moves files into `<out>/<key>/<root-id>/<relative-path>` (key `YYYY-MM` default, `YYYY`, `YYYY-Www`, or `undated`), skipping removable dedup copies. Revalidates source hashes, never overwrites, journaled; `undo` moves them back. `--out` may be inside a scan root; scan excludes the output tree.
 - **Dedup:** exact groups by hash; image near-duplicates (`resized`, review-only `similar`, Google Takeout `creation`) using orientation-aware decode, 64-bit dHash, 64x64 luma signatures, multi-index candidate search, and keeper verification; video near-duplicates (`video`) via cached 256px keyframe dHash + luma confirmation. HEIC/HEIF/AVIF via dynamically loaded system `libheif`; video needs `ffmpeg`/`ffprobe`.
-- **Quarantine:** copy/hardlink duplicate copies into `_quarantine/<kind>/<root-id>/<rel>`; idempotent; conflicts never overwritten; journaled.
+- **Dedup apply:** move duplicate copies into `<out>/_staging/<op-id>/<root-id>/<rel>`; revalidates hashes, never overwrites; idempotent skip existing; journaled; `undo` restores originals.
 - **Clean:** dry-run by default; `--apply` re-verifies catalog and content hashes, requires keeper intact, then moves applied duplicate copies to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS). Journaled intent first; crash rollback; `sift undo` restores.
 - **Experimental Embed:** local ONNX `MobileCLIP2-S2` (`RuteNL/MobileCLIP2-S2-OpenCLIP-ONNX`, default; S0 optional faster, S3 optional larger) via `open_clip_inference`; images and 1–3 video keyframes (ffprobe/ffmpeg, MP4 `mvhd` fallback); f16 vectors cached in SQLite; checkpoints every batch. Bounded memory: default batch 4, 2 decode workers, images capped at 1024px before batching, ORT memory pattern off.
 - **Experimental Cluster:** `usearch` HNSW cosine/F16, kNN + mutual-neighbor threshold clustering, cluster files copied/hardlinked into `_review/clusters/<id>/`.
@@ -101,16 +101,17 @@ External/network drives: if a scan root is offline it is reported with stage `of
 - **Experimental Organize:** dry-run by default; `--apply` copy/hardlink into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/...`; skips dedup copies and review-approved similar copies (reads `manifests/review.decisions.json` if present); journaled.
 - **Review:** `sift review` writes `<data-dir>/review/index.html`, a static side-by-side preview page for review-only (`similar`) dedup groups with thumbnails under `review/thumbs/`. Approve/reject buttons, then Download `decisions.json`; save it as `<data-dir>/manifests/review.decisions.json`; `sift organize` skips approved copies. No server or network.
 - **Audit:** `sift audit --format csv|html` exports every journal action with a reason (duplicate of keeper, classification scores, cluster membership, dates, clean/undo) plus a summary of available manifests; default `<data-dir>/manifests/audit.csv` or `audit.html`.
-- **Undo:** removes journaled sift-created copies inside `--out` (hash-checked) and restores trashed duplicates from `clean`; never overwrites an occupied original path.
+- **Undo:** moves journaled moved files back to source (hash-checked, refuses edited destinations or occupied sources), removes old-format sift-created copies, and restores trashed duplicates from `clean`; never overwrites an occupied original path.
 
 ## Output Layout
 ```text
 <out>/                                     # media root only
-  2024-01/<root-id>/<relative-path>        # date-sorted hardlinks/copies
+  2024-01/<root-id>/<relative-path>        # date-sorted moves
   undated/<root-id>/<relative-path>
+  _staging/<op-id>/<root-id>/<relative-path>        # reversible duplicate staging
   sorted/<category>/<root-id>/<relative-path>       # experimental organize
   _review/unknown|clusters/...                      # experimental semantic
-  _quarantine/<kind>/<root-id>/<relative-path>      # dedup apply
+  _quarantine/...                                   # legacy old-version copies
 
 <data-dir>/                                # Linux ~/.local/share/sift
   catalog.sqlite

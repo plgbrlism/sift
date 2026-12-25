@@ -91,10 +91,7 @@ Real archive, copied catalog, debug binary, warm page cache:
 - `scan` (reused all 11,195 hashes, extracted dates): 2.15 s wall, 0.79 s user.
 - `dates` dry-run month plan: 0.40 s wall; 11,195 files, 11,174 dated
   (EXIF 10,106, MP4/MOV 1,053, filename 15), 21 undated, 85 groups.
-- `dates --apply` on same filesystem: 11,195 hardlinks in 85 date folders
-  (`2024-01/<root-id>/<rel>`); 0 copies, 0 skipped, 0 errors; ~116 s wall
-  (debug build; SQLite FULL journal sync per placement dominates). Cross-filesystem
-  output falls back to copies; test on tmpfs hit quota as expected.
+- Batch 24 historical hardlink apply: 11,195 hardlinks in 85 date folders, ~116 s debug (per-file SQLite sync). Batch 4 move engine uses batched intents/statuses and real moves; 11k move+undo gate tracked in final batch.
 - No model, no ffmpeg; media output folder contains only date directories.
   Reports/catalog/journal live in platform data dir; frames/indices in cache dir.
 

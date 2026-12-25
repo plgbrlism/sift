@@ -10,7 +10,8 @@
       │
       ├──▶ [dates] ──▶ year | month (default) | ISO week folders on --apply
       │                  EXIF > MP4/MOV mvhd creation time > filename pattern
-      │                  <out>/<key>/<root-id>/<relpath> hardlinks/copies
+      │                  move engine: revalidate hash, no overwrite, batch journal
+      │                  <out>/<key>/<root-id>/<relpath> moved originals
       │                  <data-dir>/manifests/dates.json (no model)
       │
       ▼
@@ -18,7 +19,7 @@
       │   exact (size -> 16 KiB prefix -> full blake3)
       │   resized / similar / creation (dHash + 64x64 luma signature)
       │
-      ├──(duplicates)──▶ <out>/_quarantine/<kind>/<root-id>/<relpath>
+      ├──(duplicates)──▶ <out>/_staging/<op-id>/<root-id>/<relpath> (move)
       │                    + <data-dir>/manifests/dedup.plan.json + journal.jsonl
       │
   (experimental, opt-in)
@@ -40,7 +41,7 @@ catalog: embeddings (f16, 512-dim, L2 normalized)
 ```
 
 ## One-Command Run
-`sift run <roots...> [--apply]` chains scan -> dedup plan -> month date sort. It needs no model, taxonomy, or network. Default is dry-run; `--apply` hardlinks/copies into `<out>/<YYYY-MM>/<root-id>/<relpath>`. Writes `<data-dir>/manifests/{scan,dedup.plan,dates,run}.json`; every stage resumes from the catalog. `sift dates --granularity year|month|week [--apply]` reruns only the date sort.
+`sift run <roots...> [--apply]` chains scan -> dedup plan -> month date sort. It needs no model, taxonomy, or network. Default is dry-run; `--apply` moves files into `<out>/<YYYY-MM>/<root-id>/<relpath>`. Writes `<data-dir>/manifests/{scan,dedup.plan,dates,run}.json`; every stage resumes from the catalog. `sift dates --granularity year|month|week [--apply]` reruns only the date sort.
 
 ## Catalog
 - Single SQLite database (WAL mode), default `<data-dir>/catalog.sqlite`, overridable with `--catalog`.
@@ -63,14 +64,14 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 
 ```text
 <out>/                             # media root only
-  2024-01/<root-id>/<relpath>      # date-sorted hardlinks/copies (month default)
+  2024-01/<root-id>/<relpath>      # date-sorted moves (month default)
   undated/<root-id>/<relpath>
+  _staging/<op-id>/<root-id>/<relpath>  # reversible duplicate staging
   sorted/<category>/...            # experimental classified media
   _review/
     unknown/...                    # low-confidence or unmatched
     clusters/<cluster-id>/...      # visually similar group, review only
-  _quarantine/
-    <kind>/<root-id>/<relpath>     # duplicates, mirrored relative paths
+  _quarantine/                     # legacy old-version duplicate copies
 
 <data-dir>/
   catalog.sqlite
@@ -91,11 +92,12 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - `sift dates [--granularity month|year|week] [--apply]` groups catalog media by capture date; default month, dry-run unless `--apply`.
 - Extraction priority: EXIF `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time; validated filename patterns (compact/separated calendar dates, 10-digit epoch seconds, 13-digit epoch ms). `mtime` is never used; untrusted/missing dates go to `undated`.
 - Week keys are ISO-8601 (`YYYY-Www`, Monday start). Groups sort newest first; undated last.
-- Destination: `<out>/<key>/<root-id>/<relative-path>`, where key is `YYYY`, `YYYY-MM`, `YYYY-Www`, or `undated`. Removable dedup copies from `dedup.plan.json` are skipped (`skipped_dedup`).
-- Hardlink first with copy fallback, never overwrites, idempotent skip existing, journaled as `dates:<key>`; `sift undo` removes created links. Dry-run only writes `<data-dir>/manifests/dates.json`.
+- Destination: `<out>/<key>/<root-id>/<relative-path>`, where key is `YYYY`, `YYYY-MM`, `YYYY-Www`, or `undated`. Removable dedup copies from `dedup.plan.json` are skipped (`skipped_dedup`). `--out` may be inside a scan root; scan excludes the output tree.
+- Move engine: revalidate source hash immediately before mutation, never overwrite, same-fs link+unlink or cross-volume copy+fsync+verify+unlink source, batched journal intents/statuses, catalog path update, drop batch sync before status commit. Journaled as `move:dates:<key>`; `sift undo` moves files back to source (hash-checked, refuses edited destinations/occupied sources). Old `dates:` copy journals still remove links. Dry-run only writes `<data-dir>/manifests/dates.json`.
+- Dedup apply moves duplicate copies into `<out>/_staging/<op-id>/<root-id>/<relative-path>` (`move:staging:<kind>`), deterministic op id per plan for idempotency, undo restores originals. Old `quarantine:` journals remain undoable as copy removal.
 
 ## Safety Rules
-- No permanent deletion. Apply commands copy/hardlink; originals untouched.
+- No permanent deletion. Default dry-run; moves are journaled and reversible. Experimental organize/cluster may still copy/hardlink.
 - `--out` must not overlap a scan root (either direction); scan also filters the
   output tree if it sits under a root.
 - Place never replaces an existing destination: hardlink first; copy fallback
@@ -121,7 +123,8 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 
 | Path | Writer | Guarantee |
 |---|---|---|
-| `<out>/_quarantine/...`, `<out>/<date-key>/...`, `sorted/...`, `_review/...` | `fsutil::place_no_replace` via dedup apply / dates / cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; parent fsync; existing destination never overwritten; orphan temp cleaned by reconciler |
+| `<out>/<date-key>/...`, `<out>/_staging/...` | `mover::execute_moves` via dates / dedup apply | Batched intent rows before move; hash revalidation; no-replace; same-fs link+unlink or copy+fsync+verify+unlink; dirs synced before status commit; reconcile adopts/fails; catalog paths updated |
+| legacy `<out>/_quarantine/...`, experimental `sorted/...`, `_review/...` | `fsutil::place_no_replace` via cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; existing destination never overwritten; orphan temp cleaned by reconciler |
 | `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
 | `<data-dir>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
 | `<data-dir>/manifests/journal.jsonl` | `apply::journal_finish` | Audit line appended after committed journal status; SQLite journal is the source of truth |

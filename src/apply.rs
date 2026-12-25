@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
 use crate::fsutil;
+use crate::mover::{self, MoveRequest};
 use crate::progress::Progress;
 use crate::scan::hash_file;
 
@@ -86,15 +87,6 @@ pub(crate) fn resolve_journal_path(raw: &str) -> PathBuf {
     } else {
         std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p)
     }
-}
-
-fn same_content(a: &Path, b: &Path) -> Result<bool> {
-    let sa = fs::metadata(a)?.len();
-    let sb = fs::metadata(b)?.len();
-    if sa != sb {
-        return Ok(false);
-    }
-    Ok(hash_file(a)? == hash_file(b)?)
 }
 
 fn now_secs() -> u64 {
@@ -372,15 +364,35 @@ pub fn apply(
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
 
+    let mut hasher = blake3::Hasher::new();
+    for group in &plan.groups {
+        if group.review_only {
+            continue;
+        }
+        hasher.update(group.kind.as_bytes());
+        hasher.update(b"\n");
+        for copy in &group.copies {
+            hasher.update(copy.path.as_bytes());
+            hasher.update(b"\0");
+        }
+        hasher.update(b"\n");
+    }
+    let op_hash = hasher.finalize().to_hex();
+    let stage_base = out
+        .join("_staging")
+        .join(format!("stage-{}", &op_hash[..12]));
+
     let total: u64 = plan
         .groups
         .iter()
         .filter(|g| !g.review_only)
         .map(|g| g.copies.len() as u64)
         .sum();
-    progress.set_phase("quarantine", total, "files");
+    progress.set_phase("staging", total, "files");
     let mut report = ApplyReport::default();
-    let mut synced_dirs: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut requests: Vec<MoveRequest> = Vec::new();
+    let mut meta: std::collections::HashMap<String, (String, i64)> =
+        std::collections::HashMap::new();
     for group in &plan.groups {
         if group.review_only {
             continue;
@@ -390,24 +402,43 @@ pub fn apply(
         for copy in &group.copies {
             progress.inc(1);
             let src = Path::new(&copy.path);
-            let (root_id, rel) = match locate(&roots, &copy.path) {
-                Some(v) => v,
-                None => {
+            let Some((root_id, rel)) = locate(&roots, &copy.path) else {
+                report.errors.push(ApplyError {
+                    path: copy.path.clone(),
+                    stage: "root".into(),
+                    error: "no scan root matches this path; rescan the root first".into(),
+                });
+                continue;
+            };
+            let dst = stage_base.join(root_id).join(&rel);
+            let dst_str = dst.to_string_lossy().into_owned();
+            if dst.exists() {
+                if src.exists() {
+                    report.conflicts += 1;
                     report.errors.push(ApplyError {
                         path: copy.path.clone(),
-                        stage: "root".into(),
-                        error: "no scan root matches this path; rescan the root first".into(),
+                        stage: "conflict".into(),
+                        error: format!("destination exists: {dst_str}"),
                     });
-                    continue;
+                    report.items.push(Item {
+                        kind: group.kind.clone(),
+                        src: copy.path.clone(),
+                        dst: dst_str,
+                        action: "conflict".into(),
+                        status: "error".into(),
+                    });
+                } else {
+                    report.skipped += 1;
+                    report.items.push(Item {
+                        kind: group.kind.clone(),
+                        src: copy.path.clone(),
+                        dst: dst_str,
+                        action: "skipped".into(),
+                        status: "skipped_exists".into(),
+                    });
                 }
-            };
-            let dst = out
-                .join("_quarantine")
-                .join(&group.kind)
-                .join(root_id)
-                .join(&rel);
-            let dst_str = dst.to_string_lossy().into_owned();
-
+                continue;
+            }
             if !src.exists() {
                 report.errors.push(ApplyError {
                     path: copy.path.clone(),
@@ -416,146 +447,77 @@ pub fn apply(
                 });
                 continue;
             }
-
-            if dst.exists() {
-                match same_content(src, &dst) {
-                    Ok(true) => {
-                        report.skipped += 1;
-                        report.items.push(Item {
-                            kind: group.kind.clone(),
-                            src: copy.path.clone(),
-                            dst: dst_str,
-                            action: "skipped".into(),
-                            status: "skipped_exists".into(),
-                        });
-                    }
-                    Ok(false) => {
-                        report.conflicts += 1;
-                        report.errors.push(ApplyError {
-                            path: copy.path.clone(),
-                            stage: "conflict".into(),
-                            error: format!("destination exists with different content: {dst_str}"),
-                        });
-                        report.items.push(Item {
-                            kind: group.kind.clone(),
-                            src: copy.path.clone(),
-                            dst: dst_str,
-                            action: "conflict".into(),
-                            status: "error".into(),
-                        });
-                    }
-                    Err(e) => report.errors.push(ApplyError {
-                        path: copy.path.clone(),
-                        stage: "compare".into(),
-                        error: format!("{e:#}"),
-                    }),
-                }
-                continue;
-            }
-
-            let content_hash = match hash_file(src) {
-                Ok(h) => h,
-                Err(e) => {
+            let expected_hash = match cat.file_hash(&copy.path)? {
+                Some(h) if !h.is_empty() => h,
+                _ => {
                     report.errors.push(ApplyError {
                         path: copy.path.clone(),
                         stage: "hash".into(),
-                        error: format!("{e:#}"),
+                        error: "no catalog hash for source; rescan first".into(),
                     });
                     continue;
                 }
             };
-            let op = format!("quarantine:{}", group.kind);
-            let (jid, op_id) = match journal_start(cat, &op, &copy.path, &dst_str, &content_hash) {
-                Ok(v) => v,
-                Err(e) => {
-                    report.errors.push(ApplyError {
-                        path: copy.path.clone(),
-                        stage: "journal_intent".into(),
-                        error: format!("{e:#}"),
-                    });
-                    continue;
+            meta.insert(dst_str.clone(), (group.kind.clone(), copy.size));
+            requests.push(MoveRequest {
+                op: format!("move:staging:{}", group.kind),
+                kind: group.kind.clone(),
+                src: src.to_path_buf(),
+                dst,
+                expected_hash,
+            });
+        }
+    }
+
+    if !requests.is_empty() {
+        let move_report = mover::execute_moves(cat, state, &requests, progress)?;
+        for err in move_report.errors {
+            let conflict = err.error.contains("destination exists");
+            if conflict {
+                report.conflicts += 1;
+            }
+            report.errors.push(ApplyError {
+                path: err.path,
+                stage: if conflict {
+                    "conflict".into()
+                } else {
+                    err.stage
+                },
+                error: err.error,
+            });
+        }
+        for item in move_report.items {
+            let (kind, size) = meta
+                .get(&item.dst)
+                .cloned()
+                .unwrap_or_else(|| (String::new(), 0));
+            if item.status == "moved" {
+                report.placed += 1;
+                report.bytes += size;
+                if item.via == "copy" {
+                    report.copied += 1;
+                } else {
+                    report.hardlinked += 1;
                 }
-            };
-            match place(src, &dst) {
-                Ok(action) => {
-                    if let Some(parent) = dst.parent() {
-                        synced_dirs.insert(parent.to_path_buf());
-                    }
-                    if action == "hardlinked" {
-                        report.hardlinked += 1;
-                    } else {
-                        report.copied += 1;
-                    }
-                    report.placed += 1;
-                    report.bytes += copy.size;
-                    if let Err(e) = journal_finish(
-                        cat,
-                        state,
-                        jid,
-                        &op_id,
-                        &op,
-                        &group.kind,
-                        &copy.path,
-                        &dst_str,
-                        &content_hash,
-                        "ok",
-                    ) {
-                        report.errors.push(ApplyError {
-                            path: copy.path.clone(),
-                            stage: "journal_finish".into(),
-                            error: format!("{e:#}"),
-                        });
-                    }
-                    report.items.push(Item {
-                        kind: group.kind.clone(),
-                        src: copy.path.clone(),
-                        dst: dst_str,
-                        action: action.into(),
-                        status: "placed".into(),
-                    });
-                }
-                Err(e) => {
-                    let _ = journal_finish(
-                        cat,
-                        state,
-                        jid,
-                        &op_id,
-                        &op,
-                        &group.kind,
-                        &copy.path,
-                        &dst_str,
-                        &content_hash,
-                        "failed",
-                    );
-                    let msg = format!("{e:#}");
-                    let conflict = msg.contains("destination exists");
-                    if conflict {
-                        report.conflicts += 1;
-                    }
-                    report.errors.push(ApplyError {
-                        path: copy.path.clone(),
-                        stage: if conflict {
-                            "conflict".into()
-                        } else {
-                            "place".into()
-                        },
-                        error: msg,
-                    });
-                    if conflict {
-                        report.items.push(Item {
-                            kind: group.kind.clone(),
-                            src: copy.path.clone(),
-                            dst: dst_str,
-                            action: "conflict".into(),
-                            status: "error".into(),
-                        });
-                    }
-                }
+                report.items.push(Item {
+                    kind,
+                    src: item.src,
+                    dst: item.dst,
+                    action: item.via,
+                    status: "placed".into(),
+                });
+            } else {
+                report.items.push(Item {
+                    kind,
+                    src: item.src,
+                    dst: item.dst,
+                    action: "failed".into(),
+                    status: "error".into(),
+                });
             }
         }
     }
 
-    fsutil::sync_dirs(&synced_dirs)?;
     let manifest = manifest_dir.join("dedup.apply.json");
     fsutil::atomic_write(
         &manifest,
@@ -582,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_quarantines_copies_idempotently_and_journals() {
+    fn apply_moves_copies_to_staging_idempotently_and_journals() {
         let dir = tmpdir("apply");
         let root = dir.join("root");
         let out = dir.join("out");
@@ -604,11 +566,13 @@ mod tests {
         let r1 = apply(&mut cat, &plan, &out, &out, &pg2).unwrap();
         assert_eq!(r1.placed, 1);
         assert_eq!(r1.errors.len(), 0);
-        assert!(Path::new(&copy_path).exists(), "original remains");
+        assert!(
+            !Path::new(&copy_path).exists(),
+            "duplicate moved out of source"
+        );
         let placed = &r1.items[0];
-        assert!(Path::new(&placed.dst).exists(), "quarantine copy exists");
-        assert!(placed.dst.contains("_quarantine"));
-        assert!(placed.dst.contains("exact"));
+        assert!(Path::new(&placed.dst).exists(), "staged copy exists");
+        assert!(placed.dst.contains("_staging"));
         let journal = out.join("manifests").join("journal.jsonl");
         let text = fs::read_to_string(&journal).unwrap();
         assert_eq!(text.lines().count(), 1);
@@ -623,9 +587,10 @@ mod tests {
         assert_eq!(r2.errors.len(), 0);
         assert_eq!(fs::read_to_string(&journal).unwrap().lines().count(), 1);
 
-        // conflicting existing destination is reported, not overwritten
+        // conflicting existing destination is reported, not overwritten when source exists
         fs::remove_file(&placed.dst).unwrap();
         fs::write(&placed.dst, b"different").unwrap();
+        fs::write(&copy_path, b"same-bytes").unwrap();
         let r3 = apply(&mut cat, &plan, &out, &out, &pg2).unwrap();
         assert_eq!(r3.conflicts, 1);
         assert_eq!(r3.placed, 0);
@@ -690,6 +655,7 @@ mod tests {
         fs::create_dir_all(out.join("sorted")).unwrap();
         let tmp1 = out.join("sorted").join(".sift-tmp-999-0");
         let tmp2 = out.join("_quarantine").join(".x.sift-tmp-999");
+        fs::create_dir_all(tmp2.parent().unwrap()).unwrap();
         fs::write(&tmp1, b"partial").unwrap();
         fs::write(&tmp2, b"partial").unwrap();
         let keep = out.join("sorted").join("keep.jpg");

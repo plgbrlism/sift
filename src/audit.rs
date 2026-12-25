@@ -262,6 +262,18 @@ fn reason_for(
             op.trim_start_matches("cluster:")
         );
     }
+    if op.starts_with("move:dates:") {
+        return format!("date bucket {kind}");
+    }
+    if op.starts_with("move:staging:") {
+        return copy_reasons
+            .get(src)
+            .cloned()
+            .unwrap_or_else(|| format!("duplicate copy ({kind}) moved to staging"));
+    }
+    if op.starts_with("move:") {
+        return format!("moved file ({kind})");
+    }
     if op.starts_with("dates:") {
         return format!("date bucket {kind}");
     }

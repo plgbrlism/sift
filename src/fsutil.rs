@@ -76,15 +76,15 @@ pub fn is_tmp_name(name: &str) -> bool {
     name.starts_with('.') && name.contains(".sift-tmp-")
 }
 
-pub fn ensure_out_outside_roots(out: &Path, roots: &[PathBuf]) -> Result<()> {
+pub fn ensure_out_not_covering_roots(out: &Path, roots: &[PathBuf]) -> Result<()> {
     let out_abs = resolve_existing(out);
     for root in roots {
         let root_abs = resolve_existing(root);
-        if out_abs.starts_with(&root_abs) || root_abs.starts_with(&out_abs) {
+        if root_abs.starts_with(&out_abs) {
             return Err(anyhow!(
-                "output root {} overlaps scan root {}; choose a different --out",
-                out_abs.display(),
-                root_abs.display()
+                "scan root {} is inside output root {}; choose a different --out",
+                root_abs.display(),
+                out_abs.display()
             ));
         }
     }
@@ -274,15 +274,15 @@ mod tests {
     }
 
     #[test]
-    fn reject_out_inside_scan_root() {
+    fn out_inside_root_allowed_but_root_inside_out_rejected() {
         let dir = tmpdir("overlap");
         let root = dir.join("root");
         let out = root.join("out");
         fs::create_dir_all(&root).unwrap();
-        assert!(ensure_out_outside_roots(&out, std::slice::from_ref(&root)).is_err());
-        assert!(ensure_out_outside_roots(&root, std::slice::from_ref(&out)).is_err());
+        assert!(ensure_out_not_covering_roots(&out, std::slice::from_ref(&root)).is_ok());
+        assert!(ensure_out_not_covering_roots(&root, std::slice::from_ref(&out)).is_err());
         let other = dir.join("other");
-        assert!(ensure_out_outside_roots(&other, std::slice::from_ref(&root)).is_ok());
+        assert!(ensure_out_not_covering_roots(&other, std::slice::from_ref(&root)).is_ok());
         fs::remove_dir_all(&dir).unwrap();
     }
 

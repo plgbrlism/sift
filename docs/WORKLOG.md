@@ -1015,3 +1015,24 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 78/78 (8 ignored red specs).
+
+---
+
+## 2026-12-25 — CLI finalization batch 4: dates/dedup move, staging, path updates
+
+### Achieved
+- Date sort now uses move engine:
+  - dry-run unchanged (planned items, no files); `--apply` moves into `<out>/<key>/<root-id>/<rel>`.
+  - revalidates source content hash before commit, no overwrite, same-fs link+unlink or cross-volume copy+fsync+verify+unlink, updates catalog path via batched commit.
+  - `move:dates:<key>` journal ops; undo moves files back to source, refuses edited destination/occupied source; old `dates:` copy journals still remove links.
+- Dedup apply now moves duplicates into deterministic `<out>/_staging/stage-<plan-hash>/<root-id>/<rel>` (`move:staging:<kind>`); idempotent skip when source gone/destination exists, conflict when both exist; undo restores original.
+- Catalog path updates on move/reconcile/undo; old `_quarantine`/`quarantine:` journal entries remain undoable as copy removal.
+- `--out` inside scan root is now allowed with scan exclusion; root-inside-out still rejected (`ensure_out_not_covering_roots`).
+- Unignored all 8 black-box safety specs in `tests/move_safety.rs`; all pass.
+- Updated existing unit tests for move/staging/undo semantics (no tests deleted; coverage preserved and expanded).
+- Updated CI functional smoke to assert `_staging` instead of `_quarantine` and staging cleanup after undo.
+- Docs updated: README, 01, 02, 03, 04, 07, 10.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: 78 unit + 8 integration tests pass.
+- Local Unix CI smoke updated and passing.

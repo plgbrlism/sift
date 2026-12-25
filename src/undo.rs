@@ -281,6 +281,7 @@ pub fn undo(
                     let verified = hash_file(&src).map(|h| h == entry.hash).unwrap_or(false);
                     if verified {
                         report.restored += 1;
+                        cat.rename_file_path(&entry.dst, &entry.src)?;
                         cat.set_journal_status(entry.id, "restored")?;
                         let _ = journal_finish(
                             cat,
@@ -518,21 +519,21 @@ mod tests {
     }
 
     #[test]
-    fn undo_removes_only_sift_created_copies() {
+    fn undo_restores_staged_duplicate_move() {
         let dir = tmpdir("undo");
         let (root, out, mut cat, r) = setup(&dir);
         let dst = r.items[0].dst.clone();
         assert!(Path::new(&dst).exists());
         let pg = crate::progress::Progress::noop();
         let u = undo(&mut cat, &out, &out, &pg).unwrap();
-        assert_eq!(u.removed, 1);
+        assert_eq!(u.restored, 1);
         assert_eq!(u.errors.len(), 0);
         assert!(!Path::new(&dst).exists());
         assert!(root.join("a.jpg").exists());
         assert!(root.join("b.jpg").exists());
         let u2 = undo(&mut cat, &out, &out, &pg).unwrap();
         assert_eq!(u2.removed, 0);
-        assert_eq!(u2.skipped, 1);
+        assert_eq!(u2.skipped, 0);
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -555,21 +556,20 @@ mod tests {
     }
 
     #[test]
-    fn undo_refuses_recreated_file_at_old_journal_path() {
+    fn undo_move_refuses_occupied_source_path() {
         let dir = tmpdir("recreated");
-        let (_root, out, mut cat, r) = setup(&dir);
+        let (root, out, mut cat, r) = setup(&dir);
         let dst = r.items[0].dst.clone();
+        let source = root.join("b.jpg");
+        assert!(!source.exists());
+        fs::write(&source, b"new-user-file").unwrap();
         let pg = crate::progress::Progress::noop();
-        assert_eq!(undo(&mut cat, &out, &out, &pg).unwrap().removed, 1);
-        assert!(!Path::new(&dst).exists());
-        // User later creates a new file at the old journaled path.
-        fs::create_dir_all(Path::new(&dst).parent().unwrap()).unwrap();
-        fs::write(&dst, b"new-user-file").unwrap();
-        let u2 = undo(&mut cat, &out, &out, &pg).unwrap();
-        assert_eq!(u2.removed, 0);
-        assert_eq!(u2.errors.len(), 1);
-        assert_eq!(u2.errors[0].stage, "modified");
-        assert_eq!(fs::read(&dst).unwrap(), b"new-user-file");
+        let u = undo(&mut cat, &out, &out, &pg).unwrap();
+        assert_eq!(u.restored, 0);
+        assert_eq!(u.errors.len(), 1);
+        assert_eq!(u.errors[0].stage, "restore_conflict");
+        assert_eq!(fs::read(&source).unwrap(), b"new-user-file");
+        assert!(Path::new(&dst).exists(), "staged duplicate must remain");
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -1,15 +1,16 @@
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
-use crate::apply::{journal_finish, journal_start, locate, place};
+use crate::apply::locate;
 use crate::catalog::Catalog;
 use crate::dates;
 use crate::dedup::Plan;
 use crate::fsutil;
+use crate::mover::{self, MoveError, MoveRequest};
 use crate::progress::Progress;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -74,6 +75,14 @@ pub struct TimelineReport {
     pub errors: Vec<TimelineError>,
     pub manifest: String,
     pub elapsed_ms: u128,
+}
+
+fn timeline_error(e: MoveError) -> TimelineError {
+    TimelineError {
+        path: e.path,
+        stage: e.stage,
+        error: e.error,
+    }
 }
 
 pub fn build(
@@ -179,11 +188,6 @@ pub fn build(
     }
 
     let total_files = dated + undated;
-    progress.set_phase(
-        if apply { "dates" } else { "plan" },
-        total_files as u64,
-        "files",
-    );
     let mut report = TimelineReport {
         granularity: granularity.as_str().into(),
         applied: apply,
@@ -205,7 +209,13 @@ pub fn build(
             .into_owned(),
         elapsed_ms: 0,
     };
-    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
+
+    progress.set_phase(
+        if apply { "dates" } else { "plan" },
+        total_files as u64,
+        "files",
+    );
+    let mut requests: Vec<MoveRequest> = Vec::new();
     for mut group in groups {
         let key = group.key.clone();
         let mut kept = Vec::with_capacity(group.items.len());
@@ -243,54 +253,16 @@ pub fn build(
                 kept.push(item);
                 continue;
             }
-            let op = format!("dates:{key}");
-            let (jid, op_id) = match journal_start(cat, &op, &item.path, &item.dst, &item.hash) {
-                Ok(v) => v,
-                Err(e) => {
-                    report.errors.push(TimelineError {
-                        path: item.path.clone(),
-                        stage: "journal_intent".into(),
-                        error: format!("{e:#}"),
-                    });
-                    continue;
-                }
-            };
-            match place(src, &dst) {
-                Ok(action) => {
-                    if let Some(parent) = dst.parent() {
-                        synced_dirs.insert(parent.to_path_buf());
-                    }
-                    if action == "hardlinked" {
-                        report.hardlinked += 1;
-                    } else {
-                        report.copied += 1;
-                    }
-                    report.placed += 1;
-                    if let Err(e) = journal_finish(
-                        cat, state, jid, &op_id, &op, &key, &item.path, &item.dst, &item.hash, "ok",
-                    ) {
-                        report.errors.push(TimelineError {
-                            path: item.path.clone(),
-                            stage: "journal_finish".into(),
-                            error: format!("{e:#}"),
-                        });
-                    }
-                    item.action = action.into();
-                    item.status = "placed".into();
-                    kept.push(item);
-                }
-                Err(e) => {
-                    let _ = journal_finish(
-                        cat, state, jid, &op_id, &op, &key, &item.path, &item.dst, &item.hash,
-                        "failed",
-                    );
-                    report.errors.push(TimelineError {
-                        path: item.path.clone(),
-                        stage: "place".into(),
-                        error: format!("{e:#}"),
-                    });
-                }
-            }
+            requests.push(MoveRequest {
+                op: format!("move:dates:{key}"),
+                kind: key.clone(),
+                src: src.to_path_buf(),
+                dst: dst.clone(),
+                expected_hash: item.hash.clone(),
+            });
+            item.action = "move".into();
+            item.status = "pending".into();
+            kept.push(item);
         }
         group.count = kept.len();
         group.bytes = kept.iter().map(|i| i.size).sum();
@@ -299,7 +271,41 @@ pub fn build(
             report.groups.push(group);
         }
     }
-    fsutil::sync_dirs(&synced_dirs)?;
+
+    if apply && !requests.is_empty() {
+        let move_report = mover::execute_moves(cat, state, &requests, progress)?;
+        report.placed = move_report.moved;
+        report.copied = move_report.items.iter().filter(|i| i.via == "copy").count();
+        report.hardlinked = move_report
+            .items
+            .iter()
+            .filter(|i| i.status == "moved" && i.via == "move")
+            .count();
+        report
+            .errors
+            .extend(move_report.errors.into_iter().map(timeline_error));
+        let mut by_dst: HashMap<String, (String, String)> = HashMap::new();
+        for item in move_report.items {
+            by_dst.insert(item.dst, (item.status, item.via));
+        }
+        for group in &mut report.groups {
+            for item in &mut group.items {
+                if item.status == "pending" {
+                    match by_dst.get(&item.dst) {
+                        Some((status, via)) if status == "moved" => {
+                            item.action = via.clone();
+                            item.status = "placed".into();
+                        }
+                        _ => {
+                            item.action = "failed".into();
+                            item.status = "error".into();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     report.elapsed_ms = start.elapsed().as_millis();
     let manifest = state.join("manifests").join("dates.json");
     fsutil::atomic_write(

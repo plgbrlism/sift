@@ -66,9 +66,9 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `similar` groups are review-only and excluded from removable counts.
 - Apply command (`sift dedup apply [--plan FILE]`) reads the plan, skips `review_only` groups, and places losers at:
-  `_quarantine/<kind>/<root-id>/<relative-path>`
+  `_staging/<op-id>/<root-id>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
-- Placement tries `hard_link` first (same filesystem); on failure falls back to atomic copy-to-temp + rename. Item action records `hardlinked` or `copied`.
+- Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs link+unlink or copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
 - Writes `<data-dir>/manifests/dedup.apply.json` and appends to both `<data-dir>/manifests/journal.jsonl` and the catalog `journal` table.
 - Never deletes or moves originals by default.

@@ -50,7 +50,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
     if opts.roots.is_empty() {
         bail!("run needs at least one scan root");
     }
-    fsutil::ensure_out_outside_roots(&opts.out, &opts.roots)?;
+    fsutil::ensure_out_not_covering_roots(&opts.out, &opts.roots)?;
 
     let (scan_report, scan_errs) = scan_with_out(cat, &opts.roots, &opts.out, None, progress)?;
     let scan_manifest = opts.data_dir.join("manifests").join("scan.json");
@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn run_apply_hardlinks_into_dated_folder_and_undo_removes() {
+    fn run_apply_moves_into_dated_folder_and_undo_restores() {
         let dir = tmpdir("apply");
         let root = dir.join("root");
         fs::create_dir_all(&root).unwrap();
@@ -195,20 +195,21 @@ mod tests {
         assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
         assert!(!out.join("manifests").exists());
         let u = crate::undo::undo(&mut cat, &out, &state, &Progress::noop()).unwrap();
-        assert_eq!(u.removed, 1);
+        assert_eq!(u.restored, 1);
+        assert!(root.join("IMG_20240101_011233.jpg").exists());
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn run_rejects_out_inside_root() {
+    fn run_rejects_root_inside_out() {
         let dir = tmpdir("overlap");
         let root = dir.join("root");
         fs::create_dir_all(&root).unwrap();
-        let mut cat = Catalog::open(&dir.join("cat.sqlite")).unwrap();
+        let mut cat = Catalog::open(&dir.join("state").join("cat.sqlite")).unwrap();
         let opts = RunOptions {
             roots: vec![root.clone()],
-            out: root.join("out"),
+            out: dir.clone(),
             data_dir: dir.join("state"),
             cache_dir: dir.join("cache"),
             apply: true,
@@ -216,7 +217,7 @@ mod tests {
         let err = run(&mut cat, &opts, &Progress::noop())
             .unwrap_err()
             .to_string();
-        assert!(err.contains("overlaps scan root"), "{err}");
+        assert!(err.contains("inside output root"), "{err}");
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }
