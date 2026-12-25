@@ -82,5 +82,5 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
 3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
 4. Keep semantic UI out of GPUI v1 too?
-5. macOS CI runner: keep required, retry label, or advisory until stable.
+5. macOS CI runner: required `macos-15-intel` slim job plus advisory non-blocking `macos-15` arm64 job (`continue-on-error`).
 6. Confirm restore/update of `docs/benchmarks-results.json` (now refreshed with slim release results).
