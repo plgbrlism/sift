@@ -138,10 +138,18 @@ pub fn is_supported_image(path: &Path) -> bool {
 }
 
 pub fn filtered_indices(items: &[MediaItem], filter: MediaFilter) -> Vec<usize> {
+    filtered_indices_query(items, filter, "")
+}
+
+pub fn filtered_indices_query(items: &[MediaItem], filter: MediaFilter, query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
     items
         .iter()
         .enumerate()
-        .filter(|(_, item)| filter.matches(&item.ext))
+        .filter(|(_, item)| {
+            filter.matches(&item.ext)
+                && (query.is_empty() || item.name.to_ascii_lowercase().contains(&query))
+        })
         .map(|(index, _)| index)
         .collect()
 }
@@ -209,6 +217,14 @@ mod tests {
         let filtered = filtered_indices(&library.items, MediaFilter::Jpg);
         assert_eq!(filtered, vec![1]);
         assert_eq!(filtered_indices(&library.items, MediaFilter::All).len(), 3);
+        assert_eq!(
+            filtered_indices_query(&library.items, MediaFilter::All, "WEB"),
+            vec![2]
+        );
+        assert_eq!(
+            filtered_indices_query(&library.items, MediaFilter::Jpg, "c."),
+            Vec::<usize>::new()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -22,11 +22,11 @@ impl Screen {
 
     pub fn label(self) -> &'static str {
         match self {
-            Screen::Library => "LIBRARY",
-            Screen::Overview => "OVERVIEW",
-            Screen::Plan => "PLAN",
-            Screen::History => "HISTORY",
-            Screen::Settings => "SETTINGS",
+            Screen::Library => "Library",
+            Screen::Overview => "Overview",
+            Screen::Plan => "Plan",
+            Screen::History => "History",
+            Screen::Settings => "Settings",
         }
     }
 }
@@ -43,9 +43,9 @@ impl PlanTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            PlanTab::Dates => "DATES",
-            PlanTab::Duplicates => "DUPLICATES",
-            PlanTab::Review => "REVIEW",
+            PlanTab::Dates => "Dates",
+            PlanTab::Duplicates => "Duplicates",
+            PlanTab::Review => "Review",
         }
     }
 }
@@ -66,9 +66,9 @@ impl GranularityChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            GranularityChoice::Year => "YEAR",
-            GranularityChoice::Month => "MONTH",
-            GranularityChoice::Week => "WEEK",
+            GranularityChoice::Year => "Year",
+            GranularityChoice::Month => "Month",
+            GranularityChoice::Week => "Week",
         }
     }
 }

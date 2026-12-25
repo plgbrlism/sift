@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "sift gallery spike for Linux using GPUI and Material Design 2"
+description = "sift desktop app for Linux using GPUI"
 license = "Apache-2.0"
 
 [lib]
