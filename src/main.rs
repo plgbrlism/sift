@@ -593,10 +593,7 @@ fn run(cli: Cli) -> Result<()> {
             let report = doctor::diagnose(&cat, &catalog_path, &out, &model, &model_base)?;
             let env = Envelope::new("doctor", report, Vec::new());
             emit(cli.json, &env, |r| {
-                println!(
-                    "sift {} ({}/{}) catalog schema v{}",
-                    r.version, r.os, r.arch, r.catalog_schema
-                );
+                println!("sift {} ({}/{})", r.version, r.os, r.arch);
                 for t in &r.tools {
                     println!(
                         "  {}: {}{}",

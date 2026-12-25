@@ -31,7 +31,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - **Gate:** passed: 1,445-file subset (subset-a + subset-b) decoded in ~82 s first run (signatures cached), rerun 0.10 s; 1 resized group, 77 similar groups, 0 errors. HEIC + creation fixture: `a.HEIC` + `a-EFFECTS.HEIC` paired as creation, 0 errors. 11/11 tests green, clippy clean.
 
 ## Batch 4 — Dedup Apply (Copy/Hardlink) (done)
-- Read plan, skip `review_only` groups, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>` (root id from catalog `roots`, added in schema v3; hardlink first, atomic copy fallback).
+- Read plan, skip `review_only` groups, copy/hardlink losers into `_quarantine/<kind>/<root-id>/<relpath>` (root id from catalog `roots`; hardlink first, atomic copy fallback).
 - Journal append per placed copy in `manifests/journal.jsonl` and catalog `journal`; `dedup.apply.json` manifest with per-item action/status.
 - Idempotent: existing identical destination -> `skipped_exists`; existing different destination -> conflict error, never overwritten.
 - **Gate:** passed: 1 resized copy placed from resized plan (cross-device copy fallback), originals intact and byte-identical, quarantine tree correct, journal line written, rerun skipped 1 / placed 0; conflicting destination test covered by unit test; 13/13 tests green, clippy clean.
@@ -39,13 +39,13 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 ## Batch 5 — Embedding Model Pipeline (done)
 - Added `open_clip_inference` 0.5 (local-dir API, `ort`), `hf-hub` sync blocking (fetch only), `half`, `ndarray`.
 - `sift models fetch [--model ID]`: downloads all 9 required model files, atomic copy to `<model-dir>/<model-id>`, verifies model dir; idempotent by file size.
-- `sift embed [--model ID] [--limit N] [--batch-size N]`: pending unique image hashes, parallel decode per batch, batched inference, L2 normalize, f16 storage (schema v4 `embeddings.dtype`), checkpoint after each batch, errors non-fatal.
+- `sift embed [--model ID] [--limit N] [--batch-size N]`: pending unique image hashes, parallel decode per batch, batched inference, L2 normalize, f16 storage (`embeddings.dtype`), checkpoint after each batch, errors non-fatal.
 - Benchmark on target laptop (i5-8250U, 100 images, batch 8): S2 24.1 s / 405 MB; S3 35.1 s / 1.0 GB. **S2 locked default**; S3 optional.
 - **Gate:** passed: S2 fetched 9 files 404,816,488 bytes; 100 images embedded in 24.1 s, 0 failed; cache reuse confirmed (`already_embedded: 100`, `pending: 1345`, rerun `--limit 0` 0.011 s, no inference); S3 fetched 1,002,585,794 bytes, 100 images in 35.1 s; normal embed path reads local model dir only; 14/14 tests green, clippy clean.
 
 ## Batch 6 — Video Keyframes and Embedding (done)
 - `src/video.rs`: ffprobe duration + in-house MP4 `mvhd` fallback; positions (short <3 s -> 1 frame 50%, else 20/50/80%); ffmpeg extraction cropped to model size; frames cached under `<out>/.sift/frames/<hash>/<idx>-<size>.jpg`.
-- Schema v5 `frame_embeddings` (model_id, hash, frame_idx, ts_ms, dim, dtype, vector); `pending_media` includes images and videos; mean frame vector stored in `embeddings` for clustering; per-frame vectors stored for later per-label max.
+- `frame_embeddings` (model_id, hash, frame_idx, ts_ms, dim, dtype, vector); `pending_media` includes images and videos; mean frame vector stored in `embeddings` for clustering; per-frame vectors stored for later per-label max.
 - `embed` now decodes/extracts items in parallel per batch, flattens frames into one model batch, checkpoints video frame rows before mean embedding row.
 - Corrupt videos / missing ffmpeg recorded in `embed.errors`, non-fatal; remain pending for retry.
 - **Gate:** passed: fixture with short mp4 (~2.3 s) and mov (~25 s): 2 embedded, 4 frames total (1 short, 3 long), 512-dim f16 (1024 bytes), frames cached on disk, 0 failed. Corrupt `bad.mp4` added: 0 embedded, 1 failed with stage `video`, envelope `ok: false`, other videos not re-embedded. 18/18 tests green, clippy clean.
@@ -60,7 +60,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 ## Batch 8 — Taxonomy and Classification (done)
 - `src/taxonomy.rs`: TOML parser with strict validation, `taxonomy init --file FILE [--force]` starter; hash of taxonomy bytes.
 - `src/classify.rs`: prompt text cache (`text_embeddings`), example prototype centroids (`prototype_embeddings`, reuse catalog embeddings or embed via `embed::embed_files`), prompt/examples/blended scoring, logit scale/bias + softmax/sigmoid, threshold + margin, `unknown` fallback, video keyframe max scoring, checkpoint every 256 hashes, `manifests/classify.json`.
-- Schema v6 adds `text_embeddings`, `prototype_embeddings`; catalog helpers for embeddings/frames/text/prototype/classifications.
+- Adds `text_embeddings`, `prototype_embeddings`; catalog helpers for embeddings/frames/text/prototype/classifications.
 - **Gate:** passed: starter taxonomy (6 categories, 12 prompts) classified 100 S2 images in 1.34 s, 0 errors, 2 unknown; rerun 0.007 s, pending 0, already 100, counts/items preserved. Examples+blended taxonomy (2 example images, 3 categories) classified 100 in 0.49 s, prototype cache reused across categories. Video frame-max path covered by unit test. 27/27 tests green, clippy clean.
 
 ## Batch 9 — Organize, Journal, Undo, and Reports (done)
@@ -101,7 +101,7 @@ Detailed plan and defect list in `docs/roadmap.md`. Batches 13 and 14 are blocke
 and are done.
 
 ## Batch 13 — Safety Hardening (blocker) (done)
-- Undo verifies journaled blake3 content hash before removal; journal entries carry `op_id`; schema v7 adds `journal.op_id`; catalog `synchronous=FULL`, 10s busy timeout.
+- Undo verifies journaled blake3 content hash before removal; journal entries carry `op_id` (`journal.op_id`); catalog `synchronous=FULL`, 10s busy timeout.
 - `fsutil::place_no_replace` replaces old `apply::place`: hardlink first; copy fallback = synced temp + fsync + atomic no-replace link (or create-new copy only if hardlinks unsupported) + parent fsync. Existing dst never overwritten; conflict reported.
 - Intent journal: `journal_start` writes/commits `intent` before place; `journal_finish` sets `ok`/`failed` and appends the JSONL audit line with content hash + `op_id`.
 - Startup `apply::reconcile`: settles crash-left intents (adopts only inside `--out` with matching hash, else `failed`), removes orphan `.sift-tmp-*` temp files.
@@ -124,7 +124,7 @@ and are done.
 - **Gate:** passed: false-positive and miss rates published per kind in `docs/09-eval.md`; 51/51 tests green, clippy clean. Limitation: synthetic set, not real photos; video near-dup pending Batch 16.
 
 ## Batch 16 — Video Near-Duplicate Kind (done)
-- `dedup` kind `video` added to default kinds: schema v8 `video_signatures` (`hash, frame_idx, ts_ms, dhash, width, height, luma`), cached aspect-preserving 256px keyframe extraction in `video::extract_dedup_frames` (`d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename), signature cache helpers in catalog, `ensure_video_signatures` (parallel, non-fatal errors, stage `video_signature`).
+- `dedup` kind `video` added to default kinds: `video_signatures` (`hash, frame_idx, ts_ms, dhash, width, height, luma`), cached aspect-preserving 256px keyframe extraction in `video::extract_dedup_frames` (`d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename), signature cache helpers in catalog, `ensure_video_signatures` (parallel, non-fatal errors, stage `video_signature`).
 - Matching `video_confirms`: equal keyframe count, last sampled timestamp within max(5%, 200 ms), aspect within 2%, per-frame dHash Hamming <= 8 (`video_max_bits`), per-frame 64x64 luma MAD <= 4.0 (`video_max_mad`); first-frame dHash candidates via multi-index banding; keeper largest bytes/older mtime/path; confirmation against keeper to block chaining; groups applied (`review_only=false`), keeper content hash.
 - `dedup::plan` now takes `frames_dir`; updated call sites (main, eval, tests). Fixed `candidate_pairs` slice/overflow for thresholds whose slice width divides 64 (needed for threshold 8; added unit test).
 - Eval generator adds 5 negative videos (3 hue-shifted `testsrc2`, `smptehdbars`, `mandelbrot`); eval runs all kinds incl. video.
@@ -134,7 +134,7 @@ and are done.
 ## Batch 17 — Reversible Cleanup (done)
 - `src/trash.rs`: platform trash backends. Linux/other Unix (Freedesktop): `trash` 5.4 `os_limited` list + delete, derives exact trashed file path + `.trashinfo` path from the new trash item (id diff before/after), verifies trash hash, restores by no-replace move + removes `.trashinfo`, rollback finds by original path + journal hash. Windows: Recycle Bin via `trash::delete` + `os_limited::restore_all` with item metadata JSON. macOS: `~/.Trash` unique name via no-replace move.
 - `fsutil::move_no_replace`: hardlink + unlink (atomic no-replace), fallback exclusive-create copy + fsync + unlink source + dir fsync.
-- Schema v9 adds `journal.meta`; `JournalEntry` carries meta; new `insert_journal_meta`, `update_journal`; `JournalLine` includes meta when nonempty.
+- Adds `journal.meta`; `JournalEntry` carries meta; new `insert_journal_meta`, `update_journal`; `JournalLine` includes meta when nonempty.
 - `src/clean.rs` + `sift clean [--plan FILE] [--apply]`: dry-run default. Reads dedup plan (default `manifests/dedup.plan.json`), skips `review_only` groups (`similar`), refuses copy==keeper, symlinks/non-files, missing keeper, catalog hash mismatch, file changed since scan, exact copy != keeper hash. Apply: catalog + actual source/keeper hash verification, journal intent (`clean:<kind>`) before OS trash move, post-move trash hash verification/rollback, atomically records trash location/meta + `ok`, writes `manifests/clean.json` (atomic). Tracks `bytes_planned` / `bytes_moved`.
 - `undo`: handles `clean:` entries by restoring from trash only when original path is free and trashed/content hashes match; never overwrites occupied path; marks clean entry `restored`; reports `restored` count. Non-clean undo behavior unchanged.
 - `apply::reconcile`: unfinished `clean:` intents roll back the trashed file to its source (Linux/macOS match by hash; Windows leaves intent failed with note, file recoverable from Recycle Bin).
@@ -172,8 +172,8 @@ and are done.
 
 ## Batch 21 — Platforms, Releases and Support (local work done; CI/pilots pending)
 - Offline/external roots: `scan` detects a missing root and records `stage: offline_root` while other roots scan (`scan_reports_offline_root_and_scans_other_root`); `embed` filters missing pending paths into `skipped_missing` and leaves them pending (test `embed_skips_missing_files_and_leaves_them_pending`); `sift doctor` reports each catalog root online/offline.
-- Catalog migration test: opens a synthetic v1 database (journal table only) through `Catalog::open`, verifies schema v9, journal meta/status, v8 `video_signatures`.
-- `sift doctor [--model ID]`: tools (ffmpeg/ffprobe versions, libheif dynamic availability), model installed, roots online/offline, catalog schema v9 + stats, manifest list, warnings; writes `<out>/doctor/{report.json,summary.txt,journal-tail.jsonl,progress.json?}`.
+- Catalog upgrade test: opens a synthetic legacy database (journal table only) through `Catalog::open`, verifies journal meta/status and `video_signatures`.
+- `sift doctor [--model ID]`: tools (ffmpeg/ffprobe versions, libheif dynamic availability), model installed, roots online/offline, catalog stats, manifest list, warnings; writes `<out>/doctor/{report.json,summary.txt,journal-tail.jsonl,progress.json?}`.
 - CI `.github/workflows/ci.yml`: added functional smoke on Unix and Windows (scan fixture → dedup plan exact → dedup apply → quarantine file exists → undo removes sift copy, originals intact → audit CSV written → doctor report written) in addition to version/help/status.
 - Release `.github/workflows/release.yml`: release job gets `id-token: write`; computes `SHA256SUMS` over artifacts, installs cosign, signs `SHA256SUMS` keylessly to `SHA256SUMS.sigstore.json`, attaches both via GitHub release.
 - Installers: `install.sh`/`install.ps1` check `ffmpeg`/`ffprobe` (warn + install hint) and optional `libheif`, mention `sift doctor`.
@@ -194,10 +194,10 @@ and are done.
 ## Batch 23 — Date Timeline Default, Semantic Demotion (done)
 
 - Product pivot: default sorter is dedup + virtual date view; Phase 2 semantic commands remain opt-in experimental.
-- Schema v10: `files.taken_at` (`YYYY-MM-DD`), `files.taken_src` (`exif`/`video`/`filename`/`none`); scan extracts dates (parallel, cached by `taken_src`) and reports `dated`.
+- Catalog: `files.taken_at` (`YYYY-MM-DD`), `files.taken_src` (`exif`/`video`/`filename`/`none`); scan extracts dates (parallel, cached by `taken_src`) and reports `dated`.
 - Date extraction (`src/dates.rs`): kamadak-exif tags `DateTimeOriginal` > `DateTimeDigitized` > `DateTime`; MP4/MOV `mvhd` creation time (1904 epoch converted to UTC date); validated filename patterns (compact/separated calendar dates, MM-DD-YYYY when unambiguous, 10-digit epoch seconds, 13-digit epoch ms); mtime never used; undated falls back to `undated`.
 - `sift dates [--granularity month|year|week]` (`src/timeline.rs`): virtual groups newest first + undated last; ISO-8601 week keys; writes `manifests/dates.json` and `<out>/dates/index.html` (lazy source previews, video preload none); no files moved.
 - `sift run <roots...>` reduced to scan -> dedup plan -> month date view; removed model/taxonomy/fetch/apply flags from default run; `run.json` reports scan/dedup/date counts. Semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) marked experimental in CLI help; `sift clean`/`review`/`audit`/`undo` unchanged.
 - Real archive validation on copied catalog: date extraction 11,195 media in 2.1 s: 11,174 dated (10,106 EXIF, 1,053 video, 15 filename), 21 undated; `dates` build 0.4 s, 85 month groups.
 - Docs updated: README, `01`, `02`, `03`, `05`, `07`, `08`, `10`, roadmap, WORKLOG, `ACKNOWLEDGEMENTS.md` (kamadak-exif).
-- Tests: filename patterns, ISO week boundaries, Unix dates, MP4 mvhd creation time, file URL escaping, schema v1->v10 migration, run without model + date view, overlap rejection; 70/70 green, clippy clean.
+- Tests: filename patterns, ISO week boundaries, Unix dates, MP4 mvhd creation time, file URL escaping, legacy catalog upgrade, run without model + date view, overlap rejection; 70/70 green, clippy clean.

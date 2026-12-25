@@ -32,7 +32,6 @@ pub struct DoctorReport {
     pub arch: String,
     pub out: String,
     pub catalog: String,
-    pub catalog_schema: i64,
     pub model: String,
     pub model_dir: String,
     pub model_installed: bool,
@@ -78,7 +77,6 @@ pub fn diagnose(
     let start = Instant::now();
     let out_abs = fsutil::resolve_existing(out);
     let catalog = catalog_path.to_string_lossy().into_owned();
-    let schema = cat.schema_version()?;
 
     let ffmpeg = tool_version("ffmpeg");
     let ffprobe = tool_version("ffprobe");
@@ -160,7 +158,6 @@ pub fn diagnose(
         arch: std::env::consts::ARCH.into(),
         out: out_abs.to_string_lossy().into_owned(),
         catalog,
-        catalog_schema: schema,
         model: model.into(),
         model_dir: dir.to_string_lossy().into_owned(),
         model_installed: installed,
@@ -185,16 +182,8 @@ pub fn diagnose(
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nout: {}\ncatalog: {} (schema v{})\nmodel: {}\n  dir: {} installed: {}\n",
-        r.version,
-        r.os,
-        r.arch,
-        r.out,
-        r.catalog,
-        r.catalog_schema,
-        r.model,
-        r.model_dir,
-        r.model_installed
+        "sift {} ({}/{})\nout: {}\ncatalog: {}\nmodel: {}\n  dir: {} installed: {}\n",
+        r.version, r.os, r.arch, r.out, r.catalog, r.model, r.model_dir, r.model_installed
     ));
     s.push_str("tools:\n");
     for t in &r.tools {
@@ -297,7 +286,6 @@ mod tests {
             &dir.join("models"),
         )
         .unwrap();
-        assert_eq!(report.catalog_schema, 10);
         assert!(report.roots.iter().any(|r| !r.available));
         assert!(report.warnings.iter().any(|w| w.contains("root offline")));
         assert!(report.warnings.iter().any(|w| w.contains("not downloaded")));

@@ -29,7 +29,7 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
   - S3: 35.1 s (0.35 s/image), 1.0 GB model dir.
   - S2 remains the default; S0/S3 available via `--model`.
 - No implicit downloads: `sift models fetch [--model ID]` downloads/validates the 9 required files into the local model dir using Hugging Face Hub; normal commands fail clearly if files are missing and never hit the network.
-- Embeddings: 512-dim, L2-normalized, stored as f16 in the catalog keyed by `(model_id, content_hash)`. `dtype` column added in schema v4.
+- Embeddings: 512-dim, L2-normalized, stored as f16 with a `dtype` column in the catalog keyed by `(model_id, content_hash)`.
 - Batch size: default 8 (`--batch-size`), single ORT session; decode/video extraction in parallel per batch, SQLite checkpoint after every batch.
 - `sift embed [--model ID] [--limit N] [--batch-size N]` handles both images and videos; skips hashes already in `embeddings` for the model; `--limit` for sample runs.
 - Decode/extraction/inference failures are recorded in `embed.errors`, non-fatal; other media continue. Failed media remain pending for a later retry; fix or remove the source to clear them.

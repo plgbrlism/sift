@@ -141,7 +141,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Achieved
 - Crate scaffold in `Cargo.toml`: `anyhow`, `blake3`, `clap` (derive), `rayon`, `rusqlite` (bundled), `serde`, `serde_json`, `walkdir`.
 - `src/main.rs`: global flags `--out` (default `<out>`), `--catalog`, `--json`, `--jobs`; commands `scan <roots...>` and `status`; JSON envelope (`command`, `version`, `ok`, `errors`, `data`); errors on stderr; non-zero exit on fatal error.
-- `src/catalog.rs`: SQLite catalog with WAL + `user_version = 1` migration. Tables: `files`, `signatures`, `embeddings`, `classifications`, `journal`. Indexes on hash and size.
+- `src/catalog.rs`: SQLite catalog with WAL and in-place schema setup. Tables: `files`, `signatures`, `embeddings`, `classifications`, `journal`. Indexes on hash and size.
 - `src/media.rs`: extension table; images `jpg jpeg png webp heic gif bmp tiff tif avif`; videos `mp4 mov mkv webm m4v`; unknown extensions skipped and counted.
 - `src/scan.rs`: parallel directory walk (no symlink following), metadata capture, hardlink identity (`dev:ino` on Unix, volume+file index on Windows), full BLAKE3 hashing with 1 MiB buffer via `rayon`, cache reuse by path + size + mtime_ns, hardlink hash reuse. Per-file errors collected in JSON.
 - Tests: extension classification; scan reuse, hardlink handling, and modified-file rehash.
@@ -191,7 +191,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Achieved
 - `src/signature.rs` (adapted from `videre`, ): orientation-aware decode (EXIF orientation, PNG eXIf fallback), 64-bit dHash, 64x64 luma signature, aspect, MAD. HEIC/HEIF/AVIF fallback to dynamic libheif.
 - `src/heif.rs` (adapted from `img-fp`,  OR ): dynamic libheif loader via `libloading`, in-memory primary-image decode to RGB/RGBA. Missing library is a clear error, not a link dependency.
-- Catalog migration to v2: `signatures` table now stores `hash`, `dhash`, `width`, `height`, `luma`. `Catalog::load_signatures`, `put_signatures`, `image_rows` added. Old v1 signatures table is recreated (it was empty in practice; signatures are derived data).
+- Catalog: `signatures` table stores `hash`, `dhash`, `width`, `height`, `luma`. `Catalog::load_signatures`, `put_signatures`, `image_rows` added. Old signature rows are dropped (empty in practice; signatures are derived data).
 - `src/dedup.rs` expanded:
   - `exact`: unchanged, over all media.
   - `creation`: Google Takeout names (`-edited`, `-EFFECTS`, `-SMILE`, optional `(1)` counter, extension case variants) in same folder, different hash; original kept.
@@ -223,7 +223,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 4: Dedup Apply
 
 ### Achieved
-- Catalog migration v3: `roots` table (`id`, `path`). `scan` calls `add_roots`; root id is sanitized basename + first 8 hex of blake3(canonical root path). Methods `roots`, `append_journal` added.
+- Catalog: `roots` table (`id`, `path`). `scan` calls `add_roots`; root id is sanitized basename + first 8 hex of blake3(canonical root path). Methods `roots`, `append_journal` added.
 - `src/apply.rs`:
   - Loads catalog roots, matches source path by longest root prefix, builds mirrored destination `_quarantine/<kind>/<root-id>/<relpath>`.
   - Skips `review_only` groups (`similar`).
@@ -269,7 +269,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Pending unique image content hashes not yet embedded under `model_id`; excludes videos; deterministic order by path.
   - Per batch: parallel decode via `signature::load_image` (incl. HEIC libheif), batched `VisionEmbedder::embed_images`, L2 normalize each row, f16 store in SQLite after each batch (checkpoint/resume).
   - Decode/inference failures collected in `embed.errors`, other images continue.
-- Catalog migration v4: `embeddings.dtype` column default `f16`; embeddings table recreated (was empty). Added `pending_images`, `image_hash_count`, `embedding_count`, `put_embeddings`.
+- Catalog: `embeddings.dtype` column default `f16`; embeddings table recreated (was empty). Added `pending_images`, `image_hash_count`, `embedding_count`, `put_embeddings`.
 - `src/signature.rs`: extracted `load_image` shared by signatures and embeddings.
 - CLI:
   - Global `--model-dir` (default `<out>/.sift/models`).
@@ -309,7 +309,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - `duration_secs`: `ffprobe -show_entries format=duration`; fallback MP4/MOV `moov/mvhd` parser (`scan_boxes`, v0/v1 mvhd) reading top-level and moov child boxes with seek; handles 64-bit/zero box sizes.
   - `extract_frames`: ffmpeg per frame at timestamp `pos * duration`, filter `scale=S:S:force_original_aspect_ratio=increase,crop=S:S` matching open_clip preprocessing; frames cached by content hash and size at `<frames_dir>/<hash>/<idx>-<size>.jpg`; reuses existing non-empty cache files.
   - Unit tests: frame positions, mvhd v0/v1 parsing.
-- Catalog schema v5: `frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)`. Added `pending_media`, `media_hash_count`, `put_frame_embeddings` (replaces frame rows per model/hash).
+- Catalog: `frame_embeddings (model_id, hash, frame_idx, ts_ms, dim, dtype, vector)`. Added `pending_media`, `media_hash_count`, `put_frame_embeddings` (replaces frame rows per model/hash).
 - `src/embed.rs`:
   - Uses `pending_media` (images + videos), `media_hash_count`.
   - `EmbedOptions` gained `frames_dir` (`<out>/.sift/frames`).
@@ -383,7 +383,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Validation: non-empty unique names, reserved `unknown` rejected, unique safe output folder names, prompts/examples required, threshold/margin/prompt_weight finite in 0..1, duplicate output rejected, unknown keys rejected.
   - `taxonomy init --file FILE [--force]` writes starter taxonomy (6 generic categories, 12 prompts); `--file` used because global `--out` collides with subcommand `--out`.
   - Taxonomy hash = blake3 of file bytes.
-- Catalog schema v6: `text_embeddings` (prompt cache) and `prototype_embeddings` (example centroid cache); helpers `get_embedding`, `load_frame_embeddings`, `load_text_embeddings`, `put_text_embeddings`, `get_prototype`, `put_prototype`, `pending_classifications`, `put_classifications`, `classification_count`, `load_classifications`; `file_hash` made public; f16 encode/decode helpers.
+- Catalog: `text_embeddings` (prompt cache) and `prototype_embeddings` (example centroid cache); helpers `get_embedding`, `load_frame_embeddings`, `load_text_embeddings`, `put_text_embeddings`, `get_prototype`, `put_prototype`, `pending_classifications`, `put_classifications`, `classification_count`, `load_classifications`; `file_hash` made public; f16 encode/decode helpers.
 - `src/embed.rs`: `embed_files(model_id, model_base, frames_dir, paths)` embeds arbitrary example images/videos (video keyframes cached, mean vector per file).
 - `src/classify.rs`:
   - Prompt embeddings cached by `(model_id, blake3(text))`; only missing prompts load `TextEmbedder`; normalized.
@@ -576,7 +576,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ### Achieved
 - Added `src/fsutil.rs`: `resolve_existing`, `sync_file`/`sync_dir`, `tmp_path` (`.sift-tmp-<pid>-<seq>`), `is_tmp_name`, `atomic_write`, `copy_to_new_tmp`, `copy_create_new`, `place_no_replace`, `ensure_out_outside_roots`.
 - `apply::place` now uses `fsutil::place_no_replace`: hardlink first; copy fallback writes synced temp, fsyncs, links into place without overwrite; if hardlinks are unsupported, falls back to exclusive `create_new` copy; failures remove temp/partial dst. Parent dir fsynced.
-- Schema v7 adds `journal.op_id`; catalog uses `synchronous=FULL` and 10s busy timeout. New catalog helpers: `insert_journal`, `set_journal_status`, `journal_intents`; `journal_entries` returns id/op_id/op/src/dst/hash for `status='ok'`.
+- Adds `journal.op_id`; catalog uses `synchronous=FULL` and 10s busy timeout. New catalog helpers: `insert_journal`, `set_journal_status`, `journal_intents`; `journal_entries` returns id/op_id/op/src/dst/hash for `status='ok'`.
 - Durable intent journal: `apply::journal_start` commits an `intent` row before placement; `apply::journal_finish` sets `ok`/`failed` and appends the JSONL line (`op_id`, content hash, status). Applied in `apply`, `organize`, `cluster`, and `undo`; sources' real blake3 content hash is journaled instead of dedup group hash.
 - Startup `apply::reconcile` called in `main` after catalog open: adopts in-output intents whose file still matches the journaled hash, marks missing/changed intents `failed`, removes orphan `.sift-tmp-*` files under `--out`.
 - `undo` verifies the journaled blake3 hash before every removal; replaced or recreated files return `stage: modified` and stay on disk; journaled intent before unlink.
@@ -627,7 +627,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 ## 2026-12-24 — Batch 16: Video Near-Duplicate Kind
 
 ### Achieved
-- Catalog schema v8: `video_signatures(hash, frame_idx, ts_ms, dhash, width, height, luma)`; `VideoFrameSig`, `load_video_signatures`, `put_video_signatures`, `video_rows`.
+- Catalog: `video_signatures(hash, frame_idx, ts_ms, dhash, width, height, luma)`; `VideoFrameSig`, `load_video_signatures`, `put_video_signatures`, `video_rows`.
 - `video::extract_dedup_frames`: aspect-preserving 256px-wide keyframes at 20/50/80% (50% if <3 s), cached as `d-<idx>-256.jpg` under the frames dir; hidden temp + fsync + rename; uses ffprobe/mp4 fallback via `duration_secs`.
 - `dedup.rs`: new default kind `video`; `ensure_video_signatures` computes/caches keyframe signatures in parallel, errors recorded as `video_signature` (non-fatal); `video_confirms` requires equal frame count, last timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming <= 8, every frame 64x64 luma MAD <= 4.0; `video_groups` candidate-bands first-frame dHash, verifies all frames, keeper = larger bytes/older mtime/path, confirms copies against keeper; groups applied (`review_only=false`).
 - `dedup::plan` takes `frames_dir`; call sites updated (main, eval, tests); CLI `--kinds` defaults now include `video`; main dedup plan uses `<out>/.sift/frames`.
@@ -659,7 +659,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
   - Windows: `trash` 5.4 Recycle Bin delete; metadata JSON (`WinMeta`) stored in journal `meta`; restore via `os_limited::restore_all`; unfinished rollback left failed/recoverable (no content path).
   - macOS: `~/.Trash` unique name via no-replace move; rollback scans Trash by filename prefix + hash.
 - Added `fsutil::move_no_replace` (hardlink+unlink atomic no-replace, else exclusive-create synced copy + unlink + dir fsync).
-- Catalog schema v9: `journal.meta TEXT NOT NULL DEFAULT ''`; `JournalEntry.meta`; `insert_journal_meta`, `update_journal`; journal JSONL includes `meta` when present.
+- Catalog: `journal.meta TEXT NOT NULL DEFAULT ''`; `JournalEntry.meta`; `insert_journal_meta`, `update_journal`; journal JSONL includes `meta` when present.
 - Added `src/clean.rs` + CLI `sift clean [--plan FILE] [--apply]`: dry-run default; reads dedup plan, skips `review_only`, refuses copy==keeper / non-regular / symlink / missing keeper / catalog hash mismatch / changed file / exact mismatch; verifies actual source and keeper hashes; apply journals intent (`clean:<kind>`) before trash move, verifies trash hash and rolls back on mismatch, commits trash location+meta with `ok`, writes `manifests/clean.json` atomically; tracks bytes planned/moved.
 - `undo` handles `clean:` entries: restores only when original path is free and trash/content hash matches, removes `.trashinfo`, marks entry `restored`, reports `restored` count; refuses occupied original path; existing sift-created removal path unchanged.
 - `apply::reconcile`: unfinished clean intents roll back (Linux/macOS hash match; Windows leaves failed note); startup message already reports reconcile changes.
@@ -762,7 +762,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - 1M gate left open/partial: 1M dataset creation and scan need a faster filesystem (or tmpfs) / longer timeout; report projections explicitly marked as not measured.
 
 ### Next
-- Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog migration tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
+- Batch 21 Platforms, Releases and Support: external/network drive detection and resume tests; functional cross-OS CI; catalog upgrade tests; signed releases; installer dependency checks; `sift doctor` + issue template. Also re-run 1M + live-model benchmarks when model is available.
 
 ---
 
@@ -770,17 +770,17 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Achieved
 - Offline/external roots: `scan` checks each root is a directory; missing root becomes `ScanError { stage: "offline_root" }` while other roots continue. `embed` filters pending media to existing files, reports `skipped_missing`, leaves missing files pending for later resume. `sift doctor` reports root online/offline.
-- `src/doctor.rs` + `sift doctor [--model ID]`: prints/writes support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, `journal-tail.jsonl` last 200 lines, `progress.json` if present); checks ffmpeg/ffprobe versions, dynamic libheif availability (`heif::available`), model installed, roots, catalog schema v9 + stats, manifests list, warnings (offline roots, missing tools/model).
-- Catalog: `Catalog::schema_version`; migration test builds a v1 DB (journal table), opens through `Catalog::open`, verifies v9, journal meta/status, `video_signatures`.
+- `src/doctor.rs` + `sift doctor [--model ID]`: prints/writes support bundle to `<out>/doctor/` (`report.json`, `summary.txt`, `journal-tail.jsonl` last 200 lines, `progress.json` if present); checks ffmpeg/ffprobe versions, dynamic libheif availability (`heif::available`), model installed, roots, catalog stats, manifests list, warnings (offline roots, missing tools/model).
+- Catalog upgrade test builds a legacy DB (journal table), opens through `Catalog::open`, and verifies journal meta/status plus `video_signatures`.
 - CI `.github/workflows/ci.yml`: added functional smoke on Unix + Windows (scan fixture → dedup plan exact → dedup apply → quarantine exists → undo removes only sift copy, originals stay → audit CSV exists → doctor report exists).
 - Release `.github/workflows/release.yml`: release job perm `id-token: write`; generates `artifacts/SHA256SUMS`; installs cosign; keyless `cosign sign-blob` produces `SHA256SUMS.sigstore.json`; both attached to GitHub release.
 - Installers: `install.sh` / `install.ps1` check ffmpeg/ffprobe (warning + hint), libheif optional note, mention `sift doctor`.
 - Added `.github/ISSUE_TEMPLATE/bug_report.md`; README support/troubleshooting + cosign verify command; docs `03`, `07`, `08`, roadmap updated.
-- Tests added (4): catalog v1→v9 migration; scan offline root + other root; embed skips missing files and stays pending; doctor bundle/offline root/missing model.
+- Tests added (4): catalog upgrade; scan offline root + other root; embed skips missing files and stays pending; doctor bundle/offline root/missing model.
 
 ### Verification
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: clean, 69/69 pass.
-- `sift doctor` smoke on temp out: printed versions (ffmpeg/ffprobe n9.1, libheif loaded), model not downloaded warning, schema v9, wrote `doctor/report.json` + `summary.txt`.
+- `sift doctor` smoke on temp out: printed versions (ffmpeg/ffprobe n9.1, libheif loaded), model not downloaded warning, wrote `doctor/report.json` + `summary.txt`.
 - Not verified locally: GitHub Actions run on Windows/macOS, Sigstore signing on a tag (requires push/CI), real network-drive disconnect, 3 user pilots, 1M/live-model benchmarks (open from Batch 20).
 
 ### Decisions
@@ -926,7 +926,7 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Achieved
 - Product pivot after real-archive report analysis: default sorter is dedup + virtual date timeline. Phase 2 semantic commands (`models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize`) kept as opt-in experimental commands, excluded from default `run` and Android target.
-- Schema v10: `files.taken_at TEXT`, `files.taken_src TEXT` (`exif`/`video`/`filename`/`none`); `Catalog::dated_media`; scan extracts dates in parallel and reuses cached dates by `taken_src`; scan report adds `dated`.
+- Catalog: `files.taken_at TEXT`, `files.taken_src TEXT` (`exif`/`video`/`filename`/`none`); `Catalog::dated_media`; scan extracts dates in parallel and reuses cached dates by `taken_src`; scan report adds `dated`.
 - `src/dates.rs`: EXIF via `kamadak-exif` (`DateTimeOriginal` > `DateTimeDigitized` > `DateTime`), MP4/MOV `mvhd` creation time (1904 epoch -> UTC date), validated filename dates (compact/separated calendar dates, unambiguous MM-DD-YYYY, 10-digit epoch seconds, 13-digit epoch ms); mtime never used.
 - `src/timeline.rs` + `sift dates [--granularity month|year|week]`: virtual groups newest first, ISO-8601 week keys, undated last; writes `manifests/dates.json` and `<out>/dates/index.html` (lazy previews); no files moved.
 - `sift run <roots...>` now scan -> dedup plan -> month date view (no model/taxonomy/network); `run.json` reports scan/dedup/date counts. CLI help marks semantic commands experimental.
@@ -934,4 +934,17 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 
 ### Verification
 - Real archive copied catalog: scan 11,195 reused hashes + dates in 2.15 s; `sift dates` 0.40 s -> 11,174 dated (EXIF 10,106, video 1,053, filename 15), 21 undated, 85 month groups.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.
+
+---
+
+## 2026-12-25 — Drop catalog schema-version tracking
+
+### Achieved
+- Removed `PRAGMA user_version` ladder, `Catalog::schema_version`, and `catalog_schema` from the doctor report/summary and CLI output.
+- Catalog setup is now idempotent: `CREATE TABLE IF NOT EXISTS` for core tables, `ALTER TABLE ... ADD COLUMN` for missing `files.taken_at/taken_src` and `journal.op_id/meta`, and current-shape rebuild for regenerable cache tables (`signatures`, `embeddings`, `classifications`, `frame_embeddings`, `text_embeddings`, `prototype_embeddings`, `video_signatures`).
+- Scrubbed schema-version references from current and historical docs.
+
+### Verification
+- Real archive catalog copy: files 11,195, embeddings 11,195, journal 17,785 preserved after scan + dates; `user_version` left untouched (9 before and after); 11,174 dated / 21 undated / 85 month groups.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --offline`: clean, 70/70.

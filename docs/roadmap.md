@@ -26,7 +26,7 @@ has a gate: do not start the next one until the gate passes.
 | Audit report export (CSV or HTML) | Medium | Done (Batch 19) | `sift audit --format csv|html` exports every journal action with reason (duplicate keeper, classification score/margin/source, cluster, clean, undo) plus manifest summaries; CSV/HTML atomic. |
 | Network drive and external disk support | Medium | Partial (Batch 21) | Offline root detection in scan (`offline_root`, continue others), embed skips missing paths and leaves pending for resume, doctor lists offline roots; tests for scan/embed offline. No real network-disconnect integration test; organize/clean still report missing files until reconnect. |
 | CI on Linux, Windows and macOS | Medium | Partial (Batch 21) | Matrix covers Linux x86/arm64, macOS arm64, Windows (Intel macOS dropped: no `ort-sys` prebuilt runtime); functional scan/plan/apply/undo/audit/doctor smoke added for Unix + Windows; local Linux verified only; CI run not yet observed. |
-| Signed releases and versioned catalog migrations | Medium | Partial (Batch 21) | Release workflow computes `SHA256SUMS` and keylessly signs it with cosign/Sigstore (id-token); v1→v9 catalog migration test added. Signature workflow not yet run on a tag locally. |
+| Signed releases and catalog upgrades | Medium | Partial (Batch 21) | Release workflow computes `SHA256SUMS` and keylessly signs it with cosign/Sigstore (id-token); legacy catalog upgrade test added. Signature workflow not yet run on a tag locally. |
 | Short user docs and a support channel | Medium | Done (Batch 21) | `sift doctor` support bundle (`<out>/doctor/`), GitHub issue template asking for bundle, README support/troubleshooting + signature verify command, installer dependency checks. |
 | Android app | Medium | Missing | Target is a helpful local sorter: dedup + date timeline using MediaStore `DATE_TAKEN`; no ONNX/models. Start after desktop date view is used. |
 | RAW, XMP and DAM integrations | Low | Missing | Deferred until a pilot asks. |
@@ -137,7 +137,7 @@ Goal: known limits, tested platforms, repeatable releases.
 - External and network drives: detect disconnected roots, resume, and document
   behavior.
 - Cross-OS CI with functional tests (scan, plan, apply, undo on a fixture), not
-  just a smoke test. Migration tests from every catalog version.
+  just a smoke test. Upgrade tests from older catalog shapes.
 - Signed releases (minisign or cosign) plus checksums. Installer checks for
   `ffmpeg`/`ffprobe` and offers `libheif` guidance.
 
