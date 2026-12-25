@@ -109,7 +109,8 @@ pub fn active() -> Palette {
 
 pub const RADIUS: f32 = 4.0;
 pub const SPACING: f32 = 8.0;
-pub const SIDEBAR_WIDTH: f32 = 216.0;
+pub const SIDEBAR_WIDTH: f32 = 224.0;
+pub const SIDEBAR_COLLAPSED_WIDTH: f32 = 56.0;
 pub const HEADER_HEIGHT: f32 = 64.0;
 pub const TAB_HEIGHT: f32 = 48.0;
 pub const GRID_PADDING: f32 = 24.0;

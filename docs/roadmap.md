@@ -622,3 +622,11 @@ Status: 2026-12-25.
 - Record every file action in the journal.
 - Keep the command line as a fallback.
 - Do not use a server or cloud service.
+
+## Update 2026-12-25: icon sidebar, asymmetric bento, photo preview
+
+- The sidebar uses icons. It shows icons and labels at 224 px when open. It shows icons only at 56 px when closed. The sidebar does not resize.
+- The header has only the light and dark theme button. Open Settings from the sidebar.
+- The Library grid uses asymmetric bento bands with mixed tile sizes. The layout is stable for each filter and column count.
+- Select a photo to open a large preview. Use the arrow keys or Previous and Next to move between photos. Press `Esc` or Close to return to the grid.
+- UI settings save the theme, sidebar open state, tile size, details panel, and last screen. Old `sidebar_width` fields are ignored.

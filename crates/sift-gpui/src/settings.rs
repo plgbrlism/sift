@@ -80,7 +80,6 @@ impl TileDensity {
 pub struct UiSettings {
     pub theme: ThemeSetting,
     pub sidebar_open: bool,
-    pub sidebar_width: f32,
     pub tile_density: TileDensity,
     pub details_open: bool,
     pub last_screen: Screen,
@@ -91,7 +90,6 @@ impl Default for UiSettings {
         Self {
             theme: ThemeSetting::System,
             sidebar_open: true,
-            sidebar_width: 216.0,
             tile_density: TileDensity::Medium,
             details_open: true,
             last_screen: Screen::Library,
@@ -100,11 +98,7 @@ impl Default for UiSettings {
 }
 
 impl UiSettings {
-    pub fn sanitize(mut self) -> Self {
-        if !self.sidebar_width.is_finite() {
-            self.sidebar_width = 216.0;
-        }
-        self.sidebar_width = self.sidebar_width.clamp(184.0, 304.0);
+    pub fn sanitize(self) -> Self {
         self
     }
 
@@ -145,23 +139,16 @@ mod tests {
     }
 
     #[test]
-    fn defaults_and_sanitize_limits() {
+    fn defaults_and_unknown_old_fields() {
         let s = UiSettings::default();
         assert_eq!(s.theme, ThemeSetting::System);
         assert!(s.sidebar_open);
         assert!(s.details_open);
-        let bad = UiSettings {
-            sidebar_width: 10.0,
-            ..Default::default()
-        }
-        .sanitize();
-        assert_eq!(bad.sidebar_width, 184.0);
-        let nan = UiSettings {
-            sidebar_width: f32::NAN,
-            ..Default::default()
-        }
-        .sanitize();
-        assert_eq!(nan.sidebar_width, 216.0);
+        let old = r#"{"sidebar_width":280.0,"theme":"dark","details_open":false}"#;
+        let loaded: UiSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(loaded.theme, ThemeSetting::Dark);
+        assert!(!loaded.details_open);
+        assert_eq!(loaded.last_screen, Screen::Library);
     }
 
     #[test]
@@ -170,7 +157,6 @@ mod tests {
         let settings = UiSettings {
             theme: ThemeSetting::Dark,
             sidebar_open: false,
-            sidebar_width: 260.0,
             tile_density: TileDensity::Large,
             details_open: false,
             last_screen: Screen::History,

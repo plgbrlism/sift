@@ -56,13 +56,17 @@ cargo run -p sift-gpui -- /path/to/photos
 
 The app has five screens:
 
-- **Library:** bento-style photo grid with search, filters, tile size, and a details panel.
+- **Library:** asymmetric bento photo grid with mixed tile sizes, search, filters, tile size, and a details panel.
 - **Overview:** show file counts, duplicate plan, date plan, and folders.
 - **Plan:** make a date plan, a duplicate plan, or a review page. Apply actions ask for confirmation.
 - **History:** show file actions. Undo asks for confirmation.
 - **Settings:** choose theme, tile size, date group, and folders.
 
-The app remembers the theme, sidebar size, tile size, details panel, and last screen. Thumbnails load in the background and stay in the cache folder.
+The app remembers the theme, sidebar open state, tile size, details panel, and last screen. Thumbnails load in the background and stay in the cache folder.
+
+Use the sidebar button or `Ctrl+B` to show or hide the sidebar. The open sidebar shows icons and labels. The closed sidebar shows icons only. Use the theme button in the header to switch between light and dark theme.
+
+Select a photo to open a large preview. Use the arrow keys or Previous and Next to move between photos. Press `Esc` or Close to return to the grid.
 
 Keys:
 
@@ -72,7 +76,7 @@ Keys:
 - `Ctrl+R`: rescan the folder.
 - `Ctrl+-`, `Ctrl+=`, `Ctrl+0`: change tile size.
 - `Ctrl+Shift+S`: open Settings.
-- `Esc`: close a dialog or clear the selection.
+- `Esc`: close the preview or a dialog, or clear the selection.
 
 The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
 

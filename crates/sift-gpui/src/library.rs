@@ -174,73 +174,129 @@ pub fn grid_rows(item_count: usize, columns: usize) -> usize {
 pub struct BentoTile {
     pub item_index: usize,
     pub col: usize,
-    pub span: usize,
+    pub row: usize,
+    pub cols: usize,
+    pub rows: usize,
 }
 
-fn bento_even_capacity(columns: usize) -> usize {
-    if columns <= 2 { 1 } else { columns - 1 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BentoBand {
+    pub tiles: Vec<BentoTile>,
 }
 
-fn bento_pair_items(columns: usize) -> usize {
-    bento_even_capacity(columns) + columns.max(1)
-}
+struct SplitRng(u64);
 
-pub fn bento_row_count(item_count: usize, columns: usize) -> usize {
-    let columns = columns.clamp(2, 8);
-    let pairs = item_count / bento_pair_items(columns);
-    let mut rows = pairs * 2;
-    let mut remaining = item_count % bento_pair_items(columns);
-    if remaining > 0 {
-        rows += 1;
-        remaining = remaining.saturating_sub(bento_even_capacity(columns));
-        if remaining > 0 {
-            rows += 1;
-        }
+impl SplitRng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
     }
-    rows
 }
 
-pub fn bento_row_start(row_index: usize, columns: usize) -> usize {
-    let columns = columns.clamp(2, 8);
-    let pairs = row_index / 2;
-    let extra = if row_index % 2 == 1 {
-        bento_even_capacity(columns)
-    } else {
-        0
-    };
-    pairs * bento_pair_items(columns) + extra
+fn split_row(
+    rng: &mut SplitRng,
+    out: &mut Vec<(usize, usize, usize, usize)>,
+    x: usize,
+    y: usize,
+    w: usize,
+) {
+    if w <= 2 {
+        out.push((x, y, w, 1));
+        return;
+    }
+    let left = if rng.next().is_multiple_of(2) { 2 } else { 1 };
+    out.push((x, y, left, 1));
+    split_row(rng, out, x + left, y, w - left);
 }
 
-pub fn bento_row_tiles(item_count: usize, columns: usize, row_index: usize) -> Vec<BentoTile> {
+fn split_rect(
+    rng: &mut SplitRng,
+    out: &mut Vec<(usize, usize, usize, usize)>,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) {
+    if w <= 2 && h <= 2 {
+        if w == 2 && h == 2 {
+            match rng.next() % 3 {
+                0 => out.push((x, y, 2, 2)),
+                1 => {
+                    out.push((x, y, 2, 1));
+                    out.push((x, y + 1, 2, 1));
+                }
+                _ => {
+                    out.push((x, y, 1, 2));
+                    out.push((x + 1, y, 1, 2));
+                }
+            }
+        } else {
+            out.push((x, y, w, h));
+        }
+        return;
+    }
+    if h == 1 {
+        split_row(rng, out, x, y, w);
+        return;
+    }
+    if h == 2 && w > 2 {
+        if rng.next() % 3 == 0 {
+            split_row(rng, out, x, y, w);
+            split_row(rng, out, x, y + 1, w);
+        } else {
+            let left = if rng.next().is_multiple_of(2) { 2 } else { 1 };
+            split_rect(rng, out, x, y, left, 2);
+            split_rect(rng, out, x + left, y, w - left, 2);
+        }
+        return;
+    }
+    split_row(rng, out, x, y, w);
+    split_row(rng, out, x, y + 1, w);
+}
+
+fn band_specs(columns: usize, band_index: usize) -> Vec<(usize, usize, usize, usize)> {
+    let seed = 0x9E37_79B9_7F4A_7C15
+        ^ (band_index as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ columns as u64;
+    let mut rng = SplitRng(seed);
+    let mut specs = Vec::new();
+    split_rect(&mut rng, &mut specs, 0, 0, columns, 2);
+    specs.sort_by_key(|(x, y, _, _)| (*y, *x));
+    specs
+}
+
+/// Pack items into fixed two-row bento bands with a stable, mixed tile pattern.
+pub fn bento_bands(item_count: usize, columns: usize) -> Vec<BentoBand> {
     let columns = columns.clamp(2, 8);
-    let start = bento_row_start(row_index, columns);
-    if start >= item_count {
+    if item_count == 0 {
         return Vec::new();
     }
-    let capacity = if row_index % 2 == 0 {
-        bento_even_capacity(columns)
-    } else {
-        columns
-    };
-    let count = capacity.min(item_count - start);
-    let mut tiles = Vec::with_capacity(count);
-    let mut col = 0usize;
-    for offset in 0..count {
-        let remaining_cols = columns - col;
-        let wants_wide = row_index % 2 == 0 && offset == 0 && columns >= 2;
-        let span = if wants_wide && remaining_cols >= 2 {
-            2
-        } else {
-            1
-        };
-        tiles.push(BentoTile {
-            item_index: start + offset,
-            col,
-            span,
-        });
-        col += span;
+    let mut bands = Vec::new();
+    let mut next_item = 0usize;
+    let mut band_index = 0usize;
+    while next_item < item_count {
+        let mut tiles = Vec::new();
+        for (col, row, cols, rows) in band_specs(columns, band_index) {
+            if next_item >= item_count {
+                break;
+            }
+            tiles.push(BentoTile {
+                item_index: next_item,
+                col,
+                row,
+                cols,
+                rows,
+            });
+            next_item += 1;
+        }
+        bands.push(BentoBand { tiles });
+        band_index += 1;
     }
-    tiles
+    bands
 }
 
 #[cfg(test)]
@@ -317,33 +373,43 @@ mod tests {
     }
 
     #[test]
-    fn bento_rows_cover_all_items_without_overlap() {
+    fn bento_bands_cover_cells_and_vary_shape() {
         for columns in 2..=8usize {
-            for count in [0usize, 1, 2, 3, 7, 25, 1000] {
-                let rows = bento_row_count(count, columns);
-                let mut seen = Vec::new();
-                for row in 0..rows {
-                    let tiles = bento_row_tiles(count, columns, row);
-                    let mut end = 0usize;
-                    for tile in &tiles {
-                        assert!(tile.col >= end, "tiles overlap at row {row}");
-                        assert!(tile.span >= 1);
-                        end = tile.col + tile.span;
-                        assert!(end <= columns, "tile exceeds columns at row {row}");
-                        seen.push(tile.item_index);
+            let bands = bento_bands(60, columns);
+            let mut shapes = std::collections::HashSet::new();
+            let mut signatures = std::collections::HashSet::new();
+            let mut seen = Vec::new();
+            for (band_index, band) in bands.iter().enumerate() {
+                let mut occupied = vec![vec![false; columns]; 2];
+                let mut signature = Vec::new();
+                for tile in &band.tiles {
+                    assert!(tile.col + tile.cols <= columns);
+                    assert!(tile.row + tile.rows <= 2);
+                    assert!(tile.cols >= 1 && tile.cols <= 2 && tile.rows >= 1 && tile.rows <= 2);
+                    for row in occupied.iter_mut().skip(tile.row).take(tile.rows) {
+                        for cell in row.iter_mut().skip(tile.col).take(tile.cols) {
+                            assert!(!*cell, "overlap in band {band_index}");
+                            *cell = true;
+                        }
                     }
+                    shapes.insert((tile.cols, tile.rows));
+                    signature.push((tile.col, tile.row, tile.cols, tile.rows));
+                    seen.push(tile.item_index);
                 }
-                seen.sort_unstable();
-                assert_eq!(seen, (0..count).collect::<Vec<_>>());
+                signatures.insert(signature);
+                let filled: usize = occupied.iter().flatten().filter(|v| **v).count();
+                if band_index + 1 < bands.len() {
+                    assert_eq!(filled, columns * 2, "hole in full band {band_index}");
+                } else {
+                    assert!(filled <= columns * 2);
+                }
             }
+            seen.sort_unstable();
+            assert_eq!(seen, (0..60).collect::<Vec<_>>());
+            assert!(shapes.len() >= 2, "columns {columns}: {shapes:?}");
+            assert!(signatures.len() >= 2, "columns {columns}: single pattern");
         }
-        assert_eq!(bento_row_tiles(15, 5, 0).len(), 4);
-        assert_eq!(bento_row_tiles(15, 5, 0)[0].span, 2);
-        assert_eq!(bento_row_tiles(15, 5, 1).len(), 5);
-        assert_eq!(bento_row_tiles(9, 2, 0).len(), 1);
-        assert_eq!(bento_row_tiles(9, 2, 0)[0].span, 2);
-        assert_eq!(bento_row_tiles(9, 2, 1).len(), 2);
-        assert_eq!(bento_row_count(10_000, 5), 2223);
+        assert!(bento_bands(0, 5).is_empty());
     }
 
     #[test]

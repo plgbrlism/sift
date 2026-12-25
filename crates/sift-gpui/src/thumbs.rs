@@ -18,6 +18,7 @@ struct Request {
 pub struct ThumbnailStore {
     cache_dir: PathBuf,
     tx: Sender<Request>,
+    preview_tx: Sender<Request>,
     requested: Arc<Mutex<HashSet<PathBuf>>>,
     failed: Arc<Mutex<HashSet<PathBuf>>>,
     completed: Arc<Mutex<Vec<()>>>,
@@ -26,45 +27,47 @@ pub struct ThumbnailStore {
 impl ThumbnailStore {
     pub fn new(cache_dir: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Request>();
+        let (preview_tx, preview_rx) = mpsc::channel::<Request>();
         let requested = Arc::new(Mutex::new(HashSet::new()));
         let failed = Arc::new(Mutex::new(HashSet::new()));
         let completed = Arc::new(Mutex::new(Vec::new()));
-        let rx = Arc::new(Mutex::new(rx));
-        for index in 0..2 {
-            let rx = rx.clone();
+        let spawn_worker = |name: String, rx: Arc<Mutex<mpsc::Receiver<Request>>>| {
             let requested = requested.clone();
             let failed = failed.clone();
             let completed = completed.clone();
-            std::thread::Builder::new()
-                .name(format!("sift-thumb-{index}"))
-                .spawn(move || {
-                    loop {
-                        let request = {
-                            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
-                            guard.recv()
-                        };
-                        let Ok(request) = request else {
-                            break;
-                        };
-                        let ok = make_thumbnail(&request.src, &request.dst, request.size);
-                        if !ok {
-                            failed
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(request.dst.clone());
-                        }
-                        requested
+            let _ = std::thread::Builder::new().name(name).spawn(move || {
+                loop {
+                    let request = {
+                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.recv()
+                    };
+                    let Ok(request) = request else {
+                        break;
+                    };
+                    let ok = make_thumbnail(&request.src, &request.dst, request.size);
+                    if !ok {
+                        failed
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .remove(&request.dst);
-                        completed.lock().unwrap_or_else(|e| e.into_inner()).push(());
+                            .insert(request.dst.clone());
                     }
-                })
-                .ok();
-        }
+                    requested
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&request.dst);
+                    completed.lock().unwrap_or_else(|e| e.into_inner()).push(());
+                }
+            });
+        };
+        let rx = Arc::new(Mutex::new(rx));
+        let preview_rx = Arc::new(Mutex::new(preview_rx));
+        spawn_worker("sift-thumb-0".into(), rx.clone());
+        spawn_worker("sift-thumb-1".into(), rx);
+        spawn_worker("sift-thumb-preview".into(), preview_rx);
         Self {
             cache_dir: cache_dir.join("thumbs"),
             tx,
+            preview_tx,
             requested,
             failed,
             completed,
@@ -92,7 +95,12 @@ impl ThumbnailStore {
         let mut requested = self.requested.lock().unwrap_or_else(|e| e.into_inner());
         if requested.insert(dst.clone()) {
             let _ = fs::create_dir_all(&self.cache_dir);
-            let _ = self.tx.send(Request {
+            let sender = if size > 512 {
+                &self.preview_tx
+            } else {
+                &self.tx
+            };
+            let _ = sender.send(Request {
                 src: src.to_path_buf(),
                 dst,
                 size,

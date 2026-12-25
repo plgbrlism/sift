@@ -1223,3 +1223,23 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo test --locked`: 80 core + 12 CLI integration + 8 GPUI lib model/design/library + 1 GPUI worker binary test pass; semantic core 91 tests pass.
 - Wayland smoke with temp `SIFT_DATA_DIR`/`SIFT_CACHE_DIR`/`SIFT_OUT` and real archive folder: `sift-gpui` opened, worker created catalog + `.sift.lock` in temp data dir, stayed alive until timeout with no stderr errors; temp dirs removed.
 - CLI fallback unaffected; Engine lock means open GUI blocks CLI writers by design.
+
+---
+
+## 2026-12-25 - GPUI desktop polish: icon sidebar, asymmetric bento, photo preview
+
+### Achieved
+- Light and dark palettes from seed `#4A7C59` with System, Light, and Dark theme modes. Saved UI settings (`ui.settings.json`) for theme, sidebar open state, tile size, details panel, and last screen. Header has only the theme toggle button.
+- Background thumbnail cache with two 256 px grid workers and one 1600 px preview worker. Cache key uses path, size, modified time, and target size. Atomic temp write and rename.
+- Sidebar uses icons and labels at 224 px when open. It uses icons only at 56 px when closed. Removed the sidebar resize handle, drag state, width setting, and mouse resize code. Old settings files with `sidebar_width` still load.
+- Replaced the fixed wide-first grid with deterministic two-row bento bands. Bands contain mixed 2x2, 2x1, 1x2, and 1x1 tiles, cover every cell with no overlap, and stay stable for each column count. Layout is cached and rebuilt when item count or columns change.
+- Click a photo to open a full-window preview overlay. It loads a cached 1600 px image, blocks input to the grid below, prefetches the next photo, and moves with Previous/Next buttons or arrow keys. `Esc` or Close returns to the grid.
+- Keyboard shortcuts: `Ctrl+B`, `Ctrl+F`, `Ctrl+I`, `Ctrl+R`, `Ctrl+-`, `Ctrl+=`, `Ctrl+0`, `Ctrl+Shift+S`, `Esc`.
+- Docs updated: README desktop section; roadmap appended with the current changes.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`: clean.
+- `cargo test --locked`: 80 core + 12 CLI integration + 15 GPUI lib + 1 GPUI worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
+- Critical tests: bento bands cover all cells without overlap and vary by band; old settings JSON with `sidebar_width` loads; thumbnail generation and cache key. No extra preview UI tests.
+- Wayland smoke with temp `SIFT_DATA_DIR`/`SIFT_CACHE_DIR`/`SIFT_OUT`, old dark settings JSON, and 30 real images: app loaded 30 of 1,328 images, ignored `sidebar_width`, generated 7 cached thumbnails, and stayed alive until timeout.
+- Open check: manual visual review for sidebar collapse, bento shapes, and preview overlay.
