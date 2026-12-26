@@ -94,9 +94,13 @@ sift dedup plan --kinds all
 
 Keeper rule: larger file, older modified time, then smaller path.
 
-Only `exact` copies may be staged or trashed without review. `creation`, `resized`, `similar`, and `video` groups are review-only: every copy needs explicit `sift review remove` approval in `manifests/review.decisions.json` before `dedup apply` or `clean --apply`.
+Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shared by `clean`, `dedup apply`, and `dates`:
 
-`review list` shows groups and current decisions. `review keep` and `review remove` save decisions to `manifests/review.decisions.json`. Keepers are never removed.
+- `exact` copy + `undecided` → removable.
+- Non-exact copy (`creation`, `resized`, `similar`, `video`) + `undecided` → keep.
+- `keep` always wins, including for a path marked `remove` in another group.
+
+`review list` shows groups and current states. `review keep` and `review remove` update `manifests/review.decisions.json` (schema v4). Keepers are never removed.
 
 ## Commands
 
@@ -155,7 +159,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 - sift checks content before a move or restore.
 - Every mutation writes a journal intent first.
 - Dedup plans carry schema/policy/algorithm versions, roots, thresholds, file hashes, and a BLAKE3 digest. `dedup apply` and `clean` refuse edited or stale plans; rerun `sift dedup plan`.
-- Review decisions are schema v3 and bound to the plan digest; replanning requires new review decisions.
+- Review decisions are schema v4 with per-copy `keep`/`remove`/`undecided` states bound to the plan digest; replanning requires new review decisions.
 - `clean --apply` moves verified duplicates to OS trash only.
 - Undo restores only unchanged journaled files.
 - `sift doctor` writes a bounded redacted support bundle under `<data-dir>/doctor/` (no media, credentials, env values, or private taxonomy examples); review before sharing.

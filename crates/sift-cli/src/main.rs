@@ -193,11 +193,19 @@ fn review_apply(
                 format!("unknown review group {id}"),
             ));
         };
-        if remove {
-            group.remove = group.copies.iter().map(|c| c.path.clone()).collect();
+        let state = if remove {
+            sift_core::review::DecisionState::Remove
         } else {
-            group.remove.clear();
-        }
+            sift_core::review::DecisionState::Keep
+        };
+        group.states = group
+            .copies
+            .iter()
+            .map(|c| sift_core::review::CopyDecision {
+                path: c.path.clone(),
+                state,
+            })
+            .collect();
         changed += 1;
     }
     let decisions: Vec<sift_core::review::DecisionGroup> = groups
@@ -207,8 +215,7 @@ fn review_apply(
             kind: g.kind.clone(),
             keeper: g.keeper.path.clone(),
             copies: g.copies.iter().map(|c| c.path.clone()).collect(),
-            decision: String::new(),
-            remove: g.remove.clone(),
+            states: g.states.clone(),
         })
         .collect();
     engine.save_review_decisions(plan, &decisions)?;
@@ -532,10 +539,20 @@ fn run(cli: Cli) -> Result<i32> {
                     }
                     println!("groups: {}", groups.len());
                     for g in groups.iter() {
-                        let verdict = if g.remove.is_empty() {
+                        let verdict = if g
+                            .states
+                            .iter()
+                            .any(|s| s.state == sift_core::review::DecisionState::Keep)
+                        {
                             "keep"
-                        } else {
+                        } else if g
+                            .states
+                            .iter()
+                            .any(|s| s.state == sift_core::review::DecisionState::Remove)
+                        {
                             "remove"
+                        } else {
+                            "undecided"
                         };
                         println!(
                             "  {}  {}  [{}]  keeper {} ({} bytes)  copies {}",
@@ -547,11 +564,12 @@ fn run(cli: Cli) -> Result<i32> {
                             g.copies.len()
                         );
                         for c in &g.copies {
-                            let mark = if g.remove.contains(&c.path) {
-                                "remove"
-                            } else {
-                                "keep"
-                            };
+                            let mark = g
+                                .states
+                                .iter()
+                                .find(|s| s.path == c.path)
+                                .map(|s| s.state.as_str())
+                                .unwrap_or("undecided");
                             println!("    {}  {} ({} bytes)", mark, c.path, c.size);
                         }
                     }

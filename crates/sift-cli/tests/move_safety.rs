@@ -568,15 +568,14 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     )
     .unwrap();
     let decisions = serde_json::json!({
-        "version": 3,
+        "version": 4,
         "plan_digest": plan_digest,
         "groups": [{
             "id": id,
             "kind": "similar",
             "keeper": keeper,
             "copies": [copy],
-            "decision": "",
-            "remove": [copy]
+            "states": [{"path": copy, "state": "remove"}]
         }]
     });
     fs::write(
@@ -776,4 +775,180 @@ fn offline_root_reports_typed_error_and_scans_other_root() {
             .contains("reconnect")
     );
     assert_eq!(env["data"]["files_found"], 1);
+}
+
+fn catalog_ref(cat: &Catalog, path: &Path) -> FileRef {
+    let target = fs::canonicalize(path).unwrap();
+    let target = target.to_string_lossy().into_owned();
+    let row = cat
+        .dedup_rows()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.path == target)
+        .unwrap_or_else(|| panic!("missing catalog row for {target}"));
+    FileRef {
+        path: row.path,
+        size: row.size,
+        mtime_ns: row.mtime_ns,
+        hash: row.hash,
+    }
+}
+
+fn write_review_plan(
+    s: &Sandbox,
+    kinds: &[&str],
+    specs: &[(&str, &Path, &[&Path])],
+) -> (Plan, Vec<String>) {
+    let cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    let mut roots: Vec<String> = cat.roots().unwrap().into_iter().map(|(_, p)| p).collect();
+    roots.sort();
+    let groups: Vec<Group> = specs
+        .iter()
+        .map(|(kind, keeper, copies)| Group {
+            kind: (*kind).into(),
+            hash: "x".into(),
+            keeper: catalog_ref(&cat, keeper),
+            copies: copies
+                .iter()
+                .map(|p| catalog_ref(&cat, p))
+                .collect::<Vec<_>>(),
+            review_only: !sift_core::dedup::can_auto_act(kind),
+        })
+        .collect();
+    let ids = groups.iter().map(review::group_id).collect();
+    let mut plan = Plan {
+        kinds: kinds.iter().map(|k| (*k).to_string()).collect(),
+        groups,
+        ..Default::default()
+    };
+    plan.seal(roots);
+    drop(cat);
+    fs::create_dir_all(s.data.join("manifests")).unwrap();
+    fs::write(
+        s.data.join("manifests").join("dedup.plan.json"),
+        serde_json::to_string_pretty(&plan).unwrap(),
+    )
+    .unwrap();
+    (plan, ids)
+}
+
+#[test]
+fn review_only_similar_group_clean_and_apply_share_exact_default() {
+    let s = Sandbox::new("shared-policy");
+    let a1 = write_dated(&s.root, "a1.jpg", b"exact-bytes");
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let a2 = write_dated(&s.root, "a2.jpg", b"exact-bytes");
+    let s1 = write_dated(&s.root, "s1.jpg", b"similar-one");
+    let s2 = write_dated(&s.root, "s2.jpg", b"similar-two");
+    s.ok(&["scan", &s.root_arg()]);
+    let (_plan, ids) = write_review_plan(
+        &s,
+        &["exact", "similar"],
+        &[("exact", &a1, &[&a2]), ("similar", &s1, &[&s2])],
+    );
+    s.ok(&["review", "remove", &ids[1]]);
+
+    let dry = s.run(&["clean", "--json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(
+        env["data"]["planned"], 2,
+        "unreviewed exact copy + approved similar copy must plan"
+    );
+    assert!(a1.exists() && a2.exists() && s1.exists() && s2.exists());
+
+    let dates = s.run(&["dates", "--json"]);
+    assert_eq!(
+        dates.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dates.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dates.stdout).unwrap();
+    assert_eq!(
+        env["data"]["total_files"], 2,
+        "dates must skip the two removable copies"
+    );
+    assert_eq!(env["data"]["skipped_dedup"], 2);
+
+    let applied = s.run(&["dedup", "apply", "--json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(
+        env["data"]["placed"], 2,
+        "apply must move the same two copies as clean"
+    );
+    assert!(a1.exists() && s1.exists(), "keepers stay");
+    assert!(
+        !a2.exists() && !s2.exists(),
+        "removable exact + approved similar copies move"
+    );
+}
+
+#[test]
+fn review_keep_exact_blocks_apply_and_clean_and_dates_keeps_it() {
+    let s = Sandbox::new("keep-exact");
+    let a1 = write_dated(&s.root, "a1.jpg", b"exact-bytes");
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let a2 = write_dated(&s.root, "a2.jpg", b"exact-bytes");
+    let s1 = write_dated(&s.root, "s1.jpg", b"similar-one");
+    let s2 = write_dated(&s.root, "s2.jpg", b"similar-two");
+    s.ok(&["scan", &s.root_arg()]);
+    let (_plan, ids) = write_review_plan(
+        &s,
+        &["exact", "similar"],
+        &[("exact", &a1, &[&a2]), ("similar", &s1, &[&s2])],
+    );
+    s.ok(&["review", "keep", &ids[0]]);
+    s.ok(&["review", "remove", &ids[1]]);
+
+    let dry = s.run(&["clean", "--json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(
+        env["data"]["planned"], 1,
+        "kept exact copy must not be planned"
+    );
+    let dates = s.run(&["dates", "--json"]);
+    assert_eq!(
+        dates.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dates.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dates.stdout).unwrap();
+    assert_eq!(
+        env["data"]["total_files"], 3,
+        "kept exact copy must remain in date view"
+    );
+
+    let applied = s.run(&["dedup", "apply", "--json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(env["data"]["placed"], 1, "kept exact copy must not move");
+    assert!(
+        a1.exists() && a2.exists() && s1.exists(),
+        "keepers and kept exact copy stay"
+    );
+    assert!(!s2.exists(), "approved similar copy moves");
 }

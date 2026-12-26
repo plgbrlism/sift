@@ -1,7 +1,6 @@
 #![allow(non_upper_case_globals)]
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use crate::error::{ErrorCode, ErrorRecord};
 use crate::fsutil;
 use crate::mover::{self, MoveRequest};
 use crate::progress::Progress;
+use crate::review;
 use crate::scan::hash_file;
 
 static OP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -519,18 +519,15 @@ pub fn apply(
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
     let decisions_path = state.join("manifests").join("review.decisions.json");
-    let approved: HashSet<String> = if decisions_path.is_file() {
-        crate::review::approved_copies(&decisions_path, plan)?
-    } else {
-        HashSet::new()
-    };
+    let decisions = review::load_decisions(&decisions_path, plan)?;
+    let policy = review::ActionPolicy::new(plan, decisions.as_ref());
 
     let mut hasher = blake3::Hasher::new();
     for group in &plan.groups {
         let active: Vec<_> = group
             .copies
             .iter()
-            .filter(|c| dedup::copy_allowed(group, &c.path, &approved))
+            .filter(|c| policy.should_remove(&c.path))
             .collect();
         if active.is_empty() {
             continue;
@@ -552,7 +549,7 @@ pub fn apply(
         .map(|g| {
             g.copies
                 .iter()
-                .filter(|c| dedup::copy_allowed(g, &c.path, &approved))
+                .filter(|c| policy.should_remove(&c.path))
                 .count() as u64
         })
         .sum();
@@ -566,7 +563,7 @@ pub fn apply(
         let active_copies: Vec<_> = group
             .copies
             .iter()
-            .filter(|c| dedup::copy_allowed(group, &c.path, &approved))
+            .filter(|c| policy.should_remove(&c.path))
             .collect();
         if active_copies.is_empty() {
             continue;
@@ -1022,15 +1019,14 @@ mod tests {
 
             let id = crate::review::group_id(&plan.groups[0]);
             let decisions = serde_json::json!({
-                "version": 3,
+                "version": 4,
                 "plan_digest": plan.digest,
                 "groups": [{
                     "id": id,
                     "kind": kind,
                     "keeper": plan.groups[0].keeper.path,
                     "copies": [plan.groups[0].copies[0].path],
-                    "decision": "",
-                    "remove": [plan.groups[0].copies[0].path]
+                    "states": [{"path": plan.groups[0].copies[0].path, "state": "remove"}]
                 }]
             });
             fs::create_dir_all(out.join("manifests")).unwrap();

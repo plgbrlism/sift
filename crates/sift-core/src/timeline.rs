@@ -92,25 +92,20 @@ pub fn build(
             Ok(text) => serde_json::from_str::<Plan>(&text).ok(),
             Err(_) => None,
         };
-    let mut dedup_copies: HashSet<String> = match &plan_opt {
-        Some(plan) => plan
-            .groups
-            .iter()
-            .filter(|g| !g.review_only)
-            .flat_map(|g| g.copies.iter().map(|c| c.path.clone()))
-            .collect(),
-        None => HashSet::new(),
-    };
     let decisions_path = state.join("manifests").join("review.decisions.json");
-    if decisions_path.is_file() {
-        let Some(plan) = &plan_opt else {
+    let dedup_copies: HashSet<String> = match &plan_opt {
+        Some(plan) => {
+            let decisions = crate::review::load_decisions(&decisions_path, plan)?;
+            crate::review::ActionPolicy::new(plan, decisions.as_ref()).removable_paths()
+        }
+        None if decisions_path.is_file() => {
             bail!(
                 "{} exists but manifests/dedup.plan.json is missing; run `sift dedup plan` first",
                 decisions_path.display()
             );
-        };
-        dedup_copies.extend(crate::review::approved_copies(&decisions_path, plan)?);
-    }
+        }
+        None => HashSet::new(),
+    };
     let out = fsutil::resolve_existing(out);
     let roots = cat.roots()?;
     let files: Vec<_> = cat

@@ -50,7 +50,13 @@ sift classify --taxonomy FILE [--model ID]
 sift organize --taxonomy FILE [--model ID] [--apply]
 ```
 
-`dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Only `exact` groups auto-stage/trash; `creation`, `resized`, `similar`, and `video` are review-only until `review remove` approves each copy before `dedup apply` or `clean --apply`.
+`dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Review decisions are per-copy states (`keep`, `remove`, `undecided`) in schema v4:
+
+- `exact` + undecided: removable.
+- non-exact (`creation`, `resized`, `similar`, `video`) + undecided: keep.
+- `keep` wins over `remove` across overlapping groups.
+
+The same policy is used by `clean`, `dedup apply`, and `dates`.
 
 `manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 1, scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
 
@@ -96,7 +102,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - `--out` may sit inside a scan root; scan excludes the output tree.
 - One writer at a time via `<data-dir>/.sift.lock`; `status` is read-only.
 - Startup reconcile settles crash-left intents and repairs `journal.jsonl`.
-- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v3) with `plan_digest`. Stale decisions, changed plan digests, changed kinds/keepers/copies, and old decision schema versions fail validation; rerun `sift review` after replanning.
+- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v4) with `plan_digest` and per-copy `states`. Stale decisions, changed plan digests, changed kinds/keepers/copies, invalid state paths, and old decision schema versions (v3 and earlier) fail validation with clear regeneration guidance; rerun `sift review` after replanning.
 - `dedup apply` and `clean` validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans.
 - JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.
 - Noninteractive runs never prompt; `--no-input` is accepted and cannot bypass `--apply`/subcommand authorization.
@@ -164,7 +170,7 @@ Support bundles are reviewable before sharing and exclude media bytes/files, cre
 1. `sift --json doctor` (or `status`) to inspect tool/model/root/lock/disk state.
 2. `sift --json scan <roots...>` to index media; inspect `ok`, `partial`, `errors[]`, and counts.
 3. `sift --json dedup plan --kinds exact` (or explicit smart kinds) to write a digest-bound plan; inspect groups/policy/digest.
-4. For non-exact groups, `sift review list --json` then `sift review remove <GROUP_ID...> --plan FILE` to approve per-copy removal. Replanning invalidates the review decisions.
+4. Inspect groups with `sift review list --json`; `sift review remove <GROUP_ID...> --plan FILE` sets copies to `remove` and `sift review keep` sets them to `keep`. Unreviewed exact copies are removable; unreviewed non-exact copies stay. Replanning invalidates the review decisions.
 5. Only after caller authorization, run `sift dedup apply --plan FILE --json` or `sift clean --apply --json`. Stale/edited plans or decisions exit `4`; report item errors exit `3` with `ok: false`, `partial: true`.
 6. Verify with `sift status --json` / `sift audit --format csv --json`; run `sift undo --json` if needed.
 7. In scripts always pass `--progress never` (or parse only stdout) and `--no-input`; `--no-input` never authorizes mutation and `--apply`/apply subcommands remain explicit.

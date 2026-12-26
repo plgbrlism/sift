@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-26 — Shared three-state review policy and keeper protection (bugs 1–3)
+
+- Replaced the separate `clean.rs`/`dedup.rs` approval predicates with one `review::ActionPolicy` shared by `clean`, `dedup apply`, `dates`, and `organize`.
+- Bumped `DECISIONS_VERSION` to 4 and replaced `decision`/`remove` fields with per-copy `states` (`keep`, `remove`, `undecided`) bound to `plan_digest`; v3 and earlier files fail with clear `sift review` regeneration guidance.
+- Policy: exact + undecided removes; non-exact + undecided keeps; explicit keep wins over remove across overlapping groups; keeper paths in any plan group are protected from removal as copies in another group.
+- Updated `review list` JSON/human output to show states; updated `review keep/remove` to write all three states; updated review-list JSON schema and docs (`README`, `02`, `04`, `07`, `roadmap`, `WORKLOG`).
+- Added tests: v4 schema/old-version rejection; shared policy default/explicit states; keeper protection and keep-over-remove precedence; end-to-end exact+similar fixture with `clean` and `dedup apply` moving the same copies; review keep exact blocking clean/apply/dates skip; overlapping-group keeper protection through CLI.
+
+
 ## 2026-12-26 — Path canonicalization fix, CI recovery, real-archive validation
 
 - Root cause of Windows/macOS CI failures: raw `--out` paths were stored as catalog destinations while scan roots/catalog files were canonical; macOS `/var` vs `/private/var` and Windows `RUNNER~1` vs long paths made `locate()` fail with `no scan root matches this path`. Exit code `3` from batch 4 exposed the latent bug; Linux previously nested output files.

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use crate::apply::{journal_finish, journal_finish_clean, new_op_id};
 use crate::catalog::Catalog;
-use crate::dedup::{self, Group, Plan};
+use crate::dedup::{self, Plan};
 use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::progress::Progress;
@@ -70,18 +70,6 @@ fn catalog_hash(cat: &Catalog, path: &str) -> Result<String> {
     }
 }
 
-fn copy_allowed(
-    group: &Group,
-    copy_path: &str,
-    decisions: Option<&crate::review::Decisions>,
-) -> bool {
-    match decisions {
-        Some(d) if d.version >= 2 => d.approved.contains(copy_path),
-        Some(d) => dedup::can_auto_act(&group.kind) || d.approved.contains(copy_path),
-        None => dedup::can_auto_act(&group.kind),
-    }
-}
-
 /// Move verified duplicate copies from a dedup plan into the OS trash. Dry-run
 /// unless `opts.apply`. Originals selected as keepers are never touched.
 pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Result<CleanReport> {
@@ -94,19 +82,15 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
     dedup::validate_plan(&plan, cat)?;
 
     let decisions_path = opts.state.join("manifests").join("review.decisions.json");
-    let decisions = if decisions_path.is_file() {
-        Some(crate::review::read_decisions(&decisions_path, &plan)?)
-    } else {
-        None
-    };
-    let decisions_ref = decisions.as_ref();
+    let decisions = crate::review::load_decisions(&decisions_path, &plan)?;
+    let policy = crate::review::ActionPolicy::new(&plan, decisions.as_ref());
     let total: u64 = plan
         .groups
         .iter()
         .map(|g| {
             g.copies
                 .iter()
-                .filter(|c| copy_allowed(g, &c.path, decisions_ref))
+                .filter(|c| policy.should_remove(&c.path))
                 .count() as u64
         })
         .sum();
@@ -136,7 +120,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
         let mut group_used = false;
         for copy in &group.copies {
             progress.check_cancel()?;
-            if !copy_allowed(group, &copy.path, decisions.as_ref()) {
+            if !policy.should_remove(&copy.path) {
                 continue;
             }
             group_used = true;
@@ -419,15 +403,17 @@ mod tests {
         let group = &plan.groups[0];
         let id = crate::review::group_id(group);
         let decisions = serde_json::json!({
-            "version": 3,
+            "version": 4,
             "plan_digest": plan.digest,
             "groups": [{
                 "id": id,
                 "kind": group.kind,
                 "keeper": group.keeper.path,
                 "copies": group.copies.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
-                "decision": "",
-                "remove": []
+                "states": group.copies.iter().map(|c| serde_json::json!({
+                    "path": c.path,
+                    "state": "keep"
+                })).collect::<Vec<_>>()
             }]
         });
         fsutil::atomic_write(
@@ -485,15 +471,14 @@ mod tests {
             assert!(Path::new(&copy).exists());
 
             let decisions = serde_json::json!({
-                "version": 3,
+                "version": 4,
                 "plan_digest": plan.digest,
                 "groups": [{
                     "id": crate::review::group_id(group),
                     "kind": kind,
                     "keeper": group.keeper.path,
                     "copies": [copy],
-                    "decision": "",
-                    "remove": [copy]
+                    "states": [{"path": copy, "state": "remove"}]
                 }]
             });
             fs::write(

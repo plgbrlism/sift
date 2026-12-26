@@ -299,10 +299,6 @@ pub fn can_auto_act(kind: &str) -> bool {
     kind == "exact"
 }
 
-pub fn copy_allowed(group: &Group, copy_path: &str, approved: &HashSet<String>) -> bool {
-    can_auto_act(&group.kind) || approved.contains(copy_path)
-}
-
 #[derive(Debug, Clone)]
 pub struct Row {
     pub path: String,

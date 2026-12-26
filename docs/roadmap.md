@@ -34,7 +34,7 @@ gates, not marketing claims.
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Measured 1M placeholder baseline | 10k/100k/1M placeholder scan and exact plan measured; 1M scan 113.734s/876.3MB RSS/411.1MB state, exact plan 4.116s/682.7MB; placeholder files do not measure decode/signatures/video |
 | Platforms | Cross-platform CLI foundation | CI green: Linux x86_64/arm64, macOS x86_64/arm64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; release archives Linux x86_64/arm64, macOS arm64, Windows x86_64; runtime install/filesystem coverage need work |
-| Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v3, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
+| Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v4 three-state policy with keeper protection, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
 ## 2. Industry Position and CLI Expectations
@@ -101,7 +101,7 @@ must never authorize mutation.
   per-copy approval by kind in core.
 - Plan identity/freshness: schema/policy/algorithm versions, roots, thresholds,
   per-file hashes, and BLAKE3 digest; apply/clean refuse edited/stale/wrong-root
-  plans; review decisions are schema v3 bound to the plan digest.
+  plans; review decisions are schema v4 bound to the plan digest with shared three-state `ActionPolicy` for clean/apply/dates.
 - Typed errors with `code`, `path`, `stage`, `error`, `retryable`, and `hint`
   originate at failure sites; IO maps by `ErrorKind`, no English substring
   classification. CLI emits report errors directly.
@@ -166,9 +166,12 @@ formal deprecation timeline.
   notes remain history, not current promises.
 - **Heuristic approval policy (resolved 2026-12-26):** `dedup plan` defaults to
   `exact`; all non-exact kinds (`creation`, `resized`, `similar`, `video`) are
-  review-only. `apply` and `clean` require per-copy approval for every non-exact
-  copy, enforced by group kind in core so stale or hand-edited plans cannot
-  bypass review. Tests cover each non-exact kind for both apply and clean.
+  review-only by default. Review decisions schema v4 stores per-copy
+  `keep`/`remove`/`undecided`; one `ActionPolicy` drives clean, dedup apply, and
+  dates; exact+undecided removes, non-exact+undecided keeps, and keep wins across
+  groups. Old decision versions are
+  rejected with regeneration guidance. Tests cover apply/clean/dates and
+  overlapping-group keeper protection.
 - **Accuracy evidence:** `docs/09-eval.md` has the 115-file synthetic regression
   fixture (rerun unchanged 2026-12-26: 62/62 detected, 7 `similar` review FPs).
   Good for regressions, inadequate for real-media precision/recall; held-out
@@ -180,6 +183,12 @@ formal deprecation timeline.
 - **Error stability (resolved 2026-12-26):** `ErrorCode::classify()` is removed.
   Codes originate as typed errors at operation sites, IO uses `ErrorKind` mapping,
   anyhow chains carry typed codes, and report errors expose `retryable`/`hint`.
+- **Review approval bugs (resolved 2026-12-26):** one shared three-state policy
+  replaces separate `copy_allowed` rules; an unreviewed exact copy is removable
+  after reviewing another group and `review keep` blocks exact-copy apply.
+  Remaining requested follow-ups:
+  similar keeper ordering, rescan pruning, `dedup apply --apply`, targeted undo
+  preview, and review-list resolution/distance display.
 - **Machine contract (partially resolved 2026-12-26):** envelope v1 fields,
   per-command schemas, fatal JSON errors, exit mapping (0/1/2/3/4/130),
   compatibility rules, golden fixtures, stdout-purity tests, and `--no-input`
@@ -201,7 +210,7 @@ formal deprecation timeline.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (125 tests: 93 core + 32 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (129 tests: 95 core + 34 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -513,7 +522,7 @@ whether it means recall, review precision or automatic-action precision.
 1. Audit remaining docs/history after the CLI-only workspace and README change.
 2. Preserve exact-only default, per-copy approval for all non-exact kinds, and
    plan digest/version freshness (enforced in core 2026-12-26; plan schema v2,
-   review decisions schema v3).
+   review decisions schema v4).
 3. JSON schemas, exit mapping, stdout purity, noninteractive behavior (done
    2026-12-26; envelope v1, docs/schemas/v1, exit 0/1/2/3/4/130, golden and
    stdout-purity tests, `--no-input`).
