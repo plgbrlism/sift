@@ -69,7 +69,11 @@ pub fn organize(
             opts.taxonomy.display()
         );
     }
-    let paths = cat.paths_by_hash()?;
+    let out = crate::fsutil::resolve_existing(&opts.out);
+    let mut paths = cat.paths_by_hash()?;
+    for ps in paths.values_mut() {
+        ps.retain(|p| !Path::new(p).starts_with(&out));
+    }
     let roots = cat.roots()?;
     let plan_opt: Option<Plan> =
         match fs::read_to_string(opts.state.join("manifests").join("dedup.plan.json")) {
@@ -130,7 +134,7 @@ pub fn organize(
         let is_unknown = category == "unknown";
         let (output, dest_base) = if is_unknown {
             report.unknown_hashes += 1;
-            ("unknown".to_string(), opts.out.join("Tags").join("Unknown"))
+            ("unknown".to_string(), out.join("Tags").join("Unknown"))
         } else {
             let Some(cat_cfg) = tax.categories.iter().find(|c| &c.name == category) else {
                 report.errors.push(OrganizeError::new(
@@ -143,7 +147,7 @@ pub fn organize(
             };
             (
                 cat_cfg.output.clone(),
-                opts.out.join("Tags").join(&cat_cfg.output),
+                out.join("Tags").join(&cat_cfg.output),
             )
         };
         let Some(hash_paths) = paths.get(hash) else {

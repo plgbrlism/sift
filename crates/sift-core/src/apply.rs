@@ -92,13 +92,19 @@ fn root_label(roots: &[(String, String)], root_path: &str, id: &str) -> String {
 
 pub(crate) fn locate(roots: &[(String, String)], src: &str) -> Option<(String, PathBuf)> {
     let p = Path::new(src);
+    let resolved = fsutil::resolve_existing(p);
     let mut best: Option<(usize, &str, &str, PathBuf)> = None;
     for (id, root) in roots {
         let rp = Path::new(root);
-        if let Ok(rel) = p.strip_prefix(rp) {
+        let rel = p
+            .strip_prefix(rp)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| resolved.strip_prefix(rp).ok().map(Path::to_path_buf));
+        if let Some(rel) = rel {
             let len = rp.as_os_str().len();
             if best.as_ref().is_none_or(|(l, _, _, _)| len > *l) {
-                best = Some((len, id.as_str(), root.as_str(), rel.to_path_buf()));
+                best = Some((len, id.as_str(), root.as_str(), rel));
             }
         }
     }
@@ -507,6 +513,8 @@ pub fn apply(
 ) -> Result<ApplyReport> {
     progress.check_cancel()?;
     dedup::validate_plan(plan, cat)?;
+    let out = fsutil::resolve_existing(out);
+    let out = out.as_path();
     let roots = cat.roots()?;
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;

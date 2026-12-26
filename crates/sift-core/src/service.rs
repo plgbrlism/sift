@@ -110,7 +110,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn open(config: CoreConfig) -> Result<Self> {
+    pub fn open(mut config: CoreConfig) -> Result<Self> {
+        config.out_dir = fsutil::resolve_existing(&config.out_dir);
         let lock = DataDirLock::acquire(&config.data_dir)?;
         let mut catalog = Catalog::open(&config.catalog_path())?;
         let recovery = apply::reconcile(&mut catalog, &config.out_dir)?;
@@ -128,7 +129,7 @@ impl Engine {
     }
 
     pub fn set_out_dir(&mut self, out_dir: PathBuf) {
-        self.config.out_dir = out_dir;
+        self.config.out_dir = fsutil::resolve_existing(&out_dir);
     }
 
     pub fn recovery(&self) -> &ReconcileReport {
@@ -230,10 +231,11 @@ impl Engine {
 
     pub fn plan_dedup(&mut self, kinds: &[String], progress: &Progress) -> Result<Plan> {
         progress.check_cancel()?;
-        let plan = dedup::plan(
+        let plan = dedup::plan_excluding_out(
             &mut self.catalog,
             kinds,
             &self.config.frames_dir(),
+            &self.config.out_dir,
             progress,
         )?;
         fsutil::atomic_write(

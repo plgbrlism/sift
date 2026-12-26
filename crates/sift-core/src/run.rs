@@ -69,7 +69,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
 
     let frames_dir = opts.cache_dir.join("frames");
     let kinds: Vec<String> = vec!["exact".to_string()];
-    let plan = dedup::plan(cat, &kinds, &frames_dir, progress)?;
+    let plan = dedup::plan_excluding_out(cat, &kinds, &frames_dir, &opts.out, progress)?;
     let plan_manifest = opts.data_dir.join("manifests").join("dedup.plan.json");
     fsutil::atomic_write(
         &plan_manifest,

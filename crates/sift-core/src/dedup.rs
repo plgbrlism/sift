@@ -904,6 +904,27 @@ pub fn plan(
     frames_dir: &Path,
     progress: &Progress,
 ) -> Result<Plan> {
+    plan_inner(cat, kinds, frames_dir, None, progress)
+}
+
+pub fn plan_excluding_out(
+    cat: &mut Catalog,
+    kinds: &[String],
+    frames_dir: &Path,
+    out: &Path,
+    progress: &Progress,
+) -> Result<Plan> {
+    let out = crate::fsutil::resolve_existing(out);
+    plan_inner(cat, kinds, frames_dir, Some(&out), progress)
+}
+
+fn plan_inner(
+    cat: &mut Catalog,
+    kinds: &[String],
+    frames_dir: &Path,
+    out: Option<&Path>,
+    progress: &Progress,
+) -> Result<Plan> {
     progress.check_cancel()?;
     let known = ["exact", "creation", "resized", "similar", "video"];
     let mut wanted: Vec<String> = Vec::new();
@@ -929,8 +950,17 @@ pub fn plan(
         _ => 4,
     });
 
-    let all_rows = cat.dedup_rows()?;
-    let image_rows = cat.image_rows()?;
+    let keep = |rows: Vec<Row>| -> Vec<Row> {
+        match out {
+            Some(out) => rows
+                .into_iter()
+                .filter(|r| !Path::new(&r.path).starts_with(out))
+                .collect(),
+            None => rows,
+        }
+    };
+    let all_rows = keep(cat.dedup_rows()?);
+    let image_rows = keep(cat.image_rows()?);
     let exact = if wanted.iter().any(|k| k == "exact") {
         plan_exact(&all_rows)
     } else {
@@ -974,7 +1004,7 @@ pub fn plan(
         Vec::new()
     };
     let video = if wanted.iter().any(|k| k == "video") {
-        let video_rows = cat.video_rows()?;
+        let video_rows = keep(cat.video_rows()?);
         let (video_sigs, video_errors) =
             ensure_video_signatures(cat, &video_rows, frames_dir, progress)?;
         progress.check_cancel()?;

@@ -111,8 +111,13 @@ pub fn build(
         };
         dedup_copies.extend(crate::review::approved_copies(&decisions_path, plan)?);
     }
+    let out = fsutil::resolve_existing(out);
     let roots = cat.roots()?;
-    let files = cat.dated_media()?;
+    let files: Vec<_> = cat
+        .dated_media()?
+        .into_iter()
+        .filter(|f| !Path::new(&f.path).starts_with(&out))
+        .collect();
     progress.set_phase("group", files.len() as u64, "files");
     let mut dated = 0usize;
     let mut undated = 0usize;

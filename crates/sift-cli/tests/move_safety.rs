@@ -209,17 +209,100 @@ fn out_inside_root_is_allowed_with_exclusion() {
         );
         o
     };
+    let expected = out
+        .join("Dates")
+        .join("2024-04")
+        .join("root")
+        .join("IMG_20240404_130000.jpg");
     run(&["scan", &s.root_arg()]);
     run(&["dates", "--apply"]);
     assert!(!src.exists(), "source should move into out");
-    assert_eq!(files(&out).len(), 1);
+    assert_eq!(files(&out), vec![expected.clone()]);
     run(&["scan", &s.root_arg()]);
     run(&["dates", "--apply"]);
     assert_eq!(
-        files(&out).len(),
-        1,
-        "output tree was rescanned or duplicated"
+        files(&out),
+        vec![expected],
+        "output tree was rescanned, nested, or duplicated"
     );
+}
+
+#[test]
+fn dedup_apply_then_dates_skips_staged_output_and_replan_ignores_it() {
+    let s = Sandbox::new("postapply");
+    let a = write_dated(&s.root, "a.jpg", b"same");
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    write_dated(&s.root, "b.jpg", b"same");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dedup", "plan", "--kinds", "exact"]);
+    s.ok(&["dedup", "apply", "--json"]);
+    assert!(a.exists());
+    assert_eq!(files(&s.out.join("Duplicates/Staged")).len(), 1);
+
+    let out = s.run(&["dates", "--apply", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "staged output must be skipped, not an error: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["errors"].as_array().unwrap().len(), 0);
+
+    let pack = s.run(&["dedup", "plan", "--kinds", "exact", "--json"]);
+    assert_eq!(
+        pack.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&pack.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&pack.stdout).unwrap();
+    assert_eq!(env["data"]["groups"].as_array().unwrap().len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_out_path_canonicalizes_consistently() {
+    let s = Sandbox::new("symlinkout");
+    let alias = s.dir.join("alias-root");
+    std::os::unix::fs::symlink(&s.root, &alias).unwrap();
+    let out = alias.join("sorted");
+    let src = write_dated(&s.root, "IMG_20240404_130000.jpg", b"inplace");
+    let run = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sift"));
+        c.arg("--out")
+            .arg(&out)
+            .arg("--data-dir")
+            .arg(&s.data)
+            .arg("--cache-dir")
+            .arg(&s.cache)
+            .args(["--progress", "never"])
+            .args(args);
+        let o = c.output().unwrap();
+        assert!(
+            o.status.success(),
+            "sift {:?} failed: {}\n{}",
+            args,
+            String::from_utf8_lossy(&o.stderr),
+            String::from_utf8_lossy(&o.stdout)
+        );
+        o
+    };
+    run(&["scan", &s.root_arg()]);
+    run(&["dates", "--apply"]);
+    assert!(!src.exists());
+    let real_out = s.root.join("sorted");
+    let expected = real_out
+        .join("Dates")
+        .join("2024-04")
+        .join("root")
+        .join("IMG_20240404_130000.jpg");
+    assert_eq!(files(&real_out), vec![expected.clone()]);
+    run(&["scan", &s.root_arg()]);
+    run(&["dates", "--apply"]);
+    assert_eq!(files(&real_out), vec![expected]);
 }
 
 #[test]

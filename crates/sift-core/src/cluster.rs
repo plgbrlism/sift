@@ -240,7 +240,11 @@ pub fn cluster(
             opts.model
         );
     }
-    let paths = cat.paths_by_hash()?;
+    let out = crate::fsutil::resolve_existing(&opts.out);
+    let mut paths = cat.paths_by_hash()?;
+    for ps in paths.values_mut() {
+        ps.retain(|p| !Path::new(p).starts_with(&out));
+    }
     let roots = cat.roots()?;
     let safe_model: String = opts
         .model
@@ -333,7 +337,7 @@ pub fn cluster(
             .cloned()
             .unwrap_or_default();
 
-        let dir = opts.out.join("Groups").join(&id);
+        let dir = out.join("Groups").join(&id);
         let run_op_id = new_op_id();
         for m in &member_objs {
             for src_path in &m.paths {

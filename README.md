@@ -11,7 +11,7 @@ Dry-run is default. Mutating commands require explicit `--apply` or a subcommand
 - Optional `libheif` for HEIC, HEIF, and AVIF.
 - Supported default CLI targets: Linux x86_64, Linux arm64, macOS (Apple Silicon arm64; default CLI also builds on Intel x86_64), Windows x86_64.
 - Prebuilt release archives: Linux x86_64, Linux arm64, macOS arm64, Windows x86_64.
-- CI tests Linux x86_64/arm64, macOS x86_64, and Windows x86_64; the optional `semantic` feature is CI-tested on Linux and Windows only.
+- CI tests Linux x86_64/arm64, macOS x86_64/arm64, and Windows x86_64; the optional `semantic` feature is CI-tested on Linux and Windows only.
 
 ## Build
 
