@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-26 — Month-local week numbering
+
+- Week granularity now resets per month: `week-01` days 1-7 through `week-04` days 22-28, with `week-05` for days 29-31. Paths remain `Dates/YYYY-MM-month/week-WW/<file>`.
+- Week group keys and journal ops use `YYYY-MM-Www` to distinguish same week numbers across months. Removed ISO week-of-year use from timeline; updated docs, tests for month rollover and week-05, and test count (`156` default tests: `107` core + `49` CLI).
+
+
 ## 2026-12-26 — CLI color and readable human output
 
 - Added global `--color auto|always|never` (default `auto`), respecting TTY, `NO_COLOR`, and `TERM=dumb`; `--json` always strips color. Added direct `anstream`/`anstyle` dependencies already present transitively via clap.

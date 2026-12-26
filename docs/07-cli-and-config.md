@@ -99,7 +99,7 @@ Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs t
   Groups/<group-id>/<source-folder>/<relative-path>
 ```
 
-`dates` and `run` default to `--layout flat`: basename directly under the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Week folders nest as `YYYY-MM-month/week-WW` using ISO week-year and the month of the ISO week's Thursday. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix before the extension; identical existing content is skipped, and existing different content is never overwritten. Legacy date folders remain readable for undo; rerun `undo` then `dates --apply` to adopt the new layout.
+`dates` and `run` default to `--layout flat`: basename directly under the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Week folders nest as `YYYY-MM-month/week-WW` with week numbers reset each month: days 1-7 are `week-01`, 8-14 `week-02`, 15-21 `week-03`, 22-28 `week-04`, and 29-31 `week-05`. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix before the extension; identical existing content is skipped, and existing different content is never overwritten. Legacy date folders remain readable for undo; rerun `undo` then `dates --apply` to adopt the new layout.
 
 Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for undo/reconcile.
 

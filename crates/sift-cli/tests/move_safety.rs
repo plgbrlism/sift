@@ -181,6 +181,30 @@ fn week_sort_nests_under_readable_month_and_undo_restores() {
 }
 
 #[test]
+fn week_sort_resets_per_month_with_week_five() {
+    let s = Sandbox::new("weekmonth");
+    write_dated(&s.root, "IMG_20260131_120000.jpg", b"jan31");
+    write_dated(&s.root, "IMG_20260201_120000.jpg", b"feb01");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--granularity", "week", "--apply"]);
+    let jan = s
+        .out
+        .join("Dates")
+        .join("2026-01-january")
+        .join("week-05")
+        .join("IMG_20260131_120000.jpg");
+    let feb = s
+        .out
+        .join("Dates")
+        .join("2026-02-february")
+        .join("week-01")
+        .join("IMG_20260201_120000.jpg");
+    assert_eq!(fs::read(&jan).unwrap(), b"jan31");
+    assert_eq!(fs::read(&feb).unwrap(), b"feb01");
+    assert_eq!(files(&s.root).len(), 0);
+}
+
+#[test]
 fn flat_layout_defaults_and_preserve_keeps_source_tree() {
     let s = Sandbox::new("layouts");
     let sub = s.root.join("nested");

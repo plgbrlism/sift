@@ -107,8 +107,8 @@ fn group_label(key: &str, granularity: Granularity, representative: Option<&str>
     match granularity {
         Granularity::Year => date[..4].to_string(),
         Granularity::Month => dates::month_label_for_date(date).unwrap_or_else(|| key.to_string()),
-        Granularity::Week => dates::iso_week_parts(date)
-            .and_then(|(year, week, month)| {
+        Granularity::Week => dates::week_of_month_parts(date)
+            .and_then(|(year, month, week)| {
                 dates::month_label(year, month)
                     .map(|month_label| format!("{month_label}/week-{week:02}"))
             })
@@ -219,7 +219,9 @@ pub fn build(
                 match granularity {
                     Granularity::Year => date[..4].to_string(),
                     Granularity::Month => date[..7].to_string(),
-                    Granularity::Week => dates::iso_week(date).unwrap_or_else(|| "undated".into()),
+                    Granularity::Week => {
+                        dates::week_of_month_key(date).unwrap_or_else(|| "undated".into())
+                    }
                 }
             }
             None => {
@@ -470,12 +472,16 @@ mod tests {
             "2026-01-january"
         );
         assert_eq!(
-            group_label("2026-W01", Granularity::Week, Some("2025-12-29")),
+            group_label("2025-12-W05", Granularity::Week, Some("2025-12-29")),
+            "2025-12-december/week-05"
+        );
+        assert_eq!(
+            group_label("2026-01-W01", Granularity::Week, Some("2026-01-04")),
             "2026-01-january/week-01"
         );
         assert_eq!(
-            group_label("2026-W01", Granularity::Week, Some("2026-01-04")),
-            "2026-01-january/week-01"
+            group_label("2026-01-W05", Granularity::Week, Some("2026-01-29")),
+            "2026-01-january/week-05"
         );
         assert_eq!(
             group_label("2026", Granularity::Year, Some("2026-02-01")),

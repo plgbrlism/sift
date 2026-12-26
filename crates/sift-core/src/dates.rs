@@ -288,6 +288,18 @@ pub fn iso_week(date: &str) -> Option<String> {
     Some(format!("{iso_year:04}-W{week:02}"))
 }
 
+/// Month-local week: `(year, month, week)` with days 1-7 = week 1, 8-14 = week 2, etc.
+pub fn week_of_month_parts(date: &str) -> Option<(i64, u32, u32)> {
+    let (year, month, day) = parse_ymd(date)?;
+    Some((year, month, (day - 1) / 7 + 1))
+}
+
+/// Stable month-local week key, e.g. `2026-01-W05`.
+pub fn week_of_month_key(date: &str) -> Option<String> {
+    let (year, month, week) = week_of_month_parts(date)?;
+    Some(format!("{year:04}-{month:02}-W{week:02}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +375,24 @@ mod tests {
             assert_eq!(month_label_for_date(&date).as_deref(), Some(*label));
         }
         assert_eq!(month_label(2026, 13), None);
+    }
+
+    #[test]
+    fn week_of_month_resets_each_month() {
+        assert_eq!(week_of_month_parts("2026-01-01"), Some((2026, 1, 1)));
+        assert_eq!(week_of_month_parts("2026-01-07"), Some((2026, 1, 1)));
+        assert_eq!(week_of_month_parts("2026-01-08"), Some((2026, 1, 2)));
+        assert_eq!(week_of_month_parts("2026-01-28"), Some((2026, 1, 4)));
+        assert_eq!(week_of_month_parts("2026-01-29"), Some((2026, 1, 5)));
+        assert_eq!(week_of_month_parts("2026-02-01"), Some((2026, 2, 1)));
+        assert_eq!(
+            week_of_month_key("2026-01-31").as_deref(),
+            Some("2026-01-W05")
+        );
+        assert_eq!(
+            week_of_month_key("2026-02-01").as_deref(),
+            Some("2026-02-W01")
+        );
     }
 
     #[test]
