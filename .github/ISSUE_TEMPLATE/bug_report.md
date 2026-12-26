@@ -12,13 +12,16 @@ Describe the command and result. Include exact error text.
 Run and attach the support bundle (no media is copied, only diagnostics):
 
 ```bash
-sift --out <your-out> doctor --json
+sift --data-dir <your-data> doctor --json
 ```
 
-Attach `<your-out>/doctor/report.json` and `summary.txt` (contains version,
+Attach `<data-dir>/doctor/report.json` and `summary.txt` (contains version,
 OS, tool availability, model state, roots online/offline, catalog counts and
-manifest list). If a command failed, also attach the tail of
-`<your-out>/manifests/journal.jsonl` if relevant.
+manifest list). The bundle is path-redacted by default: absolute paths use
+`<out>`, `<data>`, `<catalog>`, `<model-dir>`, `<root-N>`; journal-tail
+`src`/`dst`/`meta` entries are `<redacted>`. No media bytes, credentials,
+environment values, or taxonomy examples are copied. Review the bundle before
+attaching.
 
 ## Command
 ```bash

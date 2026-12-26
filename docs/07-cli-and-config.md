@@ -146,6 +146,29 @@ Stable error codes: `invalid_input`, `not_found`, `conflict`, `source_changed`, 
 
 Codes are assigned at the failure site; changing error text never changes the code. Each per-item error carries `code`, `path`, `stage`, `error`, `retryable`, and `hint`. `retryable` is true for `disk_full`, `permission`, `catalog_busy`, `cancelled`, `source_missing`, and `io`; hints name the remediation (rescan/replan/review, reconnect, free disk, grant permission, resolve conflict, wait, rerun, or collect `sift doctor`).
 
+## Doctor and support bundle
+
+`sift doctor [--model ID]` reports version/OS/arch, whether the `semantic` feature is built, local out/data/catalog/lock paths and lock-held state, output filesystem free/total bytes, `ffmpeg`/`ffprobe`/`libheif` availability/versions, model install state, configured roots online/offline, catalog counts, present manifests, and warnings.
+
+It writes a bounded local diagnostic bundle under `<data-dir>/doctor/`:
+
+- `report.json` — same fields as the JSON report, path-redacted.
+- `summary.txt` — human-readable redacted summary.
+- `journal-tail.jsonl` — last 200 journal rows; `src`, `dst`, and `meta` are replaced with `<redacted>`; `op`, `kind`, `status`, `op_id`, and `hash` are retained.
+- `progress.json` — active progress state if present, with path substrings redacted.
+
+Support bundles are reviewable before sharing and exclude media bytes/files, credentials, environment-variable values, private taxonomy examples, and model files. Absolute paths are replaced with aliases: `<out>`, `<data>`, `<catalog>`, `<model-dir>`, `<root-N>` (`root-N` IDs). Warnings containing paths are redacted too. CLI stdout/JSON still shows real local paths for the operator; bundle files are redacted by default (`bundle_redacted: true`).
+
+## Agent workflow
+
+1. `sift --json doctor` (or `status`) to inspect tool/model/root/lock/disk state.
+2. `sift --json scan <roots...>` to index media; inspect `ok`, `partial`, `errors[]`, and counts.
+3. `sift --json dedup plan --kinds exact` (or explicit smart kinds) to write a digest-bound plan; inspect groups/policy/digest.
+4. For non-exact groups, `sift review list --json` then `sift review remove <GROUP_ID...> --plan FILE` to approve per-copy removal. Replanning invalidates the review decisions.
+5. Only after caller authorization, run `sift dedup apply --plan FILE --json` or `sift clean --apply --json`. Stale/edited plans or decisions exit `4`; report item errors exit `3` with `ok: false`, `partial: true`.
+6. Verify with `sift status --json` / `sift audit --format csv --json`; run `sift undo --json` if needed.
+7. In scripts always pass `--progress never` (or parse only stdout) and `--no-input`; `--no-input` never authorizes mutation and `--apply`/apply subcommands remain explicit.
+
 ## Manifests
 
 Under `<data-dir>/manifests/`: `scan.json`, `dates.json`, `dedup.plan.json`, `dedup.apply.json`, `clean.json`, `embed.json`, `cluster.json`, `classify.json`, `organize.json`, `audit.csv|html`, `run.json`, `review.decisions.json`, `journal.jsonl`. All writes are atomic. Journal rows carry `op_id`, content hash, status, and trash metadata.

@@ -82,7 +82,7 @@ pub struct CachedFile {
     pub taken_src: String,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Stats {
     pub files: i64,
     pub images: i64,
@@ -94,7 +94,7 @@ pub struct Stats {
     pub classifications: Vec<ClassificationStat>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ModelStat {
     pub model_id: String,
     pub embeddings: i64,
@@ -102,7 +102,7 @@ pub struct ModelStat {
     pub pending: i64,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ClassificationStat {
     pub taxonomy_hash: String,
     pub model_id: String,

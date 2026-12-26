@@ -25,7 +25,7 @@ support-bundle polish. These are open release gates, not marketing claims.
 
 | Area | Readiness | Evidence and limits |
 |---|---|---|
-| Privacy | Strong | Default workflow local/model-free; model download is explicit and semantic is opt-in |
+| Privacy | Strong | Default workflow local/model-free; model download is explicit and semantic is opt-in; doctor support bundle is bounded and path-redacted by default |
 | Mutation safety | Strong design, needs wider fault evidence | Hash checks, no-replace moves, durable journal, recovery, undo; filesystem/process-death matrix incomplete |
 | CLI automation | Strong contract | Envelope v1 + per-command schemas, typed errors with retryable/hint, exit mapping 0/1/2/3/4/130, stdout purity/golden tests, `--no-input`; quiet mode/deprecation timeline follow-ups |
 | Exact matching | High confidence for equal bytes | Full BLAKE3 hash defines exact identity; expand adversarial source-mutation tests |
@@ -121,6 +121,11 @@ must never authorize mutation.
   wall / 320.392 s CPU / 876.3 MB peak RSS / 411.1 MB state on ext4; exact plan
   4.116 s / 682.7 MB RSS; raw rows in `docs/benchmarks-results.json`; synthetic
   115-file eval rerun unchanged (62/62 detected, 7 similar review FPs).
+- Doctor/support bundle: reports semantic feature, lock path/held state, and
+  output free/total disk bytes; bundle is bounded and path-redacted by default
+  (`report.json`, `summary.txt`, journal-tail with redacted paths, progress),
+  excludes media bytes/credentials/env values/taxonomy examples; disclosed in
+  `docs/07-cli-and-config.md` and the bug-report template.
 
 ### Product-readiness gaps
 
@@ -168,7 +173,7 @@ must never authorize mutation.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (121 tests: 91 core + 30 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (123 tests: 93 core + 30 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -493,8 +498,8 @@ whether it means recall, review precision or automatic-action precision.
    photo/video benchmark runs remain open.
 7. Verify prebuilt release archives at runtime on Linux x86_64/arm64, macOS
    arm64, and Windows x86_64.
-8. Tested quickstarts, completions, and man pages (done 2026-12-26);
-   support-bundle disclosure remains open.
+8. Tested quickstarts, completions, man pages, and redacted support-bundle
+   disclosure (done 2026-12-26).
 
 ## 15. Explicitly Out of Scope
 

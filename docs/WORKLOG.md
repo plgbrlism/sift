@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-26 — Doctor diagnostics and redacted support bundle
+
+- `sift doctor` now reports `semantic_feature`, `lock_path`/`lock_held`, output filesystem `disk_free_bytes`/`disk_total_bytes` (statvfs/GetDiskFreeSpaceEx), and `bundle_redacted`.
+- Bundle under `<data-dir>/doctor/` remains bounded (`report.json`, `summary.txt`, last 200 journal rows, `progress.json`) and is path-redacted by default: absolute paths become `<out>`, `<data>`, `<catalog>`, `<model-dir>`, `<root-N>`; root IDs become `root-N`; warning paths redacted; journal-tail `src`/`dst`/`meta` become `<redacted>` while op/kind/status/op_id/hash remain; progress path substrings redacted. No media/credentials/env values/taxonomy examples copied.
+- Added fsutil disk-space helper (Unix statvfs, Windows GetDiskFreeSpaceExW); doctor human output shows semantic/lock/disk/bundle-redaction fields.
+- Docs updated (`README`, `02`, `07`, bug-report template, `roadmap`, `WORKLOG`), including doctor bundle disclosure and agent workflow steps.
+- Tests added: disk-space consistency; doctor bundle redaction/exclusion; existing doctor diagnostics; 123 default tests (93 core + 30 CLI) pass, semantic/MSRV/clippy/fmt/generated-docs checks pass.
+
 ## 2026-12-26 — Measured 1M benchmark and evaluation rerun
 
 - Completed 1M-file placeholder benchmark on release binary (`175dfa1`, default features, ext4, i5-8250U, 16 GiB): scan 113.734 s wall / 320.392 s CPU / 876.3 MB peak RSS / 411.1 MB state; exact dedup plan 4.116 s / 682.7 MB RSS; exit 0 both; 1M set 3,906.2 MB allocated; harness cleaned set/output.

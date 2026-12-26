@@ -202,6 +202,42 @@ pub fn create_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Free and total bytes on the filesystem containing `path` (or nearest existing ancestor).
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    let resolved = resolve_existing(path);
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = CString::new(resolved.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        let fr = st.f_frsize as u64;
+        Some((st.f_bavail as u64 * fr, st.f_blocks as u64 * fr))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = resolved
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let (mut free, mut total, mut total_free) = (0u64, 0u64, 0u64);
+        let ok =
+            unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut total_free) };
+        if ok == 0 { None } else { Some((free, total)) }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = resolved;
+        None
+    }
+}
+
 /// Write bytes to a temp file, fsync, rename over `path`, fsync the parent dir.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     create_parent(path)?;
@@ -594,6 +630,16 @@ mod tests {
                 .unwrap()
                 .any(|e| is_tmp_name(&e.unwrap().file_name().to_string_lossy()))
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn disk_space_reports_consistent_values() {
+        let dir = tmpdir("diskspace");
+        if let Some((free, total)) = disk_space(&dir) {
+            assert!(total > 0);
+            assert!(free <= total);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }

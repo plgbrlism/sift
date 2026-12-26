@@ -454,6 +454,7 @@ impl Engine {
             &self.config.data_dir,
             model,
             &self.config.model_dir(),
+            true,
         )
     }
 

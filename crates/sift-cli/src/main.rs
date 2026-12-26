@@ -604,9 +604,22 @@ fn run(cli: Cli) -> Result<i32> {
             let warnings = report.warnings.clone();
             let env = Envelope::new("doctor", report, Vec::new()).with_warnings(warnings);
             emit(cli.json, &env, |r| {
-                println!("sift {} ({}/{})", r.version, r.os, r.arch);
+                println!(
+                    "sift {} ({}/{}) semantic={}",
+                    r.version, r.os, r.arch, r.semantic_feature
+                );
                 println!("  output: {}", r.out);
                 println!("  data: {}", r.data_dir);
+                println!("  catalog: {}", r.catalog);
+                println!("  lock: {} (held: {})", r.lock_path, r.lock_held);
+                match (r.disk_free_bytes, r.disk_total_bytes) {
+                    (Some(free), Some(total)) => println!(
+                        "  disk: {} MB free / {} MB total",
+                        free / 1_048_576,
+                        total / 1_048_576
+                    ),
+                    _ => println!("  disk: unknown"),
+                }
                 for t in &r.tools {
                     println!(
                         "  {}: {}{}",
@@ -646,7 +659,7 @@ fn run(cli: Cli) -> Result<i32> {
                 for w in &r.warnings {
                     println!("  warning: {w}");
                 }
-                println!("  bundle: {}", r.bundle);
+                println!("  bundle: {} (redacted: {})", r.bundle, r.bundle_redacted);
             })?;
         }
         Command::Audit { format, file } => {

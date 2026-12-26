@@ -11,37 +11,43 @@ use crate::catalog::Catalog;
 use crate::fsutil;
 use crate::models;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToolCheck {
     pub name: String,
     pub available: bool,
     pub version: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RootCheck {
     pub id: String,
     pub path: String,
     pub available: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DoctorReport {
     pub version: String,
     pub os: String,
     pub arch: String,
+    pub semantic_feature: bool,
     pub out: String,
     pub data_dir: String,
     pub catalog: String,
+    pub lock_path: String,
+    pub lock_held: bool,
     pub model: String,
     pub model_dir: String,
     pub model_installed: bool,
+    pub disk_free_bytes: Option<u64>,
+    pub disk_total_bytes: Option<u64>,
     pub tools: Vec<ToolCheck>,
     pub roots: Vec<RootCheck>,
     pub stats: crate::catalog::Stats,
     pub manifests: Vec<String>,
     pub warnings: Vec<String>,
     pub bundle: String,
+    pub bundle_redacted: bool,
     pub elapsed_ms: u128,
 }
 
@@ -75,6 +81,7 @@ pub fn diagnose(
     state: &Path,
     model: &str,
     model_dir_base: &Path,
+    lock_held: bool,
 ) -> Result<DoctorReport> {
     let start = Instant::now();
     let out_abs = fsutil::resolve_existing(out);
@@ -163,49 +170,112 @@ pub fn diagnose(
         .collect();
 
     let stats = cat.stats()?;
+    let disk = fsutil::disk_space(&out_abs).or_else(|| fsutil::disk_space(&state_abs));
     let bundle_dir = state_abs.join("doctor");
-    let report = DoctorReport {
+    let mut report = DoctorReport {
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
+        semantic_feature: cfg!(feature = "semantic"),
         out: out_abs.to_string_lossy().into_owned(),
         data_dir: state_abs.to_string_lossy().into_owned(),
         catalog,
+        lock_path: state_abs.join(".sift.lock").to_string_lossy().into_owned(),
+        lock_held,
         model: model.into(),
         model_dir: dir.to_string_lossy().into_owned(),
         model_installed: installed,
+        disk_free_bytes: disk.map(|(free, _)| free),
+        disk_total_bytes: disk.map(|(_, total)| total),
         tools,
         roots,
         stats,
         manifests,
         warnings,
         bundle: bundle_dir.to_string_lossy().into_owned(),
+        bundle_redacted: true,
         elapsed_ms: 0,
     };
-    write_bundle(&bundle_dir, &state_abs, &report)?;
-    let mut report = report;
     report.elapsed_ms = start.elapsed().as_millis();
-    fsutil::atomic_write(
-        &bundle_dir.join("report.json"),
-        format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
-    )?;
+    let mappings = redaction_mappings(&report);
+    let redacted = redact_report(&report, &mappings);
+    write_bundle(&bundle_dir, &state_abs, &redacted, &mappings)?;
     Ok(report)
+}
+
+fn redaction_mappings(report: &DoctorReport) -> Vec<(String, String)> {
+    let mut mappings = vec![
+        (report.out.clone(), "<out>".to_string()),
+        (report.data_dir.clone(), "<data>".to_string()),
+        (report.catalog.clone(), "<catalog>".to_string()),
+        (report.lock_path.clone(), "<data>/.sift.lock".to_string()),
+        (report.model_dir.clone(), "<model-dir>".to_string()),
+        (report.bundle.clone(), "<data>/doctor".to_string()),
+    ];
+    for (i, root) in report.roots.iter().enumerate() {
+        let alias = format!("root-{}", i + 1);
+        mappings.push((root.path.clone(), format!("<{alias}>")));
+        mappings.push((root.id.clone(), alias));
+    }
+    mappings.retain(|(from, _)| !from.is_empty());
+    mappings.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+    mappings
+}
+
+fn redact_text(text: &str, mappings: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (from, to) in mappings {
+        out = out.replace(from, to);
+    }
+    out
+}
+
+fn redact_report(report: &DoctorReport, mappings: &[(String, String)]) -> DoctorReport {
+    let mut r = report.clone();
+    r.out = "<out>".into();
+    r.data_dir = "<data>".into();
+    r.catalog = "<catalog>".into();
+    r.lock_path = "<data>/.sift.lock".into();
+    r.model_dir = "<model-dir>".into();
+    r.bundle = "<data>/doctor".into();
+    for (i, root) in r.roots.iter_mut().enumerate() {
+        root.id = format!("root-{}", i + 1);
+        root.path = format!("<root-{}>", i + 1);
+    }
+    for t in &mut r.tools {
+        t.version = redact_text(&t.version, mappings);
+    }
+    for w in &mut r.warnings {
+        *w = redact_text(w, mappings);
+    }
+    r
 }
 
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nout: {}\ndata: {}\ncatalog: {}\nmodel: {}\n  dir: {} installed: {}\n",
+        "sift {} ({}/{})\nsemantic feature: {}\nout: {}\ndata: {}\ncatalog: {}\nlock: {} (held: {})\nmodel: {}\n  dir: {} installed: {}\n",
         r.version,
         r.os,
         r.arch,
+        r.semantic_feature,
         r.out,
         r.data_dir,
         r.catalog,
+        r.lock_path,
+        r.lock_held,
         r.model,
         r.model_dir,
         r.model_installed
     ));
+    match (r.disk_free_bytes, r.disk_total_bytes) {
+        (Some(free), Some(total)) => s.push_str(&format!(
+            "disk: {} MB free / {} MB total\n",
+            free / 1_048_576,
+            total / 1_048_576
+        )),
+        _ => s.push_str("disk: unknown\n"),
+    }
     s.push_str("tools:\n");
     for t in &r.tools {
         s.push_str(&format!(
@@ -250,27 +320,63 @@ fn summary_text(r: &DoctorReport) -> String {
     s
 }
 
-fn write_bundle(dir: &Path, state: &Path, report: &DoctorReport) -> Result<()> {
-    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    fsutil::atomic_write(&dir.join("report.json"), b"{}\n")?;
-    fsutil::atomic_write(&dir.join("summary.txt"), summary_text(report).as_bytes())?;
-    // last 200 journal lines (if any)
-    let journal = state.join("manifests").join("journal.jsonl");
-    if journal.is_file() {
-        let text = fs::read_to_string(&journal).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().collect();
-        let start = lines.len().saturating_sub(200);
-        let tail = if lines.is_empty() {
-            String::new()
-        } else {
-            format!("{}\n", lines[start..].join("\n"))
+fn redacted_journal_tail(journal: &Path, mappings: &[(String, String)]) -> Option<String> {
+    let text = fs::read_to_string(journal).ok()?;
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let start = lines.len().saturating_sub(200);
+    let mut out = String::new();
+    for line in &lines[start..] {
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
         };
+        if let Some(obj) = value.as_object_mut() {
+            for key in ["src", "dst", "meta"] {
+                if obj
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    obj.insert(key.into(), serde_json::Value::String("<redacted>".into()));
+                }
+            }
+            for key in ["hash", "op", "kind", "status", "op_id"] {
+                if let Some(v) = obj.get(key).and_then(|v| v.as_str()) {
+                    let redacted = redact_text(v, mappings);
+                    if redacted != v {
+                        obj.insert(key.into(), serde_json::Value::String(redacted));
+                    }
+                }
+            }
+        }
+        out.push_str(&serde_json::to_string(&value).unwrap_or_default());
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn write_bundle(
+    dir: &Path,
+    state: &Path,
+    report: &DoctorReport,
+    mappings: &[(String, String)],
+) -> Result<()> {
+    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    fsutil::atomic_write(
+        &dir.join("report.json"),
+        format!("{}\n", serde_json::to_string_pretty(report)?).as_bytes(),
+    )?;
+    fsutil::atomic_write(&dir.join("summary.txt"), summary_text(report).as_bytes())?;
+    let journal = state.join("manifests").join("journal.jsonl");
+    if journal.is_file()
+        && let Some(tail) = redacted_journal_tail(&journal, mappings)
+    {
         fsutil::atomic_write(&dir.join("journal-tail.jsonl"), tail.as_bytes())?;
     }
     let progress = state.join("progress.json");
     if progress.is_file() {
-        let bytes = fs::read(&progress).unwrap_or_default();
-        fsutil::atomic_write(&dir.join("progress.json"), &bytes)?;
+        let text = fs::read_to_string(&progress).unwrap_or_default();
+        let sanitized = redact_text(&text, mappings);
+        fsutil::atomic_write(&dir.join("progress.json"), sanitized.as_bytes())?;
     }
     Ok(())
 }
@@ -307,17 +413,134 @@ mod tests {
             &state,
             models::default_model,
             &dir.join("models"),
+            true,
         )
         .unwrap();
         assert!(report.roots.iter().any(|r| !r.available));
         assert!(report.warnings.iter().any(|w| w.contains("root offline")));
         assert!(report.warnings.iter().any(|w| w.contains("not downloaded")));
         assert!(!report.model_installed);
-        assert!(Path::new(&report.bundle).join("report.json").is_file());
-        assert!(Path::new(&report.bundle).join("summary.txt").is_file());
-        let text = fs::read_to_string(Path::new(&report.bundle).join("summary.txt")).unwrap();
+        assert!(report.bundle_redacted);
+        assert!(report.lock_held);
+        assert!(report.lock_path.ends_with(".sift.lock"));
+        if let Some((_, total)) = fsutil::disk_space(&dir) {
+            assert_eq!(report.disk_total_bytes, Some(total));
+        }
+        if let (Some(free), Some(total)) = (report.disk_free_bytes, report.disk_total_bytes) {
+            assert!(free <= total);
+        }
+        let bundle = Path::new(&report.bundle);
+        assert!(bundle.join("report.json").is_file());
+        assert!(bundle.join("summary.txt").is_file());
+        let text = fs::read_to_string(bundle.join("summary.txt")).unwrap();
         assert!(text.contains("warnings:"));
         assert!(text.contains(models::default_model));
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn doctor_bundle_redacts_paths_and_skips_media() {
+        let dir = tmpdir("redact");
+        let root = dir.join("secret-root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("secret-photo.jpg"), b"nowhere-in-bundle").unwrap();
+        let out = dir.join("secret-out");
+        let state = dir.join("secret-state");
+        fs::create_dir_all(state.join("manifests")).unwrap();
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        cat.add_roots(std::slice::from_ref(&root)).unwrap();
+        let root_id = cat.roots().unwrap()[0].0.clone();
+        let journal = serde_json::json!({
+            "ts": 1,
+            "op_id": "op-1",
+            "op": "move:dates:2024-01",
+            "kind": "dates",
+            "src": root.join("secret-photo.jpg").to_string_lossy(),
+            "dst": out.join("Dates/2024-01/secret-root/secret-photo.jpg").to_string_lossy(),
+            "hash": "abc123",
+            "meta": "secret-meta",
+            "status": "ok"
+        });
+        fs::write(
+            state.join("manifests").join("journal.jsonl"),
+            format!("{journal}\n"),
+        )
+        .unwrap();
+        fs::write(
+            state.join("progress.json"),
+            format!(
+                "{{\"command\":\"scan\",\"state\":\"{}\",\"done\":1,\"total\":2}}",
+                state.display()
+            ),
+        )
+        .unwrap();
+        let catalog_path = state.join("catalog.sqlite");
+        let report = diagnose(
+            &cat,
+            &catalog_path,
+            &out,
+            &state,
+            models::default_model,
+            &dir.join("secret-models"),
+            true,
+        )
+        .unwrap();
+        let bundle = Path::new(&report.bundle);
+        let secret = dir.to_string_lossy().into_owned();
+        for file in [
+            "report.json",
+            "summary.txt",
+            "journal-tail.jsonl",
+            "progress.json",
+        ] {
+            let p = bundle.join(file);
+            assert!(p.is_file(), "missing {}", p.display());
+            let text = fs::read_to_string(&p).unwrap();
+            assert!(
+                !text.contains(&secret),
+                "{} leaked absolute path: {text}",
+                p.display()
+            );
+            assert!(
+                !text.contains("secret-root"),
+                "{} leaked root name",
+                p.display()
+            );
+        }
+        let report_text = fs::read_to_string(bundle.join("report.json")).unwrap();
+        assert!(report_text.contains("<out>"));
+        assert!(report_text.contains("<data>"));
+        assert!(report_text.contains("<root-1>"));
+        assert!(!report_text.contains(&root_id));
+        let journal_text = fs::read_to_string(bundle.join("journal-tail.jsonl")).unwrap();
+        let row: serde_json::Value = serde_json::from_str(journal_text.trim()).unwrap();
+        assert_eq!(row["src"], "<redacted>");
+        assert_eq!(row["dst"], "<redacted>");
+        assert_eq!(row["meta"], "<redacted>");
+        assert_eq!(row["op"], "move:dates:2024-01");
+        assert_eq!(row["hash"], "abc123");
+        let bundle_files: Vec<String> = fs::read_dir(bundle)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            bundle_files
+                .iter()
+                .all(|n| !n.ends_with(".jpg") && !n.ends_with(".mp4")),
+            "media copied into bundle: {bundle_files:?}"
+        );
+        assert!(
+            bundle_files.iter().all(|n| [
+                "report.json",
+                "summary.txt",
+                "journal-tail.jsonl",
+                "progress.json"
+            ]
+            .contains(&n.as_str())),
+            "unexpected bundle files: {bundle_files:?}"
+        );
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
     }

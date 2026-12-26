@@ -108,7 +108,13 @@
         "manifests",
         "warnings",
         "bundle",
-        "elapsed_ms"
+        "elapsed_ms",
+        "semantic_feature",
+        "lock_path",
+        "lock_held",
+        "disk_free_bytes",
+        "disk_total_bytes",
+        "bundle_redacted"
       ],
       "additionalProperties": true
     }

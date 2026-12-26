@@ -17,7 +17,7 @@ scan -> catalog (SQLite + content hashes + capture dates)
 ## Storage
 
 - Media output (`--out`, default platform Pictures `Sift`) contains media only.
-- State lives in platform data dir (`sift`): `catalog.sqlite`, `.sift.lock`, `progress.json`, `manifests/`, `doctor/`.
+- State lives in platform data dir (`sift`): `catalog.sqlite`, `.sift.lock`, `progress.json`, `manifests/`, `doctor/` (bounded, path-redacted support bundle).
 - Cache lives in platform cache dir (`sift`): frames, indexes, models.
 - Data/cache dirs are separate from output.
 
