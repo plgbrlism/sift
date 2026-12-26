@@ -28,9 +28,8 @@ jobs:
             os: ubuntu-latest
           - name: linux-arm64
             os: ubuntu-24.04-arm
-          # macos-latest arm64 capacity queues intermittently; slim build tests on intel runner
-          - name: macos-x86_64
-            os: macos-15-intel
+          - name: macos-arm64
+            os: macos-latest
           - name: windows-x86_64
             os: windows-latest
     steps:
@@ -156,3 +155,13 @@ jobs:
           if (Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
           if (-not (Test-Path (Join-Path $root "IMG_20240101_011233.jpg"))) { throw "source missing after undo" }
           Remove-Item -Recurse -Force $d
+
+  msrv:
+    name: msrv-1.89
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - name: test (MSRV)
+        run: cargo test --locked

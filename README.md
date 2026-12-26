@@ -6,10 +6,12 @@ Dry-run is default. Mutating commands require explicit `--apply` or a subcommand
 
 ## Requirements
 
-- Rust stable.
+- Rust 1.89 or newer (MSRV; tested in CI).
 - `ffmpeg` and `ffprobe` for video support.
 - Optional `libheif` for HEIC, HEIF, and AVIF.
-- Linux, macOS, or Windows.
+- Supported default CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64.
+- Prebuilt release archives: Linux x86_64, macOS arm64, Windows x86_64. Linux arm64 is CI-tested and builds from source.
+- The optional `semantic` feature is CI-tested on Linux and Windows only.
 
 ## Build
 

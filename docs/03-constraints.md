@@ -8,11 +8,11 @@
 - **Storage:** SSD, ~205 GB home partition
 
 ## Platform
-- Cross-platform: Linux, macOS (Apple Silicon/arm64; Intel macOS lacks prebuilt `ort-sys` ONNX Runtime binaries), Windows.
+- Cross-platform default CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64. Minimum supported Rust version: 1.89 (tested in CI).
 - Primary development and performance target: Linux on the hardware above.
 - Paths split by purpose: media output `--out` (default platform pictures `Sift`); state in platform data dir (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows; `--data-dir`/`SIFT_DATA_DIR`); cache in platform cache dir (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS; `--cache-dir`/`SIFT_CACHE_DIR`), including frames, HNSW indices, and models (`--model-dir`/`SIFT_MODEL_DIR`).
 - Use cross-platform path handling, avoid Unix-only APIs in the core; runtime tools: `ffmpeg`/`ffprobe` required for video, system `libheif` optional for HEIC/HEIF/AVIF.
-- Packaging: Unix `install.sh` + Windows `install.ps1` (dependency checks for ffmpeg/ffprobe/libheif); Windows MSVC builds force `/MD` via `.cargo/config.toml` target env flags to keep `esaxx-rs` (`/MT`), `usearch`/`cxx` and prebuilt `ort-sys` (`/MD`) consistent; releases via `scripts/package.sh` and `.github/workflows/release.yml` with checksums signed keylessly by Sigstore cosign; required CI matrix on Linux x86_64/arm64, macOS x86_64 (`macos-15-intel`), Windows with functional smoke tests; semantic feature tests run on Linux and Windows (ort-sys has no Intel macOS prebuilt) (scan/plan/apply/undo/audit/doctor); `cargo package` excludes ignored references and dist output.
+- Packaging: Unix `install.sh` + Windows `install.ps1` (dependency checks for ffmpeg/ffprobe/libheif); Windows MSVC builds force `/MD` via `.cargo/config.toml` target env flags to keep `esaxx-rs` (`/MT`), `usearch`/`cxx` and prebuilt `ort-sys` (`/MD`) consistent; releases via `scripts/package.sh` and `.github/workflows/release.yml` with checksums signed keylessly by Sigstore cosign; required CI matrix on Linux x86_64/arm64, macOS arm64 (`macos-latest`), Windows x86_64 with functional smoke tests; MSRV 1.89 CI job; semantic feature tests run on Linux and Windows (scan/plan/apply/undo/audit/doctor); `cargo package` excludes ignored references and dist output. Prebuilt release archives cover Linux x86_64, macOS arm64, and Windows x86_64; Linux arm64 is CI-tested and builds from source.
 
 ## Scale
 - Basis: 11,196 local files (9,143 images, 1,053 videos).

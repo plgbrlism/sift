@@ -23,7 +23,7 @@ Build a fast, local, CLI-driven Rust sorter that:
 - Permanent automatic file deletion. No `unlink`/`remove_file` in normal paths.
 - Frame-by-frame video comparison.
 - Blur detection, pocket-shot detection, or aesthetic scoring (may be revisited later).
-- GUI, TUI, or web dashboard. Headless CLI and JSON only for now.
+- Non-CLI interfaces. Headless CLI and JSON only.
 
 ## Scale Target
 - Current local archive basis: 11,196 files (9,143 images, 1,053 videos).

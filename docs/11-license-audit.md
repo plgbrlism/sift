@@ -8,7 +8,6 @@ Date: 2026-12-26. Source: workspace default and semantic feature dependency grap
 - Weak/copyleft expressions: `option-ext 0.2.0` (MPL-2.0, transitive via `directories`); semantic graph includes `colored` (MPL-2.0).
 - `r-efi` is triple-licensed including permissive options.
 - Semantic opt-in graph adds `open_clip_inference` (MIT), `ort`/`ort-sys` (MIT OR Apache-2.0), `usearch` (Apache-2.0), `hf-hub` (Apache-2.0).
-- GPUI/GPUI-Kit/GPUI-Component and Android port dependencies removed with the GUI crate and dropped from audit scope.
 
 ## Notes
 

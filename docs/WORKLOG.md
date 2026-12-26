@@ -1,14 +1,17 @@
 # Worklog
 
-## 2026-12-26 — CLI-only cleanup
+## 2026-12-26 — Baseline, MSRV, and support matrix
 
-- Removed `sift-gpui` workspace crate and UI/Android port plans. Bento grid behavior extracted to separate `/home/paul/projects/bento-layout` project.
-- Replaced HTML duplicate review page with CLI commands: `sift review list|keep|remove`, backed by validated schema v2 per-copy decisions.
-- New readable output paths: `Dates/`, `Duplicates/Staged/`, `Tags/`, `Tags/Unknown/`, `Groups/`. Legacy journals remain undoable.
-- Default media output root is platform Pictures `Sift`. GUI-specific defaults removed.
+- Baseline verified: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (83 tests), and release build pass on stable.
+- Tested MSRV: `cargo test --locked` and release build pass on Rust 1.89.0. Workspace metadata sets `rust-version = "1.89"`; CI runs an MSRV job.
+- Supported default CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64. Prebuilt archives: Linux x86_64, macOS arm64, Windows x86_64; Linux arm64 builds from source.
+- CI matrix aligned with the support matrix: Linux x86_64/arm64, macOS arm64, Windows x86_64; semantic tests on Linux and Windows; MSRV job on Linux.
+- Default build tree verified: `cargo tree -p sift-cli` includes only CLI/core default dependencies; semantic/model crates stay behind the `semantic` feature.
+- Workspace is CLI-only (`sift-core` + `sift-cli`); docs describe the CLI product and supported targets.
+- Added CLI review commands (`sift review list|keep|remove`) with schema v2 per-copy decisions.
+- Default media output root is platform Pictures `Sift`; state and cache use platform data/cache dirs.
 - `sift dedup plan` and `sift run` default to fast `exact`; smart modes use `--kinds all` or explicit kinds.
-- SIGINT now sets `CancelToken`; cancellation reports cleanly and rerun resumes.
-- CLI docs rewritten as CLI-only reference; UI docs removed; CI desktop GPU dependencies removed.
+- SIGINT sets `CancelToken`; cancellation reports cleanly and rerun resumes from the catalog.
 
 ## Earlier milestones
 

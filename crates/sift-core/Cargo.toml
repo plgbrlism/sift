@@ -2,6 +2,7 @@
 name = "sift-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "Local photo and video sorter core: dedup, date moves, optional semantic grouping"

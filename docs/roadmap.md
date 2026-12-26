@@ -1,9 +1,8 @@
 # Sift CLI-First Roadmap
 
 Status: 2026-12-26. This is the product roadmap for a local-first, accurate,
-fast, cross-platform command-line tool. GUI and Android application development
-are out of scope. The latest main commit removed GPUI from this repository; the
-bento grid continues separately as `bento-layout`.
+fast, cross-platform command-line tool. Workspace members are `sift-core` and
+`sift-cli`; the default CLI build is offline and model-free.
 
 ## 1. Executive Assessment
 
@@ -33,9 +32,9 @@ These are open release gates, not marketing claims.
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
-| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS Intel, Windows x86_64; macOS arm64/runtime installs and filesystem coverage need work |
+| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS arm64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; runtime install and filesystem coverage need work |
 | Agent UX | Promising, incomplete | JSON and composable commands exist; stable schemas, exit codes, plan freshness, and safe authorization need definition |
-| Product focus | CLI-aligned | Latest main commit limits workspace to core/CLI and removes GPUI; keep CLI docs and releases aligned |
+| Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
 ## 2. Industry Position and CLI Expectations
 
@@ -93,16 +92,18 @@ must never authorize mutation.
   startup reconcile, JSONL repair, undo, and explicit OS-trash clean operation.
 - `--json`, stderr progress, atomic manifests, cancellation, doctor/audit/eval,
   error codes, and default feature set without semantic inference.
-- Linux x86_64/arm64, macOS x86_64, and Windows x86_64 CLI CI with black-box
-  move-safety tests.
+- Linux x86_64/arm64, macOS arm64, and Windows x86_64 default CLI CI with
+  black-box move-safety tests; MSRV Rust 1.89 job; release archives for Linux
+  x86_64, macOS arm64, and Windows x86_64.
 
 ### Product-readiness gaps
 
-- **Build boundary:** resolved in latest main (`036619a`): workspace members are
-  now core and CLI. Keep CI/default builds free of frontend dependencies.
-- **Docs alignment:** latest main removes UI plans and rewrites the README around
-  CLI use. Audit remaining architecture/constraints/history references and keep
-  historical records distinguishable from current promises.
+- **Build boundary (resolved):** workspace members are `sift-core` and
+  `sift-cli`. Default builds keep semantic/model dependencies behind the
+  `semantic` feature.
+- **Docs alignment (resolved):** README and CLI docs describe the CLI product,
+  tested MSRV (Rust 1.89), and supported targets; historical worklog and batch
+  notes remain history, not current promises.
 - **Heuristic approval policy:** `dedup plan` now defaults to `exact`; smart
   modes are explicit. However, apply/clean currently gate only groups marked
   `review_only` (currently `similar`). Explicit smart plans can therefore
@@ -123,28 +124,21 @@ must never authorize mutation.
   must fail closed.
 - **Scan memory:** scan collects entries before catalog work; profile at 1M
   before claiming bounded memory; stream/chunk only if measurements justify it.
-- **Release parity:** macOS arm64 is not in CI; semantic tests skip macOS; native
+- **Release parity:** macOS arm64 CI now covers the default CLI; semantic tests
+  still skip macOS; Linux arm64 is CI-tested but has no prebuilt archive; native
   install/upgrade and filesystem behavior are not uniformly demonstrated.
 
 ## 5. P0 — Align the Product Around the CLI
 
-### Build, dependency, and scope boundary
+### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Make CLI/core build and test independent of GPUI:
-   `cargo build -p sift-cli --release --locked` and
-   `cargo test -p sift-core -p sift-cli --locked` are the baseline.
-2. Set explicit default workspace members or isolate `sift-gpui` so routine
-   workspace commands/CI do not build it. Keep it maintenance-only or retire it
-   in a separate decision; no new UI feature work in this roadmap.
-3. Audit `cargo tree -p sift-cli` and binary: default build excludes GPUI, ONNX,
-   model hub and GPU dependencies.
-4. Align README, scope, architecture, constraints, CLI docs, CI and release docs;
-   retain worklog as history, not current scope.
-5. Set an actual tested MSRV. Separate source-build requirements from prebuilt
-   binary runtime requirements.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (83 tests), and release build.
+2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
+3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
+4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
+5. Tested MSRV: Rust 1.89.0 passes `cargo test --locked` and release build locally; CI runs an MSRV job. Source builds need Rust 1.89+; prebuilt binaries need no Rust toolchain.
 
-**Gate:** clean CLI build/test succeeds without UI native libraries; docs and
-artifacts describe the same CLI product and only proven OS targets.
+**Gate met:** default CLI builds/tests without model runtime dependencies; docs and artifacts describe the same CLI product and proven targets.
 
 ### Stable JSON, exit, and automation contract
 
@@ -306,8 +300,8 @@ runtime across hardware.
 
 ## 8. P1 — Cross-Platform CLI Quality
 
-Target Linux x86_64/arm64, macOS Apple Silicon, Windows x86_64. Promise Intel
-macOS only when built, tested and released. Compilation alone is not support.
+Supported default CLI targets: Linux x86_64/arm64, macOS arm64 (Apple Silicon),
+Windows x86_64. Intel macOS is not promised. Compilation alone is not support.
 
 Per promised OS test: install/upgrade/uninstall/PATH/signature; spaces/Unicode/
 long paths/symlinks/reparse/case collisions; no-replace rename and cross-volume
@@ -316,10 +310,11 @@ read-only/permission denied/locked file/disk full; ctrl-c and process death duri
 scan/apply/undo; restart/reconcile; timestamp precision; lock contention and
 read-only status; missing/present ffmpeg and HEIF dependency diagnosis.
 
-CI/release: Linux x64+arm64 format/clippy/test/functional/package; macOS arm64
-runtime/package (Intel only if promised); Windows x64 functional workflow and
-signed artifact. Test semantic feature separately from default CLI and don't
-claim ONNX platforms without runtime artifacts. Document minimum OS, architecture,
+CI/release: Linux x64+arm64 format/clippy/test/functional; macOS arm64
+runtime/package; Windows x64 functional workflow and signed artifact; prebuilt
+archives for Linux x86_64, macOS arm64, Windows x86_64, Linux arm64 source
+build. Test semantic feature separately from default CLI and don't claim ONNX
+platforms without runtime artifacts. Document minimum OS, architecture,
 libc/runtime and tools. Publish checksums, signing/provenance, SBOM, release notes
 and rollback/update path.
 
@@ -388,13 +383,10 @@ separate feature with a specified non-destructive contract before implementation
 
 ## 12. Phases and Exit Gates
 
-### A — CLI product boundary
+### A — CLI product boundary (resolved 2026-12-26)
 
-**Largely complete in `036619a`:** isolate CLI/core workspace, remove GPUI and
-web/Android plans, align README, retain bento separately. Remaining: audit
-current docs and establish tested MSRV/support details.
-**Gate:** clean CLI build/test needs no frontend native dependencies; docs and
-artifacts match CLI-only direction and proven targets.
+Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the CLI product; baseline and MSRV Rust 1.89 verified; support matrix documented and CI aligned (Linux x86_64/arm64, macOS arm64, Windows x86_64; semantic tests on Linux/Windows).
+**Gate met:** clean CLI build/test needs no model runtime dependencies; docs and artifacts match CLI-only direction and proven targets.
 
 ### B — Agent contract and safe policy
 
@@ -452,14 +444,13 @@ whether it means recall, review precision or automatic-action precision.
 5. Version evaluation data and add private-data-safe real-media/hard-negative
    evaluation plan with confidence intervals.
 6. Complete 1M benchmark and valid photo/video runs.
-7. Verify release packages on Linux, macOS, and Windows. Add macOS arm64 runtime
-   coverage or document `macos-latest` architecture; decide Intel macOS promise
-   from runtime evidence.
+7. Verify prebuilt release archives at runtime on Linux x86_64, macOS arm64, and
+   Windows x86_64; decide whether to package Linux arm64.
 8. Add tested agent examples, completion/man pages and support-bundle disclosure.
 
 ## 15. Explicitly Out of Scope
 
-- New GPUI features, Android/Compose app, web dashboard or TUI.
+- Non-CLI interfaces.
 - Cloud APIs, remote LLM, accounts, telemetry or automatic upload.
 - Permanent automatic deletion.
 - Treating embedding/perceptual/name/date similarity as proof of identity.

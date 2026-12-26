@@ -59,6 +59,6 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 
 ## Cross-platform
 
-- Linux, macOS, Windows CLI builds in CI.
+- Supported CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64; MSRV Rust 1.89.
+- CI: Linux x86_64/arm64, macOS arm64, Windows x86_64; MSRV job; optional semantic tests on Linux and Windows.
 - Platform trash via `trash` crate: freedesktop on Linux, Finder on macOS, Recycle Bin on Windows.
-- No GUI or Android port in this repository. The bento grid experiment moved to a separate project.
