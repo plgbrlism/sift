@@ -448,6 +448,23 @@ impl Engine {
         crate::review::save_review_decisions(&decisions, groups, &plan)
     }
 
+    pub fn undo_with_options(
+        &mut self,
+        op_id: Option<&str>,
+        dry_run: bool,
+        progress: &Progress,
+    ) -> Result<UndoReport> {
+        progress.check_cancel()?;
+        undo::undo_options(
+            &mut self.catalog,
+            &self.config.out_dir,
+            &self.config.data_dir,
+            op_id,
+            dry_run,
+            progress,
+        )
+    }
+
     pub fn undo_operation(&mut self, op_id: &str, progress: &Progress) -> Result<UndoReport> {
         progress.check_cancel()?;
         undo::undo_operation(

@@ -367,6 +367,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (undo)
 _arguments "${_arguments_options[@]}" : \
+'--op=[only undo journal entries for this operation id (list ids with \`sift audit --format csv\`)]:OP:_default' \
 '--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
 '--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
@@ -374,6 +375,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--dry-run[preview without changing files or journal]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -506,7 +508,7 @@ _sift_commands() {
 'run:one-command workflow\: scan, dedup plan, month date sort (dry-run unless --apply)' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
-'undo:remove files created by sift (journaled quarantine/dates/organize/cluster copies)' \
+'undo:undo journaled moves/removals; all history by default, or one op_id' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'sift commands' commands "$@"
@@ -592,7 +594,7 @@ _sift__subcmd__help_commands() {
 'run:one-command workflow\: scan, dedup plan, month date sort (dry-run unless --apply)' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
-'undo:remove files created by sift (journaled quarantine/dates/organize/cluster copies)' \
+'undo:undo journaled moves/removals; all history by default, or one op_id' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'sift help commands' commands "$@"

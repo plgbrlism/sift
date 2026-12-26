@@ -165,8 +165,15 @@ pub enum Command {
         #[arg(long)]
         apply: bool,
     },
-    /// remove files created by sift (journaled quarantine/dates/organize/cluster copies)
-    Undo,
+    /// undo journaled moves/removals; all history by default, or one op_id
+    Undo {
+        /// only undo journal entries for this operation id (list ids with `sift audit --format csv`)
+        #[arg(long)]
+        op: Option<String>,
+        /// preview without changing files or journal
+        #[arg(long)]
+        dry_run: bool,
+    },
     #[cfg(feature = "semantic")]
     /// experimental: build HNSW index and mutual-neighbor visual clusters
     Cluster {

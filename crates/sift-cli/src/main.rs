@@ -79,7 +79,7 @@ impl Cli {
             Command::Classify { .. } => "classify",
             #[cfg(feature = "semantic")]
             Command::Organize { .. } => "organize",
-            Command::Undo => "undo",
+            Command::Undo { .. } => "undo",
             #[cfg(feature = "semantic")]
             Command::Cluster { .. } => "cluster",
             #[cfg(feature = "semantic")]
@@ -868,10 +868,10 @@ fn run(cli: Cli) -> Result<i32> {
                 );
             })?;
         }
-        Command::Undo => {
+        Command::Undo { op, dry_run } => {
             let progress =
                 Progress::new_with_cancel("undo", &data_dir, progress_mode, cancel.clone());
-            let report = engine.undo(&progress)?;
+            let report = engine.undo_with_options(op.as_deref(), dry_run, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
             if !errors.is_empty() {
@@ -879,14 +879,25 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "removed {} sift-created files, restored {} files, {} skipped, {} errors in {} ms",
-                    r.removed,
-                    r.restored,
-                    r.skipped,
-                    r.errors.len(),
-                    r.elapsed_ms
-                );
+                if r.applied {
+                    println!(
+                        "removed {} sift-created files, restored {} files, {} skipped, {} errors in {} ms",
+                        r.removed,
+                        r.restored,
+                        r.skipped,
+                        r.errors.len(),
+                        r.elapsed_ms
+                    );
+                } else {
+                    println!(
+                        "dry-run: would remove {} sift-created files, would restore {} files, {} skipped, {} errors in {} ms [pass without --dry-run to apply]",
+                        r.planned_remove,
+                        r.planned_restore,
+                        r.skipped,
+                        r.errors.len(),
+                        r.elapsed_ms
+                    );
+                }
             })?;
         }
         #[cfg(feature = "semantic")]

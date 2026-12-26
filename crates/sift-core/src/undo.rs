@@ -19,8 +19,11 @@ pub type UndoError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct UndoReport {
+    pub applied: bool,
     pub removed: usize,
     pub restored: usize,
+    pub planned_remove: usize,
+    pub planned_restore: usize,
     pub skipped: usize,
     pub errors: Vec<UndoError>,
     pub elapsed_ms: u128,
@@ -46,6 +49,7 @@ fn undo_move_entries(
     state: &Path,
     entries: &[JournalEntry],
     progress: &Progress,
+    dry_run: bool,
     report: &mut UndoReport,
 ) -> Result<()> {
     for chunk in entries.chunks(UNDO_BATCH) {
@@ -107,6 +111,35 @@ fn undo_move_entries(
             });
         }
         if cands.is_empty() {
+            continue;
+        }
+        if dry_run {
+            for cand in &cands {
+                if !cand.entry.hash.is_empty() {
+                    match hash_file(&cand.dst) {
+                        Ok(h) if h == cand.entry.hash => {}
+                        Ok(_) => {
+                            report.errors.push(UndoError::new(
+                                ErrorCode::SourceChanged,
+                                "modified",
+                                cand.entry.dst.clone(),
+                                "file content differs from journaled hash; refusing to move back",
+                            ));
+                            continue;
+                        }
+                        Err(e) => {
+                            report.errors.push(UndoError::new(
+                                error_code(&e),
+                                "hash",
+                                cand.entry.dst.clone(),
+                                format!("{e:#}"),
+                            ));
+                            continue;
+                        }
+                    }
+                }
+                report.planned_restore += 1;
+            }
             continue;
         }
         let dsts: Vec<String> = cands.iter().map(|c| c.entry.dst.clone()).collect();
@@ -231,7 +264,7 @@ pub fn undo(
     state: &Path,
     progress: &Progress,
 ) -> Result<UndoReport> {
-    undo_filtered(cat, out, state, None, progress)
+    undo_filtered(cat, out, state, None, false, progress)
 }
 
 pub fn undo_operation(
@@ -241,7 +274,18 @@ pub fn undo_operation(
     op_id: &str,
     progress: &Progress,
 ) -> Result<UndoReport> {
-    undo_filtered(cat, out, state, Some(op_id), progress)
+    undo_filtered(cat, out, state, Some(op_id), false, progress)
+}
+
+pub fn undo_options(
+    cat: &mut Catalog,
+    out: &Path,
+    state: &Path,
+    op_id: Option<&str>,
+    dry_run: bool,
+    progress: &Progress,
+) -> Result<UndoReport> {
+    undo_filtered(cat, out, state, op_id, dry_run, progress)
 }
 
 fn undo_filtered(
@@ -249,6 +293,7 @@ fn undo_filtered(
     out: &Path,
     state: &Path,
     only_op: Option<&str>,
+    dry_run: bool,
     progress: &Progress,
 ) -> Result<UndoReport> {
     let start = Instant::now();
@@ -259,14 +304,27 @@ fn undo_filtered(
         .into_iter()
         .filter(|e| only_op.is_none_or(|op_id| e.op_id == op_id))
         .collect();
+    if let Some(op) = only_op
+        && entries.is_empty()
+    {
+        return Err(crate::error::coded(
+            ErrorCode::NotFound,
+            format!(
+                "no journal entries for operation id {op:?}; list operation ids with `sift audit --format csv`"
+            ),
+        ));
+    }
     let total: u64 = entries
         .iter()
         .filter(|e| is_sift_created(&e.op) || is_clean(&e.op) || e.op.starts_with("move:"))
         .count() as u64;
     progress.set_phase("undo", total, "entries");
     let mut report = UndoReport {
+        applied: !dry_run,
         removed: 0,
         restored: 0,
+        planned_remove: 0,
+        planned_restore: 0,
         skipped: 0,
         errors: Vec::new(),
         elapsed_ms: 0,
@@ -276,7 +334,15 @@ fn undo_filtered(
         .filter(|e| e.op.starts_with("move:"))
         .cloned()
         .collect();
-    undo_move_entries(cat, &out_canon, state, &move_entries, progress, &mut report)?;
+    undo_move_entries(
+        cat,
+        &out_canon,
+        state,
+        &move_entries,
+        progress,
+        dry_run,
+        &mut report,
+    )?;
     for entry in entries {
         progress.check_cancel()?;
         if entry.op.starts_with("move:") {
@@ -293,7 +359,9 @@ fn undo_filtered(
                 match hash_file(&original) {
                     Ok(h) if h == entry.hash => {
                         report.skipped += 1;
-                        cat.set_journal_status(entry.id, "restored")?;
+                        if !dry_run {
+                            cat.set_journal_status(entry.id, "restored")?;
+                        }
                     }
                     _ => report.errors.push(UndoError::new(
                         ErrorCode::Conflict,
@@ -328,6 +396,10 @@ fn undo_filtered(
                     ));
                     continue;
                 }
+            }
+            if dry_run {
+                report.planned_restore += 1;
+                continue;
             }
             let (jid, op_id) = match journal_start(cat, "undo", &entry.dst, &entry.src, &entry.hash)
             {
@@ -503,6 +575,10 @@ fn undo_filtered(
                 }
             }
         }
+        if dry_run {
+            report.planned_remove += 1;
+            continue;
+        }
         let (jid, op_id) = match journal_start(cat, "undo", "", &entry.dst, &entry.hash) {
             Ok(v) => v,
             Err(e) => {
@@ -663,5 +739,41 @@ mod tests {
         assert!(Path::new(&dst).exists(), "staged duplicate must remain");
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn undo_dry_run_previews_sift_created_removal_without_deleting() {
+        let dir = tmpdir("dryrun-remove");
+        let out = dir.join("out");
+        let state = dir.join("state");
+        let dst = out.join("Dates").join("2024-01").join("a.jpg");
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::write(&dst, b"created-by-sift").unwrap();
+        let mut cat = Catalog::open(&state.join("catalog.sqlite")).unwrap();
+        let hash = crate::scan::hash_file(&dst).unwrap();
+        cat.insert_journal(
+            "op-del",
+            "dates:2024-01",
+            &root_path(&dir).to_string_lossy(),
+            &dst.to_string_lossy(),
+            &hash,
+            "ok",
+        )
+        .unwrap();
+        let pg = crate::progress::Progress::noop();
+        let dry = undo_options(&mut cat, &out, &state, None, true, &pg).unwrap();
+        assert!(!dry.applied);
+        assert_eq!(dry.planned_remove, 1);
+        assert_eq!(dry.removed, 0);
+        assert!(dst.exists());
+        let act = undo_options(&mut cat, &out, &state, None, false, &pg).unwrap();
+        assert!(act.applied);
+        assert_eq!(act.removed, 1);
+        assert!(!dst.exists());
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn root_path(dir: &Path) -> PathBuf {
+        dir.join("root")
     }
 }

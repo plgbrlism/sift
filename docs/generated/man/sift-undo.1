@@ -2,12 +2,18 @@
 .el .ds Aq '
 .TH undo 1  "undo " 
 .SH NAME
-undo \- remove files created by sift (journaled quarantine/dates/organize/cluster copies)
+undo \- undo journaled moves/removals; all history by default, or one op_id
 .SH SYNOPSIS
-\fBundo\fR [\fB\-h\fR|\fB\-\-help\fR] 
+\fBundo\fR [\fB\-\-op\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-remove files created by sift (journaled quarantine/dates/organize/cluster copies)
+undo journaled moves/removals; all history by default, or one op_id
 .SH OPTIONS
+.TP
+\fB\-\-op\fR \fI<OP>\fR
+only undo journal entries for this operation id (list ids with `sift audit \-\-format csv`)
+.TP
+\fB\-\-dry\-run\fR
+preview without changing files or journal
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

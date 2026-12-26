@@ -1316,3 +1316,95 @@ fn dedup_apply_is_dry_run_without_apply_flag() {
     assert!(!b.exists());
     assert_eq!(files(&s.out.join("Duplicates/Staged")).len(), 1);
 }
+
+#[test]
+fn undo_op_targets_one_operation_and_dry_run_previews() {
+    let s = Sandbox::new("undo-op");
+    let f1 = write_dated(&s.root, "IMG_20240101_011233.jpg", b"first");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    let f2 = write_dated(&s.root, "IMG_20240202_101010.jpg", b"second");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    assert!(!f1.exists() && !f2.exists());
+
+    let journal_path = s.data.join("manifests/journal.jsonl");
+    let before = fs::read_to_string(&journal_path).unwrap();
+    let op_ids: Vec<String> = before
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| {
+            v["op"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("move:dates:"))
+                && v["status"] == "ok"
+        })
+        .filter_map(|v| v["op_id"].as_str().map(str::to_string))
+        .collect();
+    let mut unique = op_ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 2, "expected two date-sort op ids: {unique:?}");
+    let op1 = unique[0].clone();
+    let op2 = unique[1].clone();
+
+    let dry = s.run(&["undo", "--op", &op1, "--dry-run", "--json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(env["data"]["applied"], false);
+    assert_eq!(env["data"]["planned_restore"], 1);
+    assert_eq!(env["data"]["restored"], 0);
+    assert!(!f1.exists() && !f2.exists(), "dry-run must not move files");
+    assert_eq!(fs::read_to_string(&journal_path).unwrap(), before);
+
+    let one = s.run(&["undo", "--op", &op1, "--json"]);
+    assert_eq!(
+        one.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&one.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&one.stdout).unwrap();
+    assert_eq!(env["data"]["applied"], true);
+    assert_eq!(env["data"]["restored"], 1);
+    assert!(f1.exists(), "selected operation is restored");
+    assert!(!f2.exists(), "other operation untouched");
+
+    let bad = s.run(&["undo", "--op", "missing-op", "--json"]);
+    assert!(!bad.status.success());
+    let env: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(env["errors"][0]["code"], "not_found");
+    assert!(
+        env["errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("sift audit")
+    );
+
+    let dry_all = s.run(&["undo", "--dry-run", "--json"]);
+    assert_eq!(
+        dry_all.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry_all.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry_all.stdout).unwrap();
+    assert_eq!(env["data"]["applied"], false);
+    assert_eq!(
+        env["data"]["planned_restore"], 1,
+        "only op2 remains undoable"
+    );
+    let all = s.run(&["undo", "--op", &op2, "--json"]);
+    assert_eq!(
+        all.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&all.stderr)
+    );
+    assert!(f1.exists() && f2.exists());
+}

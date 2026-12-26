@@ -32,7 +32,7 @@ sift review list [--plan FILE]
 sift review keep <GROUP_ID...> [--plan FILE]
 sift review remove <GROUP_ID...> [--plan FILE]
 sift clean [--plan FILE] [--apply]
-sift undo
+sift undo [--op ID] [--dry-run]
 sift audit [--format html|csv] [--file FILE]
 sift doctor [--model ID]
 sift eval --set DIR
@@ -106,6 +106,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - `--out` may sit inside a scan root; scan excludes the output tree.
 - One writer at a time via `<data-dir>/.sift.lock`; `status` is read-only.
 - Startup reconcile settles crash-left intents and repairs `journal.jsonl`.
+- `undo` defaults to reverting all undoable journal history. `--op <ID>` limits to one operation id; `--dry-run` previews planned restores/removals and writes nothing. Operation ids appear in the `op_id` column of `sift audit --format csv` (and `journal.jsonl`). Unknown ids fail with `not_found` and the audit hint. `undo` report includes `applied`, `planned_restore`, `planned_remove`, `restored`, `removed`, `skipped`, `errors`, `elapsed_ms`.
 - `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v4) with `plan_digest` and per-copy `states`. Stale decisions, changed plan digests, changed kinds/keepers/copies, invalid state paths, and old decision schema versions (v3 and earlier) fail validation with clear regeneration guidance; rerun `sift review` after replanning.
 - `dedup apply` and `clean` are dry-run unless `--apply`. They validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans. `dedup.apply.json` includes `applied`.
 - JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.

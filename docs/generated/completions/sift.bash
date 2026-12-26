@@ -1246,12 +1246,16 @@ _sift() {
             return 0
             ;;
         sift__subcmd__undo)
-            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --op --dry-run --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                --op)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --out)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0

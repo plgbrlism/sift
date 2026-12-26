@@ -47,7 +47,7 @@ complete -c sift -n "__fish_sift_needs_command" -f -a "audit" -d 'export audit r
 complete -c sift -n "__fish_sift_needs_command" -f -a "run" -d 'one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)'
 complete -c sift -n "__fish_sift_needs_command" -f -a "clean" -d 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)'
 complete -c sift -n "__fish_sift_needs_command" -f -a "eval" -d 'measure dedup false-positive and miss rates against a labeled set'
-complete -c sift -n "__fish_sift_needs_command" -f -a "undo" -d 'remove files created by sift (journaled quarantine/dates/organize/cluster copies)'
+complete -c sift -n "__fish_sift_needs_command" -f -a "undo" -d 'undo journaled moves/removals; all history by default, or one op_id'
 complete -c sift -n "__fish_sift_needs_command" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c sift -n "__fish_sift_using_subcommand scan" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand scan" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F
@@ -261,6 +261,7 @@ never\t''"
 complete -c sift -n "__fish_sift_using_subcommand eval" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand eval" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand eval" -s h -l help -d 'Print help'
+complete -c sift -n "__fish_sift_using_subcommand undo" -l op -d 'only undo journal entries for this operation id (list ids with `sift audit --format csv`)' -r
 complete -c sift -n "__fish_sift_using_subcommand undo" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand undo" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand undo" -l cache-dir -d 'cache directory for frames and indices (default: platform cache dir)' -r -F
@@ -270,6 +271,7 @@ complete -c sift -n "__fish_sift_using_subcommand undo" -l model-dir -d 'local m
 complete -c sift -n "__fish_sift_using_subcommand undo" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand undo" -l dry-run -d 'preview without changing files or journal'
 complete -c sift -n "__fish_sift_using_subcommand undo" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand undo" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand undo" -s h -l help -d 'Print help'
@@ -283,7 +285,7 @@ complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subc
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "run" -d 'one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)'
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "clean" -d 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)'
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "eval" -d 'measure dedup false-positive and miss rates against a labeled set'
-complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "undo" -d 'remove files created by sift (journaled quarantine/dates/organize/cluster copies)'
+complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "undo" -d 'undo journaled moves/removals; all history by default, or one op_id'
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from dedup" -f -a "plan" -d 'compute duplicate groups and write a json plan; no files change'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from dedup" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply'

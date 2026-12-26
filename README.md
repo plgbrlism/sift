@@ -67,6 +67,8 @@ sift dates --granularity month --apply
 
 # undo journaled actions
 sift undo
+sift undo --dry-run
+sift undo --op <OP_ID>
 ```
 
 Use `--out` for media output, `--data-dir` for catalog/journal/reports, and `--cache-dir` for frames/indexes/models.
@@ -116,6 +118,8 @@ sift review keep <GROUP_ID...> [--plan FILE]
 sift review remove <GROUP_ID...> [--plan FILE]
 sift clean [--plan FILE] [--apply]
 sift undo
+sift undo --dry-run
+sift undo --op <OP_ID>
 sift audit [--format csv|html] [--file FILE]
 sift doctor [--model ID]
 sift eval --set <DIR>
@@ -162,7 +166,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 - Dedup plans carry schema/policy/algorithm versions, roots, thresholds, file hashes, and a BLAKE3 digest. `dedup apply` and `clean` are dry-run unless `--apply`; they refuse edited or stale plans; rerun `sift dedup plan`.
 - Review decisions are schema v4 with per-copy `keep`/`remove`/`undecided` states bound to the plan digest; replanning requires new review decisions.
 - `clean --apply` moves verified duplicates to OS trash only.
-- Undo restores only unchanged journaled files.
+- Undo restores only unchanged journaled files. Plain `undo` reverts all journaled history; `undo --dry-run` previews planned restores/removals without changes; `undo --op <ID>` limits undo to one operation. Find operation ids in the `op_id` column of `sift audit --format csv` or `manifests/journal.jsonl`.
 - Rescan prunes deleted files from the catalog only inside fully scanned roots; offline roots, unreadable folders, and cancelled scans never prune. Journal history is kept.
 - `sift doctor` writes a bounded redacted support bundle under `<data-dir>/doctor/` (no media, credentials, env values, or private taxonomy examples); review before sharing.
 

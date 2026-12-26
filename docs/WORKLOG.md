@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-26 — Targeted undo and dry-run preview
+
+- Added `sift undo --op <id>` and `--dry-run`; plain `undo` still reverts all undoable journal history.
+- `UndoReport` adds `applied`, `planned_remove`, `planned_restore`; dry-run performs eligibility/hash checks, reports planned actions, and leaves files, journal, and catalog untouched. Unknown `--op` fails `not_found` with an audit hint.
+- Documented finding operation ids via `sift audit --format csv`/`journal.jsonl`; regenerated completions/man pages; updated undo schema.
+- Tests: targeted undo/dry-run preview/unknown id via CLI; dry-run preview of sift-created removal via core.
+
+
 ## 2026-12-26 — Dedup apply dry-run by default
 
 - `sift dedup apply` is now dry-run unless `--apply`; dry-run reports `applied: false`, `placed: 0`, planned items, and writes the manifest without moving media.

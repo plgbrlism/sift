@@ -97,9 +97,23 @@
         "restored",
         "skipped",
         "errors",
-        "elapsed_ms"
+        "elapsed_ms",
+        "applied",
+        "planned_remove",
+        "planned_restore"
       ],
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "planned_remove": {
+          "type": "integer"
+        },
+        "planned_restore": {
+          "type": "integer"
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

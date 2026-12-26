@@ -44,7 +44,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)')
             [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
             [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
-            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'remove files created by sift (journaled quarantine/dates/organize/cluster copies)')
+            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -315,6 +315,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;undo' {
+            [CompletionResult]::new('--op', '--op', [CompletionResultType]::ParameterName, 'only undo journal entries for this operation id (list ids with `sift audit --format csv`)')
             [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
             [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
@@ -322,6 +323,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
             [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
             [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
+            [CompletionResult]::new('--dry-run', '--dry-run', [CompletionResultType]::ParameterName, 'preview without changing files or journal')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
             [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
@@ -339,7 +341,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)')
             [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
             [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
-            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'remove files created by sift (journaled quarantine/dates/organize/cluster copies)')
+            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
