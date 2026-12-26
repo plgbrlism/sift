@@ -26,6 +26,8 @@ Semantic tagging is opt-in:
 cargo build --release --features semantic
 ```
 
+Install with `./install.sh [--prefix DIR] [--features FEATURES]`; pass `--features semantic` to install the semantic build.
+
 ## Completions and man pages
 
 Generated from the clap CLI definition:

@@ -78,7 +78,7 @@ docs/generated/man/sift.1
 docs/generated/man/sift-<command>.1
 ```
 
-Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs this on Linux. Release archives contain `completions/` and `man/`; `install.sh` installs them under `<prefix>/share/`. Completions are generated for the default CLI build; semantic commands exist only with `--features semantic`.
+Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs this on Linux. Release archives contain `completions/` and `man/`; `install.sh` installs them under `<prefix>/share/`. `install.sh --features semantic` forwards Cargo features and rejects unknown arguments. Completions are generated for the default CLI build; semantic commands exist only with `--features semantic`.
 
 ## Tested examples
 

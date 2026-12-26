@@ -4,13 +4,16 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-usage: install.sh [--prefix DIR]
-  --prefix DIR   install root (default: /usr/local)
+usage: install.sh [--prefix DIR] [--features FEATURES]
+  --prefix DIR         install root (default: /usr/local)
+  --features FEATURES  Cargo features passed to `cargo build --release`
+                       (e.g. semantic)
   PREFIX=DIR also accepted
 EOF
 }
 
 prefix="${PREFIX:-}"
+features=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --prefix)
@@ -22,13 +25,23 @@ while [ "$#" -gt 0 ]; do
             prefix="${1#*=}"
             shift
             ;;
+        --features)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            features="$2"
+            shift 2
+            ;;
+        --features=*)
+            features="${1#*=}"
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
             ;;
         *)
-            prefix="$1"
-            shift
+            echo "error: unknown argument: $1" >&2
+            usage >&2
+            exit 2
             ;;
     esac
 done
@@ -42,15 +55,20 @@ if [ -z "$prefix" ]; then
     prefix="/usr/local"
 fi
 
+build_args=(build --release)
+if [ -n "$features" ]; then
+    build_args+=(--features "$features")
+fi
+
 if [ "$(id -u)" = 0 ]; then
     if [ -n "${SUDO_USER:-}" ]; then
         # cargo/rustup live in the invoking user's home, not root's
-        sudo -H -u "$SUDO_USER" cargo build --release
+        sudo -H -u "$SUDO_USER" cargo "${build_args[@]}"
     else
-        cargo build --release
+        cargo "${build_args[@]}"
     fi
 else
-    cargo build --release
+    cargo "${build_args[@]}"
 fi
 
 bin_dir="$prefix/bin"
