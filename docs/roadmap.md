@@ -1,577 +1,468 @@
-# Sift Cross-Platform Roadmap
+# Sift CLI-First Roadmap
 
-Status: 2026-12-25
+Status: 2026-12-26. This is the product roadmap for a local-first, accurate,
+fast, cross-platform command-line tool. GUI and Android application development
+are out of scope. The latest main commit removed GPUI from this repository; the
+bento grid continues separately as `bento-layout`.
 
 ## 1. Executive Assessment
 
-Sift is ready for a production-hardening pass of the GPUI Linux desktop and for
-architectural Android implementation. It is not yet ready to call macOS, Windows,
-or Android a supported platform.
-
-| Area | Readiness | Evidence |
-|---|---:|---|
-| Rust core engine | Ready for GUI/FFI integration | `crates/sift-core/src/service.rs` exposes `Engine`, typed progress/cancellation, typed errors, history, and mutating operations |
-| File safety | Mature, needs real-device/pilot validation | no-overwrite move, source hash revalidation, journal/undo/recovery, SQLite transactions, 11k undo batching |
-| CLI | Product-capable | thin CLI over `Engine`, JSON reports, dry-run/apply, doctor/audit/status |
-| Linux GPUI desktop | MVP / Linux pilot | `crates/sift-gpui`, GPUI/GPUI Kit and Material 2 MVP; worker thread, model/reducer tests, 10k library limit |
-| macOS GPUI desktop | Compile stub only | `sift-gpui` is excluded on non-Linux; core CI compile is required but runtime support is unproven |
-| Windows GPUI desktop | Compile stub only | `sift-gpui` is excluded on non-Linux; no native desktop launch, packaging, or sign-off |
-| Android / Kotlin / Compose | Not started in source | no Android Gradle module, Kotlin source set, Compose UI, JNI/UniFFI bridge, or Android instrumentation |
-| Android storage | Architectural design only | no `MediaStore`, `ContentResolver`, SAF, or platform-media backend implementation |
-| Release/distribution | Partial | CLI CI matrix and packages exist; desktop installers/signing/updaters and Android APK/AAB pipeline do not |
-
-## 2. Architecture Decisions That Must Remain Fixed
-
-These rules are not optional UI preferences:
-
-- **Shared kernel:** keep `sift-core` responsible for scanning, plans, catalog,
-  journaling, reconciliation, undo, typed errors, and progress/cancellation.
-- **Platform adapter:** storage, permissions, thumbnailing, trash/restore, and
-  MediaStore/SAF identity belong behind a platform interface.
-- **Desktop adapter:** GPUI should call `sift_core::service::Engine` only; it
-  should not read/write catalog or journal internals directly.
-- **Android adapter:** no Android UI should call POSIX-path assumptions directly.
-  The Rust catalog must use stable platform identities plus current locations.
-- **Dry-run first:** every mutating operation requires an explicit apply action.
-- **No overwrite:** conflict, source-changed, source-missing, and permission
-  states must remain typed and visible.
-- **Journaling:** every mutation intent is committed before mutation; recovery
-  adopts or rolls back interrupted work.
-- **Hash verification:** source and destination content are revalidated around
-  moves and restores.
-- **Offline and local:** no cloud, account, analytics, or remote file transfer in
-  the normal product path.
-- **Semantic is opt-in:** Android v1 and desktop default builds must not require
-  ONNX, model download, or the `semantic` Cargo feature.
-
-## 3. Required Core Improvements
-
-### P0: turn the service API into a true platform boundary
-
-Create or refine these keywords in `sift-core`:
-
-- `MediaBackend`, `MediaHandle`, `MediaIdentity`, `MediaLocation`
-- `InventoryItem`, `ThumbnailRequest`, `MediaReadHandle`
-- `place(move/copy/hardlink)`, `trash`, `restore`, `verify`, `fsync`
-- `MediaErrorCode`, `PermissionErrorCode`, `StorageVolume`
-- `CapabilityFlags`: local_fs, content_uri, saf_tree, move_request,
-  write_request, trash_request, thumbnail
-
-Required changes:
-
-1. Separate pure catalog/planning logic from direct `std::fs::` mutation.
-2. Add a trait or backend dispatch so Android can inventory and mutate through
-   Kotlin/MediaStore/SAF while desktop uses `LocalFs`.
-3. Replace POSIX-path-only assumptions in public model types with:
-   `platform_id`, `uri`, `display_name`, `relative_path`, `volume_id`,
-   `mime_type`, `captured_at`, `size`, `hash`.
-4. Keep stable content identity by hash and stable platform identity by URI/id;
-   do not assume one row means one POSIX path forever.
-5. Make cancellation cancelable across Rust, GPUI channels, UniFFI callbacks,
-   JNI future handles, and Android `CoroutineScope`/WorkManager.
-6. Expand `ErrorCode.classify()` into structured Rust errors instead of matching
-   English text in a UI. Keep all UI-facing codes stable:
-   `invalid_input`, `not_found`, `conflict`, `source_changed`,
-   `source_missing`, `disk_full`, `permission`, `catalog_busy`,
-   `cancelled`, `io`, `internal`.
-7. Add operation IDs to every UI result and include those IDs in history,
-   manifests, logs, and support bundles.
-8. Add plan schema versions and backend/schema migration tests.
-9. Add retained in-progress operation metadata so UI restart can offer resume,
-   recover, or confirm-without-guessing.
-
-### P0: crash and storage safety
-
-Add platform-neutral tests for:
-
-- interrupted move/copy/hardlink;
-- crash after journal intent, before status, after status;
-- destination appears during apply;
-- source edited between plan and apply;
-- source removed during apply;
-- source and destination on different volumes;
-- disk-full and quota-full;
-- permissions revoked mid-operation;
-- app foreground/background process death;
-- stale plan and stale catalog identity;
-- catalog lock loss or database busy;
-- journal JSONL repair mismatched with SQLite;
-- undo after destination edit or recreation.
-
-Exit gate: all safety failures are represented in typed reports, no overwrite,
-no silent success, no permanent deletion outside an explicit OS trash request,
-and no operation loses a source silently.
-
-### P1: benchmarks and correctness
-
-Automate the existing 1M-file target and publish machine-readable:
-
-- throughput: scan, exact hash, dHash, date plan, dedup plan, apply, undo;
-- peak RSS and heap/allocation behavior;
-- catalog size and WAL growth;
-- 1k/10k/100k/1M row tests;
-- Android emulator and physical-device equivalents;
-- real-photo precision/recall data, not only synthetic fixtures;
-- exFAT/FAT32/SD-card/SAF/MediaStore behavior.
-
-Keep the existing `docs/10-benchmarks.md` and
-`docs/benchmarks-results.json` current. Do not report a benchmark as a release gate
-unless environment, OS, filesystem, Rust target, and hardware are recorded.
-
-## 4. GPUI Desktop Roadmap
-
-### P0: Linux Wayland MVP to pilot-ready
-
-Target: Linux Wayland, Rust 1.101+, GPUI 0.3.0/GPUI Kit 1.1.0.
-
-Complete:
-
-- real-folder smoke test on at least 10k photos and 1k videos;
-- onboarding for root, out, data, and cache directories;
-- stable folder picker and validation;
-- path redaction or copy controls for support bundles;
-- complete confirmation copy showing operation and impact counts;
-- one in-flight operation only; disable conflicting navigation/actions;
-- cancel at all phases, not only before worker dispatch;
-- display partial success with per-item typed errors;
-- background worker shutdown on window close;
-- startup recovery and stale lock error visible and actionable;
-- refresh overview/history after every mutating operation;
-- persist user settings;
-- keyboard navigation and focus order;
-- high-DPI scaling and window resize;
-- accessible labels, contrast, screen-reader text where GPUI supports it;
-- thumbnail cache limits measured by peak RSS;
-- HEIC/HEIF/AVIF decode failure states.
-
-Acceptance gate:
-
-1. fresh install;
-2. scan;
-3. date dry-run;
-4. date apply;
-5. duplicate dry-run;
-6. duplicate apply;
-7. review;
-8. undo;
-9. restart during/after recovery;
-10. cancel;
-
-No data loss or unconfirmed mutation in a pilot workbook of real media.
-
-### P1: macOS and Windows
-
-Before enabling the GPUI crate, prove:
-
-- real build and launch;
-- native file picker;
-- OS theme/font behavior;
-- trash and restore;
-- no-replace rename and copy fallback;
-- external volume behavior;
-- app lifecycle and app data locations;
-- code signing;
-- installer/uninstaller;
-- high-DPI behavior;
-- GPU/Wayland/X11 fallback policy.
-
-Deliver OS-specific jobs in CI:
-
-- macOS arm64 runtime smoke and unsigned package;
-- Windows x86-64 runtime smoke and signed package;
-- Linux x86-64 and arm64 runtime smoke.
-
-Do not use the existing non-Linux stub as evidence of platform readiness.
-
-### P1: desktop packaging and update
-
-Create release artifacts:
-
-- Linux AppImage and `.deb` or Flatpak;
-- macOS `.dmg` plus signed/notarized `.app`;
-- Windows MSIX or signed installer;
-- SHA-256 checksums;
-- release notes;
-- uninstaller;
-- crash/support export;
-- app settings migration;
-- update channel strategy with signature verification.
-
-Existing `scripts/package.sh` and `scripts/release.sh` cover CLI release work,
-not desktop distribution and need desktop-specific variants.
-
-## 5. Android / Kotlin / Compose Roadmap
-
-### P0: storage spike
-
-Create an Android module that proves all APIs before UI implementation.
-
-Minimum SDK decision:
-
-- recommended: API 29/Android 10 as baseline;
-- API 30+ for scoped storage semantics;
-- API 33+ for granular photo/video read permissions;
-- API 34/35 for device behavior and request policies.
-
-Storage spike keywords:
-
-- `MediaStore.Images.Media`, `MediaStore.Video.Media`
-- `_ID`, `_DATA` where available only for diagnostics, `DATE_TAKEN`,
-  `DATE_ADDED`, `SIZE`, `MIME_TYPE`, `RELATIVE_PATH`, `VOLUME_NAME`
-- `ContentResolver.openTypedAsset`
-- `ContentUris.withAppendedId`
-- `MediaColumns.GENERATE_MIPMAPS` and thumbnail APIs
-- `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`
-- `READ_MEDIA_VISUAL_USER_SELECTED`
-- `ACTION_OPEN_DOCUMENT_TREE`
-- `DocumentFile`
-- `createWriteRequest`, `createTrashRequest`
-- `IS_PENDING`, `IS_TRASHED`
-- app-private cache and no-manage-media policy
-
-Exit gate:
-
-1. enumerate 1k+ files;
-2. hash via `ContentResolver` stream;
-3. obtain platform thumbnails and dHash input;
-4. move within an owned location;
-5. trash and restore one file;
-6. deny, grant, partially grant, and revoke permissions;
-7. survive API 29/30/33/34/35 emulator flows;
-8. cancel and interrupt WorkManager.
-
-### P0: Rust/Android bridge
-
-Choose one bridge and document it:
-
-- Preferred: UniFFI generated Kotlin bindings for typed records, callbacks,
-  error enums, and cancellation.
-- Fallback: JNI only for a deliberately small ABI.
-
-Create these crates/modules:
-
-- `crates/sift-android` or `crates/sift-ffi`
-- Android target configuration for `aarch64-linux-android`
-- optional emulator ABI `x86_64-linux-android`
-- Android NDK/CMake/Clang toolchain
-- bundled SQLite build for Android
-- dependency feature matrix with `semantic = false`
-
-Bridge requirements:
-
-- no high-frequency callback per file; aggregate progress and checkpoint updates;
-- export typed models rather than JSON strings;
-- cancellation is an object or handle, not a detached thread;
-- one service instance owns the engine lock;
-- WorkManager or ForegroundService invokes one operation at a time;
-- Android process death must leave journal/catalog recoverable;
-- bridge calls do not hold JNI/UniFFI callbacks across blocking operations;
-- all backend mutations occur through Kotlin/JVM-owned MediaStore/SAF or are
-  passed as explicit operations to Rust for local app-private storage.
-
-Do not start by calling desktop POSIX paths from Kotlin. Implement the storage
-adapter first.
-
-### P1: Compose module
-
-Create:
-
-```text
-android/
-  app/
-  core/design/
-  core/storage/
-  feature/onboarding/
-  feature/overview/
-  feature/plan/
-  feature/review/
-  feature/history/
-  feature/settings/
-  instrumentation/
-```
-
-Package names and public classes should use clear product boundaries:
-
-- `MainActivity`
-- `SiftApplication`
-- MVVM or MVI `StateFlow`/`UiState`
-- `SiftRepository`
-- `MediaStoreBackend`
-- `SafBackend`
-- `PermissionStateMachine`
-- `SiftWorker`
-- `SiftForegroundService`
-
-Mirror the GPUI flow:
-
-1. onboarding and permission state;
-2. overview;
-3. dry-run plan preview;
-4. conflicts and review;
-5. explicit confirmation;
-6. progress and cancel;
-7. partial/result summary;
-8. history/undo;
-9. settings.
-
-Compose implementation requirements:
-
-- Material 3 or product-specific design system;
-- edge-to-edge and 15/16dp content;
-- dynamic color plus fixed light/dark accessibility tokens;
-- responsive phone/tablet layouts;
-- large media grid with paging and thumbnail cache;
-- `rememberSaveable` and ViewModel state recovery;
-- no mutation in ViewModel alone;
-- `StateFlow`/`Flow` progress;
-- ForegroundService notification for long operations;
-- notification permission is separate and not required for core operation;
-- WorkManager resume/retry only for resumable operations;
-- preserve confirmation across process restart.
-
-### P1: Android catalog and storage identity
-
-Catalog schema additions:
-
-- `platform_id`
-- `content_uri`
-- `volume_id`
-- `relative_path`
-- `display_name`
-- `mime_type`
-- `is_pending`
-- `is_trashed`
-- `last_seen_uri`
-- `identity_conflict`
-
-Rules:
-
-- hash is content identity;
-- MediaStore ID/URI is platform identity;
-- captured date fallback uses `DATE_TAKEN`, EXIF, filename, then `unknown`;
-- `_DATA` is not a stable primary key;
-- URI moves, SAF moves, and app-private moves must update or invalidate identity
-  safely;
-- if Android refreshes a URI, the catalog records a location transition, not a
-  silent new file.
-
-### P1: Android permission UX
-
-Implement one explicit state machine:
-
-- read denied;
-- read granted;
-- partial visual selection;
-- write/trash consent needed;
-- SAF tree required;
-- storage unavailable;
-- selected tree revoked;
-- MediaStore return pending.
-
-For Android v1:
-
-- request image/video read only for the selected scope;
-- prefer MediaStore write/trash requests over broad storage access;
-- do not request `MANAGE_EXTERNAL_STORAGE`;
-- if SAF is necessary, explain and remember the exact tree grant;
-- partial access must clearly state which media is excluded;
-- no apply action while required write/trash consent is absent.
-
-### P1: Android acceptance gates
-
-Build and run on:
-
-- API 29 emulator;
-- API 30 emulator;
-- API 33 emulator;
-- API 34 emulator;
-- API 35 emulator;
-- at least one physical arm64 phone;
-- internal storage;
-- removable SD card if available;
-- downloaded/DCIM/Pictures/Screenshots trees;
-- app-private storage.
-
-Hard gate:
-
-- 1k+ media end-to-end;
-- exact and near-duplicate plan;
-- date plan/apply/undo;
-- denied/regranted/revoked permissions;
-- interrupted WorkManager;
-- process restart during apply;
-- MediaStore trash consent;
-- SAF tree revoke;
-- no duplicate, overwrite, or silent loss.
-
-### P2: Android release
-
-- Play/App Bundle signing;
-- API 35 compatibility;
-- Play policy audit;
-- privacy/data safety;
-- permission declarations;
-- 64-bit native libraries;
-- AAB size and startup time;
-- Play Console internal/closed tracks;
-- signed APK for sideload build;
-- ProGuard/R8 and native symbol retention;
-- deterministic reproducible build;
-- Play backcompat and scoped storage test matrix.
-
-No Play submission until a real-device zero-loss gate passes.
-
-## 6. Cross-Platform UI Contract
-
-All frontends should consume the same view-model concepts:
-
-- `SetupState`
-- `OverviewState`
-- `PlanState`
-- `ReviewState`
-- `ConfirmationState`
-- `ProgressState`
-- `ResultState`
-- `HistoryState`
-- `SettingsState`
-- `ErrorState`
-
-Stable payload fields:
-
-- operation id;
-- phase;
-- done/total/unit;
-- plan counts;
-- apply counts;
-- conflict count;
-- skipped count;
-- error count and typed code;
-- cancellation state;
-- recovery state;
-- history entry status.
-
-GPUI and Compose may differ in navigation and visual framework, but they must not
-invent different safety semantics or report success where the core reports partial
-failure.
-
-## 7. Testing Matrix
-
-### Unit
-
-- `sift-core` planning, catalog, journal, move, undo, error, progress;
-- GPUI headless `AppModel` and worker tests;
-- Kotlin ViewModel/permission state machine;
-- bridge serialization and cancellation;
-- schema migrations.
-
-### Integration
-
-- CLI black-box;
-- GPUI Linux launch and worker end-to-end;
-- Android instrumentation;
-- cross-volume and external storage;
-- signed package install/uninstall.
-
-### Pilots
-
-Start with a user-controlled, reversible dry-run-first workbook:
-
-- 10k+ mixed photo library;
-- raw/HEIC/HEIF/AVIF;
-- videos;
-- duplicate directories;
-- renamed files;
-- external drive;
-- cloud-synced folders;
-- offline roots;
-- mixed date metadata.
-
-Record every conflict and error; no issue can be closed solely by a unit test.
-
-## 8. Release Phases
-
-### Phase 0: complete and verify
-
-- core contract and safety;
-- Linux GPUI pilot;
-- macOS/Windows core parity;
-- benchmark baseline.
-
-### Phase 1: GPUI desktop beta
-
-- Linux Wayland real-photo pilot;
-- Windows runtime preview;
-- macOS runtime preview;
-- package/sign each supported OS;
-- support bundle and crash reporting policy.
-
-### Phase 2: Android storage spike
-
-- MediaStore inventory;
-- exact hashing;
-- thumbnail/dHash;
-- SAF write/trash;
-- bridge target builds;
-- emulator and physical device safety proof.
-
-### Phase 3: Compose MVP
-
-- setup/permissions;
-- overview;
-- plans;
-- review;
-- confirmation;
-- progress/cancel;
-- history/undo;
-- settings.
-
-### Phase 4: Android beta
-
-- signed APK/AAB;
-- internal test track;
-- API 29-35 matrix;
-- 1k+ real-device gate;
-- accessibility and battery review.
-
-### Phase 5: releases
-
-- desktop beta and Android beta;
-- support and issue triage;
-- benchmark 1M;
-- real-photo accuracy report;
-- updater and package channels;
-- production sign-off.
-
-## 9. Immediate Next 30 Days
-
-1. Run the Linux GPUI app against a real 10k+ photo folder and record every bug.
-2. Add screenshot/screen review coverage to every GPUI screen.
-3. Add GPUI package metadata, Linux desktop entry/icon, AppImage packaging,
-   and Linux arm64 build.
-4. Replace or supplement message-string error classification with structured
-   backend errors.
-5. Add Android Gradle and `cargo ndk`/Cargo target scaffolding.
-6. Implement a read-only MediaStore inventory spike before mutation code.
-7. Implement the Rust `MediaBackend` abstraction and `LocalFs` adapter.
-8. Implement UniFFI proof for one read-only operation and one progress callback.
-9. Implement Android permission state and SAF grant state UI.
-10. Build 1k-, 10k-, 100k-, and 1M-file benchmarks into CI artifacts or a
-    dedicated benchmark workflow.
-
-## 10. Go/No-Go Criteria
-
-### GPUI Linux
-
-Go when: real-folder pilot passes, cancel and recovery are proven, package installs,
-and there are no overwrite or hash-revalidation regressions.
-
-### GPUI macOS/Windows
-
-Go when: each OS launches a real build, performs apply/undo safely, packages
-sign and install, and passes the platform CI matrix.
-
-### Android Compose
-
-Go when: MediaStore/SAF behavior is proven in the emulator matrix and on a
-physical arm64 device, the bridge cancels/process-death safely, and apply/undo
-has a zero-loss gate.
+**Goal:** make photo/video library maintenance safe and straightforward for
+people, shell scripts, and AI agents: inspect media, plan changes, understand
+why each decision was made, explicitly approve a plan, then verify or undo it.
+Sift is not a cloud photo service, autonomous deletion agent, or proven semantic
+search product.
+
+**Strong foundation:** Rust core behind a CLI; SQLite catalog; BLAKE3 content
+identity; incremental/resumable work; dry-run-first planning; no-overwrite,
+hash-checked, journaled moves; recovery and undo; `--json`; stderr progress;
+typed error codes; offline/model-free default; cross-platform CLI CI; safety
+tests and benchmark/evaluation harnesses.
+
+**Not established yet:** general real-world near-duplicate accuracy; completion
+of the 1M-file benchmark; public JSON/exit-code compatibility; native packaged
+runtime confidence on every promised OS; and broad automation/user usability.
+These are open release gates, not marketing claims.
+
+| Area | Readiness | Evidence and limits |
+|---|---|---|
+| Privacy | Strong | Default workflow local/model-free; model download is explicit and semantic is opt-in |
+| Mutation safety | Strong design, needs wider fault evidence | Hash checks, no-replace moves, durable journal, recovery, undo; filesystem/process-death matrix incomplete |
+| CLI automation | Good foundation | JSON option, stderr progress, deterministic intent, typed codes; schema and exit compatibility policy incomplete |
+| Exact matching | High confidence for equal bytes | Full BLAKE3 hash defines exact identity; expand adversarial source-mutation tests |
+| Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
+| Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
+| Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
+| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS Intel, Windows x86_64; macOS arm64/runtime installs and filesystem coverage need work |
+| Agent UX | Promising, incomplete | JSON and composable commands exist; stable schemas, exit codes, plan freshness, and safe authorization need definition |
+| Product focus | CLI-aligned | Latest main commit limits workspace to core/CLI and removes GPUI; keep CLI docs and releases aligned |
+
+## 2. Industry Position and CLI Expectations
+
+Sift is best positioned as a **local-first media library maintenance CLI**. It
+should meet mature CLI expectations:
+
+- composable commands with useful exit codes and clean pipeline streams;
+- stable flags, environment/default precedence, paths, schemas, errors, and
+  compatibility/deprecation policy;
+- discoverable help, examples, completion, man pages, installation instructions,
+  and actionable failures;
+- automation that never hangs on prompts, with explicit destructive authority;
+- explainable plans, operation IDs, durable audit, conflict refusal, recovery,
+  and undo;
+- behavior and claims validated on each promised OS with reproducible data.
+
+Sift already exceeds prototype quality in local safety/resumability. It is **not
+yet industry-proven for heuristic accuracy, million-file scale, or release
+quality**. Do not claim “zero false positives” based on small fixtures, “1M
+supported” based on projections, or OS support based on compilation alone. These
+are product criteria, not claims of formal compliance with a CLI standard.
+
+**Agent-friendly does not mean apply-by-default.** Agents can inspect status,
+create plans, parse evidence and request approval. Keep `--apply` explicit.
+Noninteractive mode must fail closed if authorization is absent; `--no-input`
+must never authorize mutation.
+
+## 3. Product Invariants
+
+1. Default operation is local/offline and model-free.
+2. Scan, plan, status, audit and eval do not mutate user media.
+3. Every mutation requires explicit apply authorization and an identifiable plan.
+4. Never overwrite a destination or silently replace a source.
+5. Revalidate content/source identity immediately before mutation; refuse stale,
+   changed, missing, inaccessible or ambiguous inputs.
+6. Journal intent before mutation; reconcile interruptions; retain operation-linked
+   history and hash-checked undo.
+7. Full-hash equality proves byte identity. Similarity, filenames, dates,
+   metadata and embeddings identify candidates, not identity.
+8. Partial success remains explicit in human and JSON output.
+9. Semantic/model functionality stays opt-in and outside the default CLI build.
+10. Every product promise has measurable acceptance criteria and evidence.
+
+## 4. Actual Baseline and Open Gaps
+
+### Implemented
+
+- `sift-core` service API and thin `sift-cli`; SQLite catalog and BLAKE3 hashes.
+- Incremental scanning, EXIF/video/filename date extraction, image signatures,
+  duplicate plans, optional semantic cache/index.
+- Exact, `creation`, `resized`, `similar`, and sampled `video` candidate kinds.
+  Image signature uses orientation-aware decode, dHash, 64x64 luma, banded
+  candidate lookup, aspect/dimension checks, and MAD thresholds.
+- Dry-run plans, explicit `--apply`, hash revalidation, no-replace moves, journal,
+  startup reconcile, JSONL repair, undo, and explicit OS-trash clean operation.
+- `--json`, stderr progress, atomic manifests, cancellation, doctor/audit/eval,
+  error codes, and default feature set without semantic inference.
+- Linux x86_64/arm64, macOS x86_64, and Windows x86_64 CLI CI with black-box
+  move-safety tests.
+
+### Product-readiness gaps
+
+- **Build boundary:** resolved in latest main (`036619a`): workspace members are
+  now core and CLI. Keep CI/default builds free of frontend dependencies.
+- **Docs alignment:** latest main removes UI plans and rewrites the README around
+  CLI use. Audit remaining architecture/constraints/history references and keep
+  historical records distinguishable from current promises.
+- **Heuristic approval policy:** `dedup plan` now defaults to `exact`; smart
+  modes are explicit. However, apply/clean currently gate only groups marked
+  `review_only` (currently `similar`). Explicit smart plans can therefore
+  automatically stage/trash `creation`, `resized`, and `video` candidates
+  without per-copy approval. Recommended target: require explicit review for
+  every non-exact group before any staging/trash action. Enforce this in core,
+  not only in prompts/docs.
+- **Accuracy evidence:** `docs/09-eval.md` has 115 synthetic files and small
+  positive cohorts. Good for regressions, inadequate for broad precision/recall.
+- **Scale evidence:** `docs/10-benchmarks.md` marks 1M incomplete. Placeholder
+  files test traversal/catalog/hash, not realistic decoders/signatures/video.
+- **Error stability:** `ErrorCode::classify()` derives some codes from English
+  substrings; codes must originate as typed errors at the operation site.
+- **Machine contract:** JSON envelope has a version but no per-command JSON
+  Schemas, compatibility policy, or complete golden tests.
+- **Plan freshness:** apply rechecks hashes, but define a plan digest bound to
+  inputs, roots, config, schema, and algorithm/policy version; stale/edited plans
+  must fail closed.
+- **Scan memory:** scan collects entries before catalog work; profile at 1M
+  before claiming bounded memory; stream/chunk only if measurements justify it.
+- **Release parity:** macOS arm64 is not in CI; semantic tests skip macOS; native
+  install/upgrade and filesystem behavior are not uniformly demonstrated.
+
+## 5. P0 — Align the Product Around the CLI
+
+### Build, dependency, and scope boundary
+
+1. Make CLI/core build and test independent of GPUI:
+   `cargo build -p sift-cli --release --locked` and
+   `cargo test -p sift-core -p sift-cli --locked` are the baseline.
+2. Set explicit default workspace members or isolate `sift-gpui` so routine
+   workspace commands/CI do not build it. Keep it maintenance-only or retire it
+   in a separate decision; no new UI feature work in this roadmap.
+3. Audit `cargo tree -p sift-cli` and binary: default build excludes GPUI, ONNX,
+   model hub and GPU dependencies.
+4. Align README, scope, architecture, constraints, CLI docs, CI and release docs;
+   retain worklog as history, not current scope.
+5. Set an actual tested MSRV. Separate source-build requirements from prebuilt
+   binary runtime requirements.
+
+**Gate:** clean CLI build/test succeeds without UI native libraries; docs and
+artifacts describe the same CLI product and only proven OS targets.
+
+### Stable JSON, exit, and automation contract
+
+Publish a versioned contract for:
+
+- Envelope fields: schema version, command, CLI version, `ok`, operation ID,
+  `data`, errors, warnings and partial-result state; specify required/null fields.
+- A JSON Schema for each command; stable ordering where meaningful; exactly one
+  JSON document on stdout per `--json` invocation; never progress/human prose on
+  stdout in JSON mode.
+- Stable structured error fields: code, stage, safe path/reference, retryability,
+  remediation hint, human message. Human prose may change without changing code.
+- Exit code mapping for success, report with item errors, usage error, conflict,
+  cancellation and internal failure. Document and test every case.
+- Stderr/progress behavior: TTY auto, `--progress never`, quiet mode, and no
+  accidental path/credential leakage.
+- Compatibility policy: additive fields, breaking schema version, deprecation
+  period, golden fixtures for supported versions.
+- Cancellation/partial result semantics: committed, pending, failed and skipped
+  items are distinct; cancellation never claims rollback if work committed.
+
+Document and test the safe agent workflow: `doctor`/`status` → `scan` → dry-run
+plan → inspect structured evidence/errors → obtain caller authorization → apply
+the reviewed plan identity → verify status/history → undo only if needed. Define
+`--no-input` and TTY behavior so CI cannot hang, but no-input never authorizes
+apply. Consider `capabilities` only with a stable schema. A plan digest should
+bind plan bytes, roots, config, schema and matching policy; modified/stale plans
+must fail safely.
+
+**Gate:** every command has schema/golden, stdout-purity, exit-code,
+invalid-input and help-example tests. An agent can parse results without
+scraping human text.
+
+### Discoverability and ergonomics
+
+- Keep verbs composable: `scan`, `status`, `dedup plan/apply`, `dates`, `undo`,
+  `audit`, `doctor`, `eval`; add commands only for evidenced needs.
+- Test quickstarts for dry-run, exact staging, date plan/apply, JSON inspection,
+  audit, undo, custom state/cache dirs and CI usage.
+- Generate bash/zsh/fish/PowerShell completions from clap and man pages from the
+  same help source; include them in release artifacts.
+- Document global flag placement, env/default precedence, relative paths, repeated
+  roots, symlink/reparse behavior, output-in-root exclusion, Unicode/long paths,
+  and shell quoting.
+- Keep human summaries concise/actionable; detailed per-file info stays in JSON.
+- Run shell and PowerShell examples against temporary fixtures in CI. Avoid a
+  config file until demonstrated use cases justify one.
+
+**Gate:** docs match `--help`; completions/man pages ship; examples run on
+supported shells.
+
+## 6. P0 — Accuracy and Safe Duplicate Policy
+
+### Match tiers and action policy
+
+| Kind | Evidence | Initial action target |
+|---|---|---|
+| `exact` | Full BLAKE3 equality | Only candidate for automatic reversible staging, after checks |
+| `creation` | Filename/export naming relationship; different bytes | Review-only until real-world gate |
+| `resized` | Visual signature across dimensions/resampling | Review-only until real-world gate |
+| `similar` | Perceptual proximity | Review-only; never auto-clean |
+| `video` | Sampled frame/time similarity | Review-only until video-specific held-out gate |
+
+This is the **target policy**, not current behavior. Implement it in code, plan
+serialization, CLI output, apply validation and tests before describing it as
+shipped. Policy/version changes invalidate prior plans. Even byte-identical files
+may have different user intent; never permanently delete. Show paths, sizes,
+hashes, match reason and staging destination. `--apply` remains explicit.
+
+### Evaluation program
+
+Keep the synthetic 115-file set as a deterministic regression fixture. Add
+versioned, provenance-tracked evaluation:
+
+- Positive cohorts: exact, metadata-only, rotation/mirror, resize, crop,
+  recompression, screenshot, burst, RAW/JPEG, live-photo sidecar, edited export,
+  HEIC/JPEG; video re-encode, trims, rotation and variable frame rate.
+- Hard negatives: same scene/burst, adjacent video frames, same subject, same
+  basename/different bytes, date-only matches, similar colors, altered meme text,
+  blank/degenerate images, unrelated files with similar names.
+- Data governance: no private libraries in Git/CI; use consented/licensed data;
+  record dataset/version, file hashes, labels, source, rights, cohort counts and
+  evaluator. Keep held-out release set separate from threshold tuning.
+- Per-kind metrics: precision, recall, false-positive rate, missed pairs, group
+  purity/completeness, candidate review volume, unreadable/unsupported coverage,
+  error types, denominator and confidence interval. Bootstrap by source/group,
+  not correlated pair alone.
+- Separate suggestion/review/automatic operating curves; do not mix review-only
+  recall into automatic-action precision.
+- Record algorithm/decoder version, signature params, thresholds and model /
+  preprocessing. Publish representative error analysis without leaking private
+  media. Threshold changes require held-out run, plan version, changelog, rollback.
+
+Gates:
+
+- Exact apply checks full-hash equality and rehashes immediately before mutation;
+  test bytes changed while size/mtime appear unchanged.
+- Heuristics cannot auto-stage under the initial safe policy.
+- Promotion requires a predeclared real-world precision lower confidence bound,
+  recall target, acceptable candidate volume, held-out test, error review and
+  explicit policy approval. High precision alone is not sufficient.
+- If a kind fails, keep it review-only or disable it; never tune only to improve
+  recall while ignoring false positives.
+
+### Date correctness
+
+Preserve raw candidate, normalized date, source field, parser/version,
+timezone/offset, confidence and conflict. Test EXIF `DateTimeOriginal`,
+`OffsetTimeOriginal`, other EXIF fields, MP4/MOV creation/track time and validated
+filename patterns. Include DST/offsets, date-only values, epoch seconds/ms,
+invalid dates, conflicts, camera oddities and Unicode paths. Do not infer from
+mtime/current date/folder by default. Explain `undated`/ambiguity in JSON. Clock
+correction is user-selected, never silent.
+
+**Gate:** source-specific real-corpus accuracy report; all ambiguous/invalid
+cases are deterministic, explained and covered by tests.
+
+### Video and decoder failures
+
+Sampled frames are candidate evidence, not video identity. Test codec/duration
+strata, VFR, edits/trims, color shifts, rotation, black frames, corrupt files,
+ffmpeg versions and missing ffmpeg. Record sample times/tool version/hash/errors.
+“Not evaluated” must not become “not duplicate.” Keep ffmpeg optional for
+image-only CLI use; make `doctor` dependency diagnostics precise.
+
+## 7. P1 — Performance and Scale
+
+### What existing numbers mean
+
+`docs/benchmarks-results.json` reports 10k/100k tiny placeholder files. At 100k,
+release scan is 7.125s / 97.7MB RSS and exact plan is 0.285s / 72.6MB. This is
+useful for traversal/catalog/hash scaling only. It does not measure realistic
+decoding/signatures/videos. `docs/10-benchmarks.md` marks 1M incomplete; keep
+projections labeled as projections.
+
+### Benchmark contract and matrix
+
+Each result records commit/version, Rust/target/features, OS, CPU/RAM, storage and
+filesystem, free space, dataset hash/provenance, type/codec/resolution/size mix,
+cache state, run count/median/spread, exit/errors, wall+CPU time, files/s, MB/s,
+peak RSS, allocated bytes, catalog/WAL size, cache reuse and resume counts.
+Separate warm/cold cache where controllable.
+
+Run: 10k/100k/1M placeholder traversal/hash/exact plans; valid representative
+image decode/signature; video by codec/resolution/duration with and without
+ffmpeg; mixed real archive; cold scan/unchanged rescan/changed subset/resume;
+apply/undo with before-after hashes; low-memory 4GB and typical 8-16GB profiles;
+and supported OS/filesystem variants.
+
+Work order: finish reliable 1M harness with disk preflight, progress and safe
+cleanup; profile walk/metadata/hash/decode/signature/SQL/fsync/serialization;
+measure `Vec<Entry>` memory and stream/chunk only if needed; tune `--jobs` by
+storage type; preserve crash tests when batching durability work; publish raw JSON
+and environment with releases.
+
+**Gate:** measured (not projected) 1M run, representative media results, tested
+resource ceiling, scaling slope and reproducible harness. Do not promise fixed
+runtime across hardware.
+
+## 8. P1 — Cross-Platform CLI Quality
+
+Target Linux x86_64/arm64, macOS Apple Silicon, Windows x86_64. Promise Intel
+macOS only when built, tested and released. Compilation alone is not support.
+
+Per promised OS test: install/upgrade/uninstall/PATH/signature; spaces/Unicode/
+long paths/symlinks/reparse/case collisions; no-replace rename and cross-volume
+copy/hash/fsync/unlink; exFAT/FAT32 when available, external/network/offline roots;
+read-only/permission denied/locked file/disk full; ctrl-c and process death during
+scan/apply/undo; restart/reconcile; timestamp precision; lock contention and
+read-only status; missing/present ffmpeg and HEIF dependency diagnosis.
+
+CI/release: Linux x64+arm64 format/clippy/test/functional/package; macOS arm64
+runtime/package (Intel only if promised); Windows x64 functional workflow and
+signed artifact. Test semantic feature separately from default CLI and don't
+claim ONNX platforms without runtime artifacts. Document minimum OS, architecture,
+libc/runtime and tools. Publish checksums, signing/provenance, SBOM, release notes
+and rollback/update path.
+
+Extend `crates/sift-cli/tests/move_safety.rs`: destination race has one winner;
+same-size/mtime source mutation is caught; cross-volume destination verifies
+before unlink; crash at each journal boundary recovers truthfully; no partial
+success-shaped temp; symlink/output exclusions consistent; inode reuse cannot
+reuse wrong cache; permission/offline errors typed; undo refuses edited output or
+occupied source. Document weaker durability where filesystem cannot guarantee it.
+
+## 9. P1 — Errors, Resume, Support, and Security
+
+- Create typed error codes at failure sites; stop inferring public codes from
+  English strings. Add retryability/remediation: reconnect, rescan, replan, free
+  disk, grant permission, resolve conflict, or do not retry.
+- Each operation has ID, phases, progress unit/total semantics, cancel state,
+  committed/pending/failed/skipped counts and history link. Cancellation checks
+  before destructive steps; partial work remains partial, never claimed rolled
+  back. Resume reports cached/reused/skipped/failed work and never auto-applies.
+- `doctor` reports OS/tool/build/catalog/free-disk/lock/dependency/root state.
+  Support bundles are bounded, local, reviewable, path-redacted by default, and
+  exclude media, credentials, environment values and private taxonomy examples.
+- Threat model untrusted decoders, symlinks/path traversal, malicious names,
+  edited plans, config/taxonomy inputs, model downloads and TOCTOU. Validate
+  imported plans for schema, bounds, paths, containment, hashes, freshness and
+  action policy.
+- Fuzz bounded parsers and plan/path validation; test malformed media.
+- Run dependency advisory/license checks; maintain SBOM; document model licenses;
+  verify trusted model artifact hashes; no telemetry/upload by default.
+
+## 10. P2 — Algorithm Work Only When Evidence Requires It
+
+Do not add complexity because a paper/library exists. Compare against held-out
+data and end-to-end compute cost first.
+
+**Images:** retain BLAKE3 for byte identity. Compare dHash+luma with pHash,
+wavelet, block mean, aligned SSIM, or local features for crop/rotation. Track
+candidate recall, false-match cost and review volume separately. Embeddings may
+rank review candidates, not prove identity; version model/preprocess/quantization.
+Cheap metadata/exact filtering first, expensive alignment last. Test crop, mirror,
+color-only edit, watermark, text overlay, border, screenshot, burst, RAW/JPEG,
+live photo and exports.
+
+**Video:** compare sampling strategies by recall, false positives and CPU cost.
+Preserve per-frame/time evidence; a single coincidentally similar frame cannot
+merge clips. Distinguish byte-identical, re-encoded, trimmed and similar-scene
+clips. Keep review-only until held-out video evidence clears policy.
+
+**Dates/sidecars:** keep source-specific parser fixtures; sidecar pairing is a
+separate feature with a specified non-destructive contract before implementation.
+
+## 11. Documentation and Release Adoption
+
+- README: install, one-minute dry-run, JSON example, explicit apply, undo,
+  privacy, supported OS and links to full docs.
+- `docs/07-cli-and-config.md`: flags, env/default precedence, JSON schemas, exit
+  codes, progress, version policy and tested examples.
+- `docs/09-eval.md`: data governance, methods, cohorts, results, limitations and
+  rerun commands; distinguish synthetic from real evidence.
+- `docs/10-benchmarks.md`: measured values and environment; projections labeled;
+  open gates clear.
+- `docs/03-constraints.md`: safety and filesystem/platform guarantees.
+- Changelog/release-note process for schema, matching and behavior changes.
+- Provide POSIX and PowerShell examples. Use terms “candidate,” “review-only,”
+  “exact byte duplicate,” and “automatic staging” precisely; avoid “AI accurate.”
+
+## 12. Phases and Exit Gates
+
+### A — CLI product boundary
+
+**Largely complete in `036619a`:** isolate CLI/core workspace, remove GPUI and
+web/Android plans, align README, retain bento separately. Remaining: audit
+current docs and establish tested MSRV/support details.
+**Gate:** clean CLI build/test needs no frontend native dependencies; docs and
+artifacts match CLI-only direction and proven targets.
+
+### B — Agent contract and safe policy
+
+Publish schemas, exit codes, stdout rules and compatibility; typed errors,
+plan digest/staleness, fail-closed noninteractive behavior; exact-only automatic
+staging, explicit per-copy review approval for every non-exact kind.
+**Gate:** golden/schema, stdout and exit tests pass; stale/edited plan refused;
+heuristic matches cannot stage/trash without approval; apply explicit.
+
+### C — Accuracy evidence
+
+Versioned real-media/hard-negative corpus and held-out split; confidence
+intervals, date provenance, video error analysis.
+**Gate:** claims separate exact from heuristic; no heuristic promotion from
+synthetic-only evidence; promotion has predeclared thresholds and approval.
+
+### D — Cross-platform reliability
+
+Packaged install/upgrade, filesystem/path, cancellation/recovery and support
+tests on every promised OS.
+**Gate:** packaged scan/plan/apply/undo passes each OS; no overwrite/silent loss;
+platform durability limits documented.
+
+### E — Scale/release hardening
+
+Complete 1M and representative media benchmarks, resource budgets, signing,
+provenance, SBOM, notes and rollback/update path.
+**Gate:** publish raw results/environment; all P0 safety/interface gates pass;
+artifacts install on all supported OS.
+
+### F — Optional algorithm expansion
+
+Evaluate alternate signatures or model-assisted review ranking, always opt-in.
+**Gate:** reproducible held-out improvement, acceptable candidate volume/resource
+cost, versioned thresholds and rollback.
+
+## 13. Per-Release Metrics
+
+Publish supported targets/package smoke; core/CLI and safety test status; scan
+and exact-plan throughput/RSS; cold scan, unchanged rescan, subset, resume and
+recovery; exact invariants/test counts; heuristic precision/recall with
+confidence interval, denominators and dataset version; date source/conflict/error
+rates; artifact size, dependency/SBOM/provenance; open gates and regressions.
+Never publish one “accuracy %” without cohort, labels, threshold, denominator and
+whether it means recall, review precision or automatic-action precision.
+
+## 14. Immediate Work Order
+
+1. Audit remaining docs/history after the CLI-only workspace and README change.
+2. Preserve exact-only default. Require per-copy approval for all non-exact kinds
+   (`creation`, `resized`, `similar`, `video`) before `dedup apply` or `clean`;
+   encode policy/version in plans and test mismatches.
+3. Specify JSON schemas, exit mapping, stdout purity and noninteractive behavior.
+4. Replace message-substring error classification with typed operation errors.
+5. Version evaluation data and add private-data-safe real-media/hard-negative
+   evaluation plan with confidence intervals.
+6. Complete 1M benchmark and valid photo/video runs.
+7. Verify release packages on Linux, macOS, and Windows. Add macOS arm64 runtime
+   coverage or document `macos-latest` architecture; decide Intel macOS promise
+   from runtime evidence.
+8. Add tested agent examples, completion/man pages and support-bundle disclosure.
+
+## 15. Explicitly Out of Scope
+
+- New GPUI features, Android/Compose app, web dashboard or TUI.
+- Cloud APIs, remote LLM, accounts, telemetry or automatic upload.
+- Permanent automatic deletion.
+- Treating embedding/perceptual/name/date similarity as proof of identity.
+- New algorithm/model dependencies without a measured need and maintained eval.
+- Claims of 1M scale, zero false positives or all-platform release readiness from
+  projections or compile-only CI.
