@@ -21,7 +21,7 @@ const degenerate_bits: u32 = 6;
 
 pub const PLAN_SCHEMA_VERSION: u32 = 2;
 pub const POLICY_VERSION: u32 = 1;
-pub const ALGORITHM_VERSION: u32 = 1;
+pub const ALGORITHM_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -644,11 +644,14 @@ fn similar_groups<'a>(reps: &[Rep<'a>]) -> Vec<Group> {
             continue;
         }
         members.sort_by(|&a, &b| {
-            reps[a]
-                .row
-                .mtime_ns
-                .cmp(&reps[b].row.mtime_ns)
-                .then(reps[a].row.path.cmp(&reps[b].row.path))
+            let a = &reps[a];
+            let b = &reps[b];
+            b.sig
+                .pixels()
+                .cmp(&a.sig.pixels())
+                .then(b.row.size.cmp(&a.row.size))
+                .then(a.row.mtime_ns.cmp(&b.row.mtime_ns))
+                .then(a.row.path.cmp(&b.row.path))
         });
         let keeper = &reps[members[0]];
         let copies = members[1..]
@@ -1116,6 +1119,32 @@ mod tests {
         let diff = vec![200u8; 64 * 64];
         let d = sig(0x1235, 1600, 1200, diff);
         assert!(!confirms(&a, &d));
+    }
+
+    #[test]
+    fn similar_keeper_prefers_resolution_then_size_then_older_mtime_then_path() {
+        let base = 0xaaaa_aaaa_aaaa_aaaau64;
+        let luma = vec![100u8; 64 * 64];
+        let rows = vec![
+            row("/low.jpg", "h1", 9999, 0),
+            row("/big-new.jpg", "h2", 200, 10),
+            row("/big-old.jpg", "h3", 200, 5),
+            row("/big-old2.jpg", "h4", 200, 5),
+        ];
+        let sigs = vec![
+            sig(base ^ 1, 800, 600, luma.clone()),
+            sig(base ^ 2, 1600, 1200, luma.clone()),
+            sig(base ^ 3, 1600, 1200, luma.clone()),
+            sig(base ^ 4, 1600, 1200, luma),
+        ];
+        let reps: Vec<Rep<'_>> = rows
+            .iter()
+            .zip(sigs.iter())
+            .map(|(row, sig)| Rep { row, sig })
+            .collect();
+        let groups = similar_groups(&reps);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].keeper.path, "/big-old.jpg");
     }
 
     #[test]

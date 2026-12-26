@@ -62,7 +62,7 @@ Deterministic priority:
 4. Oldest mtime (`mtime_ns`).
 5. Lexicographically smallest path.
 
-Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` only orders by oldest mtime then path for review; nothing removed.
+Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` keeper order is resolution (pixels), size, older mtime, then path; `resized` keeps highest resolution then size. Nothing is removed without review.
 
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes. Plan includes schema/policy/algorithm versions, sorted scan roots, match thresholds, per-file content hashes, `digest`, `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `exact` is `review_only=false`; all non-exact groups are `review_only=true` and excluded from removable counts.

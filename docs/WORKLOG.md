@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-26 — Similar keeper ordering and algorithm version bump
+
+- `similar` keeper now sorts by resolution descending, size descending, older mtime, then path; bumped `ALGORITHM_VERSION` to 2 (old plans rejected as stale).
+- Added `similar_keeper_prefers_resolution_then_size_then_older_mtime_then_path`; updated plan golden and docs.
+
+
 ## 2026-12-26 — Review decision recovery and occurrence overrides
 
 - `review keep/remove` now applies the latest state to every occurrence of selected copy paths across all groups; keep still wins when a decisions file itself has conflicting states.

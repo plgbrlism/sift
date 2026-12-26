@@ -61,7 +61,7 @@ The same policy is used by `clean`, `dedup apply`, `dates`, and `organize`.
 
 Stale, old-version, or corrupt `review.decisions.json`: `review list` warns and shows undecided without changing the file; `review keep`/`review remove` move the old file to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands (`clean`, `dedup apply`, `dates`, `organize`) refuse and point to that recovery command.
 
-`manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 1, scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
+`manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 2 (keeper ordering: resolution/size/mtime/path for similar), scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
 
 ## Completions and man pages
 

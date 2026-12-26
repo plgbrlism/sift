@@ -10,7 +10,7 @@
   "data": {
     "schema_version": 2,
     "policy_version": 1,
-    "algorithm_version": 1,
+    "algorithm_version": 2,
     "kinds": [
       "exact"
     ],
@@ -30,6 +30,6 @@
     "copies": 0,
     "bytes_reclaimable": 0,
     "errors": [],
-    "digest": "01c4695098bc3b605d450b223a13d7bb2f68ace1c8b63d6fa00d2659f125711f"
+    "digest": "41cae150d511b9498a9127358c44d7ec319b5fd85ddb7b208432bcffbfc477c3"
   }
 }

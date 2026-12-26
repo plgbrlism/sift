@@ -48,7 +48,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 
 ## Review decisions
 
-- `dedup.plan.json` carries schema v2, policy v1, algorithm v1, sorted scan roots, match thresholds, per-file content hashes, and a BLAKE3 `digest`. Groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
+- `dedup.plan.json` carries schema v2, policy v1, algorithm v2, sorted scan roots, match thresholds, per-file content hashes, and a BLAKE3 `digest`. Groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
 - `apply` and `clean` validate plan versions, thresholds, digest, roots, catalog file hashes/size/mtime, and policy consistency before mutation; edited or stale plans fail closed.
 - `review list` prints groups with stable ids and per-copy states. `review keep|remove` writes schema v4 `keep`/`remove`/`undecided` states with `plan_digest`; old versions (v3 and earlier), digest mismatches, stale groups, invalid paths, or changed kind/keeper/copies fail validation.
 - One `ActionPolicy` is shared by `clean`, `dedup apply`, `dates`, and `organize`: exact + undecided removes (even if also in a non-exact group); non-exact + undecided keeps; keep wins conflicting file states; keeper paths in any group are protected. Latest `review keep/remove` applies to every occurrence across groups.
