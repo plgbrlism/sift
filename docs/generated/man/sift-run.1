@@ -1,0 +1,19 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH run 1  "run " 
+.SH NAME
+run \- one\-command workflow: scan, dedup plan, month date sort (dry\-run unless \-\-apply)
+.SH SYNOPSIS
+\fBrun\fR [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+.SH DESCRIPTION
+one\-command workflow: scan, dedup plan, month date sort (dry\-run unless \-\-apply)
+.SH OPTIONS
+.TP
+\fB\-\-apply\fR
+move files into <out>/Dates/<date\-key>/<folder\-name>/<relative\-path>
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIROOTS\fR>
+

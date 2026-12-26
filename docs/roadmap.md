@@ -19,21 +19,21 @@ typed error codes; offline/model-free default; cross-platform CLI CI; safety
 tests and benchmark/evaluation harnesses.
 
 **Not established yet:** general real-world near-duplicate accuracy; completion
-of the 1M-file benchmark; public JSON/exit-code compatibility; native packaged
-runtime confidence on every promised OS; and broad automation/user usability.
+of the 1M-file benchmark; native packaged runtime confidence on every promised
+OS; real-media scale/accuracy evidence; quiet mode and support-bundle polish.
 These are open release gates, not marketing claims.
 
 | Area | Readiness | Evidence and limits |
 |---|---|---|
 | Privacy | Strong | Default workflow local/model-free; model download is explicit and semantic is opt-in |
 | Mutation safety | Strong design, needs wider fault evidence | Hash checks, no-replace moves, durable journal, recovery, undo; filesystem/process-death matrix incomplete |
-| CLI automation | Good foundation | JSON option, stderr progress, deterministic intent, typed codes; schema and exit compatibility policy incomplete |
+| CLI automation | Strong contract | Envelope v1 + per-command schemas, typed errors with retryable/hint, exit mapping 0/1/2/3/4/130, stdout purity/golden tests, `--no-input`; quiet mode/deprecation timeline follow-ups |
 | Exact matching | High confidence for equal bytes | Full BLAKE3 hash defines exact identity; expand adversarial source-mutation tests |
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
 | Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; macOS arm64 release archive; runtime install and filesystem coverage need work |
-| Agent UX | Promising, incomplete | JSON and composable commands exist; stable schemas, exit codes, plan freshness, and safe authorization need definition |
+| Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v3, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
 ## 2. Industry Position and CLI Expectations
@@ -109,6 +109,9 @@ must never authorize mutation.
   schemas in `docs/schemas/v1/`; fatal JSON errors; golden fixtures; documented
   exit codes 0/1/2/3/4/130; stdout-purity tests; `--no-input` never authorizes
   mutation.
+- Discoverability: bash/zsh/fish/PowerShell completions and clap-mangen man pages
+  in `docs/generated/` (CI drift check, release archives, install.sh); quickstart
+  integration test with custom state/cache dirs; docs aligned with `--help`.
 
 ### Product-readiness gaps
 
@@ -151,7 +154,7 @@ must never authorize mutation.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (113 tests: 91 core + 22 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (115 tests: 91 core + 24 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -191,23 +194,23 @@ must fail safely.
 invalid-input and help-example tests. An agent can parse results without
 scraping human text.
 
-### Discoverability and ergonomics
+### Discoverability and ergonomics (resolved 2026-12-26)
 
-- Keep verbs composable: `scan`, `status`, `dedup plan/apply`, `dates`, `undo`,
-  `audit`, `doctor`, `eval`; add commands only for evidenced needs.
-- Test quickstarts for dry-run, exact staging, date plan/apply, JSON inspection,
-  audit, undo, custom state/cache dirs and CI usage.
-- Generate bash/zsh/fish/PowerShell completions from clap and man pages from the
-  same help source; include them in release artifacts.
-- Document global flag placement, env/default precedence, relative paths, repeated
-  roots, symlink/reparse behavior, output-in-root exclusion, Unicode/long paths,
-  and shell quoting.
-- Keep human summaries concise/actionable; detailed per-file info stays in JSON.
-- Run shell and PowerShell examples against temporary fixtures in CI. Avoid a
-  config file until demonstrated use cases justify one.
+- Composable verbs: `scan`, `status`, `dedup plan/apply`, `review`, `dates`,
+  `clean`, `undo`, `audit`, `doctor`, `eval`; semantic commands stay optional.
+- Quickstarts for dry-run, exact staging, date apply, JSON inspection, audit,
+  undo, and custom state/cache dirs run in `tests/contract.rs` against temporary
+  fixtures; CI also runs Unix/PowerShell smoke flows on Linux/macOS/Windows.
+- Bash/zsh/fish/PowerShell completions and man pages generated from clap into
+  `docs/generated/`; CI checks drift (`scripts/gen_cli_docs.sh --check`), release
+  archives include `completions/` and `man/`, and `install.sh` installs them.
+- Global flags, env/default precedence, output-in-root exclusion, and JSON/exit
+  contract documented in `07-cli-and-config.md`. Remaining polish: explicit
+  shell-quoting and long-path/Unicode examples.
+- Human summaries stay concise; per-file detail is in manifests/JSON.
 
-**Gate:** docs match `--help`; completions/man pages ship; examples run on
-supported shells.
+**Gate met:** docs match `--help`; completions/man pages are generated and
+shipped; documented quickstarts pass in tests.
 
 ## 6. P0 — Accuracy and Safe Duplicate Policy
 
@@ -472,7 +475,8 @@ whether it means recall, review precision or automatic-action precision.
 6. Complete 1M benchmark and valid photo/video runs.
 7. Verify prebuilt release archives at runtime on Linux x86_64, macOS arm64, and
    Windows x86_64; decide whether to package Linux arm64.
-8. Add tested agent examples, completion/man pages and support-bundle disclosure.
+8. Tested quickstarts, completions, and man pages (done 2026-12-26);
+   support-bundle disclosure remains open.
 
 ## 15. Explicitly Out of Scope
 

@@ -1,5 +1,8 @@
 # Execution Plan: Batch by Batch
 
+> Historical implementation record. Current CLI behavior, JSON/exit contracts,
+> MSRV, and support targets are defined in `07-cli-and-config.md` and `roadmap.md`.
+
 Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md` appended, and a small real-archive verification before moving on.
 
 ## Batch 0 — Documentation Finalization

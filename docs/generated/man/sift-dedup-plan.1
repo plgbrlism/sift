@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH plan 1  "plan " 
+.SH NAME
+plan \- compute duplicate groups and write a json plan; no files change
+.SH SYNOPSIS
+\fBplan\fR [\fB\-\-kinds\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+compute duplicate groups and write a json plan; no files change
+.SH OPTIONS
+.TP
+\fB\-\-kinds\fR \fI<KINDS>...\fR [default: exact]
+comma or space separated: exact, creation, resized, similar, video, all
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

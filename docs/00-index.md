@@ -15,3 +15,5 @@ sift is a local, offline Rust CLI pipeline for photo and video deduplication, da
 11. `11-license-audit.md` — Dependency license audit.
 12. `WORKLOG.md` — Running CLI worklog.
 13. `roadmap.md` — CLI roadmap.
+14. `schemas/v1/` — JSON Schema files for the envelope and each command.
+15. `generated/` — Generated shell completions and man pages (`scripts/gen_cli_docs.sh`).

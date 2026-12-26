@@ -1,0 +1,106 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH sift 1  "sift 0.2.0" 
+.SH NAME
+sift \- Local zero\-token photo and video sorter
+.SH SYNOPSIS
+\fBsift\fR [\fB\-\-out\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Local zero\-token photo and video sorter
+.SH OPTIONS
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+media output root only, for dated moves (default: platform Pictures/Sift)
+.RS
+May also be specified with the \fBSIFT_OUT\fR environment variable. 
+.RE
+.TP
+\fB\-\-data\-dir\fR \fI<DATA_DIR>\fR
+state directory for catalog, manifests, journal, doctor (default: platform data dir)
+.RS
+May also be specified with the \fBSIFT_DATA_DIR\fR environment variable. 
+.RE
+.TP
+\fB\-\-cache\-dir\fR \fI<CACHE_DIR>\fR
+cache directory for frames and indices (default: platform cache dir)
+.RS
+May also be specified with the \fBSIFT_CACHE_DIR\fR environment variable. 
+.RE
+.TP
+\fB\-\-catalog\fR \fI<CATALOG>\fR
+catalog sqlite path (overrides <data\-dir>/catalog.sqlite)
+.TP
+\fB\-\-json\fR
+machine\-readable json on stdout
+.TP
+\fB\-\-no\-input\fR
+never prompt or read stdin; never authorizes mutation (mutations still need explicit \-\-apply/subcommand)
+.TP
+\fB\-\-jobs\fR \fI<JOBS>\fR
+worker threads
+.TP
+\fB\-\-model\-dir\fR \fI<MODEL_DIR>\fR
+local model directory (default: <cache\-dir>/models)
+.RS
+May also be specified with the \fBSIFT_MODEL_DIR\fR environment variable. 
+.RE
+.TP
+\fB\-\-progress\fR \fI<PROGRESS>\fR [default: auto]
+progress display on stderr (stdout json stays clean)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto
+.IP \(bu 2
+always
+.IP \(bu 2
+never
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+sift\-scan(1)
+walk roots and index media metadata + content hashes
+.TP
+sift\-status(1)
+show catalog counts
+.TP
+sift\-dedup(1)
+deduplication commands
+.TP
+sift\-review(1)
+review duplicate decisions without a browser page
+.TP
+sift\-doctor(1)
+write a support diagnostics bundle and print environment/root/model checks
+.TP
+sift\-dates(1)
+move media into dated folders; dry\-run unless \-\-apply; default month
+.TP
+sift\-audit(1)
+export audit report (CSV or HTML) from journal and manifests
+.TP
+sift\-run(1)
+one\-command workflow: scan, dedup plan, month date sort (dry\-run unless \-\-apply)
+.TP
+sift\-clean(1)
+move verified duplicate copies to the OS trash/recycle bin (dry\-run unless \-\-apply)
+.TP
+sift\-eval(1)
+measure dedup false\-positive and miss rates against a labeled set
+.TP
+sift\-undo(1)
+remove files created by sift (journaled quarantine/dates/organize/cluster copies)
+.TP
+sift\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.2.0

@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-26 — Completions, man pages, and tested quickstarts
+
+- Split pure clap CLI definitions into `crates/sift-cli/src/cli.rs`; main binary and docs generator share the same `Cli` definition.
+- Added `crates/sift-cli/examples/gen_cli_docs.rs` and `scripts/gen_cli_docs.sh`: generates bash/zsh/fish/PowerShell completions and clap-mangen man pages into `docs/generated/`, with `--check` drift mode.
+- Committed generated artifacts (`docs/generated/`); CI runs the drift check on Linux; release archives include `completions/` and `man/`; `install.sh` installs them under `<prefix>/share/`.
+- Added `clap_complete`/`clap_mangen` dev-dependencies (locked compatible with Rust 1.89).
+- Added integration tests: documented quickstart with custom dirs (scan → plan → review → clean dry-run → apply → undo → dates apply → audit → undo), `--help`/docs command alignment, generated artifact checks.
+- Docs updated (`README`, `00`, `07`, `08` historical note, `09`, `10` model name, `roadmap`, `WORKLOG`). 115 default tests (91 core + 24 CLI) pass.
+
 ## 2026-12-26 — JSON envelope v1, exit contract, schemas, and golden tests
 
 - Envelope v1 fields: `schema_version`, `cli_version`, `command`, `operation_id`, `ok`, `partial`, `errors`, `warnings`, `data`.

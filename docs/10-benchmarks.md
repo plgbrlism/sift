@@ -72,8 +72,8 @@ cleanup dominated). Linear projection from 100k (not a measurement):
 
 The 1M gate is **open**: rerun `scripts/bench_scale.py --sizes 1m --stages scan,dedup`
 on a filesystem optimized for many small files (or larger timeout / more
-sharded directories), and add real-media embed/cluster/classify rows once the
-default SigLIP2 model (~4.6 GB) is downloaded.
+sharded directories), and add real-media embed/cluster/classify rows with the
+default MobileCLIP2-S2 model (~405 MB) and representative media.
 
 ## Live Model Measurements (Batch 20 follow-up)
 

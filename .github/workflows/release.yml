@@ -39,6 +39,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item target/release/sift.exe "dist/$name/sift.exe"
           Copy-Item README.md, LICENSE, ACKNOWLEDGEMENTS.md, install.sh, install.ps1 "dist/$name/"
+          if (Test-Path docs/generated) {
+            Copy-Item docs/generated/completions "dist/$name/completions" -Recurse
+            Copy-Item docs/generated/man "dist/$name/man" -Recurse
+          }
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
           (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "dist/$name.zip.sha256"
       - uses: actions/upload-artifact@v4

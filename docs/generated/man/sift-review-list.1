@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH list 1  "list " 
+.SH NAME
+list \- list duplicate groups and current decisions
+.SH SYNOPSIS
+\fBlist\fR [\fB\-\-plan\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+list duplicate groups and current decisions
+.SH OPTIONS
+.TP
+\fB\-\-plan\fR \fI<PLAN>\fR
+dedup plan manifest; defaults to <data\-dir>/manifests/dedup.plan.json
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH dates 1  "dates " 
+.SH NAME
+dates \- move media into dated folders; dry\-run unless \-\-apply; default month
+.SH SYNOPSIS
+\fBdates\fR [\fB\-\-granularity\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+move media into dated folders; dry\-run unless \-\-apply; default month
+.SH OPTIONS
+.TP
+\fB\-\-granularity\fR \fI<GRANULARITY>\fR [default: month]
+group granularity
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+year
+.IP \(bu 2
+month
+.IP \(bu 2
+week
+.RE
+.TP
+\fB\-\-apply\fR
+move files into <out>/Dates/<date\-key>/<folder\-name>/<relative\-path>
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

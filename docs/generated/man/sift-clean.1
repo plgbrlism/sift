@@ -1,0 +1,19 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH clean 1  "clean " 
+.SH NAME
+clean \- move verified duplicate copies to the OS trash/recycle bin (dry\-run unless \-\-apply)
+.SH SYNOPSIS
+\fBclean\fR [\fB\-\-plan\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+move verified duplicate copies to the OS trash/recycle bin (dry\-run unless \-\-apply)
+.SH OPTIONS
+.TP
+\fB\-\-plan\fR \fI<PLAN>\fR
+dedup plan manifest; defaults to <data\-dir>/manifests/dedup.plan.json
+.TP
+\fB\-\-apply\fR
+actually move duplicate copies to trash
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

@@ -54,6 +54,25 @@ sift organize --taxonomy FILE [--model ID] [--apply]
 
 `manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 1, scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
 
+## Completions and man pages
+
+`scripts/gen_cli_docs.sh` regenerates shell completions and man pages from the same clap definition used by `sift --help`:
+
+```text
+docs/generated/completions/sift.bash
+docs/generated/completions/sift.zsh
+docs/generated/completions/sift.fish
+docs/generated/completions/sift.ps1
+docs/generated/man/sift.1
+docs/generated/man/sift-<command>.1
+```
+
+Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs this on Linux. Release archives contain `completions/` and `man/`; `install.sh` installs them under `<prefix>/share/`. Completions are generated for the default CLI build; semantic commands exist only with `--features semantic`.
+
+## Tested examples
+
+`crates/sift-cli/tests/contract.rs` runs the documented quickstart against temporary roots with custom `--out`, `--data-dir`, and `--cache-dir`: scan, exact dedup plan, review list, clean dry-run, dedup apply, undo, date sort apply, audit CSV, and undo. It also runs the CI/cleanup paths in `tests/move_safety.rs`. Use `--progress never` in scripts and `--json` for one envelope on stdout.
+
 ## Output layout
 
 ```text

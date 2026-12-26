@@ -1,8 +1,9 @@
 # Dedup Accuracy Evaluation
 
 `sift eval --set <DIR>` measures dedup false-positive and miss rates against a
-labeled set. Results are written to stdout/JSON and
-`<data-dir>/manifests/eval.json`.
+labeled set. Results are written as envelope v1 JSON (`docs/schemas/v1/eval.schema.json`)
+and `<data-dir>/manifests/eval.json`. Eval measures detection only; non-exact
+kinds remain review-only.
 
 ## Labeled Set Format
 

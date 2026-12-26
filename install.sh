@@ -67,6 +67,32 @@ else
 fi
 
 echo "installed sift to $bin_dir/sift"
+
+install_share() {
+    src="$1"
+    dest="$2"
+    mode="$3"
+    if [ "$(id -u)" = 0 ]; then
+        install -d "$dest"
+        install -m "$mode" "$src" "$dest/"
+    elif mkdir -p "$dest" 2>/dev/null && [ -w "$dest" ]; then
+        install -m "$mode" "$src" "$dest/"
+    else
+        sudo install -d "$dest"
+        sudo install -m "$mode" "$src" "$dest/"
+    fi
+}
+
+if [ -d docs/generated ]; then
+    install_share docs/generated/completions/sift.bash "$prefix/share/bash-completion/completions" 644
+    install_share docs/generated/completions/sift.zsh "$prefix/share/zsh/site-functions" 644
+    install_share docs/generated/completions/sift.fish "$prefix/share/fish/vendor_completions.d" 644
+    for page in docs/generated/man/*.1; do
+        install_share "$page" "$prefix/share/man/man1" 644
+    done
+    echo "installed shell completions and man pages under $prefix/share"
+fi
+
 case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *) echo "note: add $bin_dir to PATH" ;;

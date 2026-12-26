@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH apply 1  "apply " 
+.SH NAME
+apply \- move duplicate copies into <out>/Duplicates/Staged/<plan\-hash>/; originals untouched
+.SH SYNOPSIS
+\fBapply\fR [\fB\-\-plan\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+move duplicate copies into <out>/Duplicates/Staged/<plan\-hash>/; originals untouched
+.SH OPTIONS
+.TP
+\fB\-\-plan\fR \fI<PLAN>\fR
+plan manifest; defaults to <data\-dir>/manifests/dedup.plan.json
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

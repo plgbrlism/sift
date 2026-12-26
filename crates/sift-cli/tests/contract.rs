@@ -377,3 +377,91 @@ fn every_command_schema_exists_and_is_valid_json() {
         assert_eq!(schema["properties"]["command"]["const"], cmd);
     }
 }
+
+#[test]
+fn documented_quickstart_runs_with_custom_dirs() {
+    let s = Sandbox::new("quickstart");
+    let a = s.root.join("a.jpg");
+    let b = s.root.join("b.jpg");
+    let dated = s.root.join("IMG_20240707_160000.jpg");
+    fs::write(&a, b"same").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(&b, b"same").unwrap();
+    fs::write(&dated, b"dated").unwrap();
+
+    let v = s.ok_json(&["scan", &s.root_arg(), "--json"]);
+    assert_schema("scan", &v);
+    let v = s.ok_json(&["dedup", "plan", "--json"]);
+    assert_schema("dedup plan", &v);
+    let v = s.ok_json(&["review", "list", "--json"]);
+    assert_schema("review list", &v);
+    let v = s.ok_json(&["clean", "--json"]);
+    assert_schema("clean", &v);
+    assert_eq!(v["data"]["applied"], false);
+    let v = s.ok_json(&["dedup", "apply", "--json"]);
+    assert_schema("dedup apply", &v);
+    assert_eq!(v["data"]["placed"], 1);
+    let v = s.ok_json(&["undo", "--json"]);
+    assert_schema("undo", &v);
+    assert!(a.exists() && b.exists() && dated.exists());
+    let v = s.ok_json(&["dates", "--apply", "--json"]);
+    assert_schema("dates", &v);
+    assert!(v["data"]["placed"].as_u64().unwrap_or(0) >= 1);
+    let v = s.ok_json(&["audit", "--format", "csv", "--json"]);
+    assert_schema("audit", &v);
+    let v = s.ok_json(&["undo", "--json"]);
+    assert_schema("undo", &v);
+    assert!(a.exists() && b.exists() && dated.exists());
+}
+
+#[test]
+fn help_and_generated_artifacts_match_cli() {
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout);
+    for cmd in [
+        "scan", "status", "dedup", "review", "doctor", "dates", "audit", "run", "clean", "eval",
+        "undo",
+    ] {
+        assert!(help.contains(cmd), "help missing command {cmd}");
+    }
+    let docs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-cli-and-config.md");
+    let docs = fs::read_to_string(docs_path).unwrap();
+    for cmd in [
+        "sift scan",
+        "sift status",
+        "sift dedup plan",
+        "sift review list",
+        "sift doctor",
+        "sift dates",
+        "sift audit",
+        "sift run",
+        "sift clean",
+        "sift eval",
+        "sift undo",
+    ] {
+        assert!(docs.contains(cmd), "docs/07 missing `{cmd}`");
+    }
+
+    let generated = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/generated");
+    for file in [
+        "completions/sift.bash",
+        "completions/sift.zsh",
+        "completions/sift.fish",
+        "completions/sift.ps1",
+        "man/sift.1",
+        "man/sift-dedup.1",
+        "man/sift-dedup-plan.1",
+    ] {
+        let p = generated.join(file);
+        let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        assert!(!text.is_empty(), "{} is empty", p.display());
+    }
+    let bash = fs::read_to_string(generated.join("completions/sift.bash")).unwrap();
+    assert!(bash.contains("dedup"));
+    let man = fs::read_to_string(generated.join("man/sift.1")).unwrap();
+    assert!(man.contains(".TH sift 1"));
+}

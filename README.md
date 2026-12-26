@@ -26,6 +26,20 @@ Semantic tagging is opt-in:
 cargo build --release --features semantic
 ```
 
+## Completions and man pages
+
+Generated from the clap CLI definition:
+
+```text
+docs/generated/completions/sift.bash
+docs/generated/completions/sift.zsh
+docs/generated/completions/sift.fish
+docs/generated/completions/sift.ps1
+docs/generated/man/sift*.1
+```
+
+Regenerate with `./scripts/gen_cli_docs.sh`; check drift with `./scripts/gen_cli_docs.sh --check`. Release archives include `completions/` and `man/`, and `install.sh` installs them under `share/`.
+
 ## Quick start
 
 ```sh

@@ -19,6 +19,11 @@ bundle="$stage/sift-$version-$target"
 mkdir -p "$bundle"
 cp "$bin" "$bundle/sift"
 cp README.md LICENSE ACKNOWLEDGEMENTS.md install.sh install.ps1 "$bundle/"
+if [ -d docs/generated ]; then
+    mkdir -p "$bundle/completions" "$bundle/man"
+    cp docs/generated/completions/* "$bundle/completions/"
+    cp docs/generated/man/* "$bundle/man/"
+fi
 chmod 755 "$bundle/sift" "$bundle/install.sh"
 tar -C "$stage" -czf "$dist/sift-$version-$target.tar.gz" "sift-$version-$target"
 (cd "$dist" && shasum -a 256 "sift-$version-$target.tar.gz" > "sift-$version-$target.tar.gz.sha256" 2>/dev/null \

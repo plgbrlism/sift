@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH audit 1  "audit " 
+.SH NAME
+audit \- export audit report (CSV or HTML) from journal and manifests
+.SH SYNOPSIS
+\fBaudit\fR [\fB\-\-format\fR] [\fB\-\-file\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+export audit report (CSV or HTML) from journal and manifests
+.SH OPTIONS
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR [default: html]
+output format
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+csv
+.IP \(bu 2
+html
+.RE
+.TP
+\fB\-\-file\fR \fI<FILE>\fR
+output file; defaults to <data\-dir>/manifests/audit.<csv|html>
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
