@@ -19,8 +19,8 @@ impl Screen {
         {
             &[
                 Screen::Library,
-                Screen::Sort,
                 Screen::Dedup,
+                Screen::Sort,
                 Screen::Ai,
                 Screen::History,
             ]
@@ -29,8 +29,8 @@ impl Screen {
         {
             &[
                 Screen::Library,
-                Screen::Sort,
                 Screen::Dedup,
+                Screen::Sort,
                 Screen::History,
             ]
         }
@@ -38,10 +38,10 @@ impl Screen {
 
     pub fn label(self) -> &'static str {
         match self {
-            Screen::Library => "Library",
-            Screen::Sort => "Sort",
-            Screen::Dedup => "Dedup",
-            Screen::Ai => "AI",
+            Screen::Library => "Photos",
+            Screen::Sort => "Dates",
+            Screen::Dedup => "Duplicates",
+            Screen::Ai => "Tags",
             Screen::History => "History",
         }
     }
@@ -94,21 +94,21 @@ impl OpKind {
     pub fn label(self) -> &'static str {
         match self {
             OpKind::Scan => "Scan",
-            OpKind::PlanDates => "Sort plan",
+            OpKind::PlanDates => "Preview dates",
             OpKind::ApplyDates => "Sort files",
-            OpKind::PlanDedup => "Dedup plan",
-            OpKind::ApplyDedup => "Stage copies",
-            OpKind::Clean => "Clean files",
-            OpKind::Review => "Make review",
+            OpKind::PlanDedup => "Find duplicates",
+            OpKind::ApplyDedup => "Keep copies",
+            OpKind::Clean => "Remove duplicates",
+            OpKind::Review => "Load review",
             OpKind::Undo => "Undo",
-            OpKind::Audit => "Make audit",
-            OpKind::Doctor => "Run doctor",
-            OpKind::ModelsFetch => "Fetch model",
-            OpKind::Embed => "Index media",
-            OpKind::Cluster => "Cluster media",
-            OpKind::Classify => "Label media",
-            OpKind::OrganizePlan => "Label plan",
-            OpKind::OrganizeApply => "Sort labels",
+            OpKind::Audit => "Audit",
+            OpKind::Doctor => "Doctor",
+            OpKind::ModelsFetch => "Download model",
+            OpKind::Embed => "Prepare model",
+            OpKind::Cluster => "Visual groups",
+            OpKind::Classify => "Tag photos",
+            OpKind::OrganizePlan => "Preview tags",
+            OpKind::OrganizeApply => "Copy tagged",
         }
     }
 }
@@ -126,19 +126,19 @@ impl ConfirmAction {
     pub fn title(self) -> &'static str {
         match self {
             ConfirmAction::ApplyDates => "Sort files?",
-            ConfirmAction::ApplyDedup => "Stage copies?",
-            ConfirmAction::CleanDedup => "Clean duplicates?",
-            ConfirmAction::Organize => "Copy labels?",
-            ConfirmAction::Undo => "Undo actions?",
+            ConfirmAction::ApplyDedup => "Keep copies?",
+            ConfirmAction::CleanDedup => "Remove duplicates?",
+            ConfirmAction::Organize => "Copy tagged?",
+            ConfirmAction::Undo => "Undo action?",
         }
     }
 
     pub fn action(self) -> &'static str {
         match self {
             ConfirmAction::ApplyDates => "Sort files",
-            ConfirmAction::ApplyDedup => "Stage copies",
-            ConfirmAction::CleanDedup => "Clean files",
-            ConfirmAction::Organize => "Copy labels",
+            ConfirmAction::ApplyDedup => "Keep copies",
+            ConfirmAction::CleanDedup => "Remove copies",
+            ConfirmAction::Organize => "Copy tagged",
             ConfirmAction::Undo => "Undo",
         }
     }
@@ -254,15 +254,38 @@ pub struct AiSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewCopyView {
+    pub path: String,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewGroupView {
+    pub id: String,
+    pub kind: String,
+    pub keeper: String,
+    pub keeper_size: i64,
+    pub copies: Vec<ReviewCopyView>,
+    pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaxonomyTag {
+    pub name: String,
+    pub prompts: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistorySummary {
-    pub id: i64,
+    pub op_id: String,
     pub ts: String,
     pub op: String,
     pub kind: String,
     pub status: String,
-    pub src: String,
-    pub dst: String,
-    pub hash: String,
+    pub entries: usize,
+    pub failed: usize,
+    pub restored: usize,
+    pub reversible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -319,7 +342,10 @@ pub struct AppModel {
     pub clean: Option<CleanSummary>,
     pub ai: Option<AiSummary>,
     pub overview: Option<OverviewSummary>,
-    pub history: Vec<HistorySummary>,
+    pub operations: Vec<HistorySummary>,
+    pub review_groups: Vec<ReviewGroupView>,
+    pub review_index: usize,
+    pub taxonomy: Vec<TaxonomyTag>,
 }
 
 impl AppModel {
@@ -346,7 +372,10 @@ impl AppModel {
             clean: None,
             ai: None,
             overview: None,
-            history: Vec::new(),
+            operations: Vec::new(),
+            review_groups: Vec::new(),
+            review_index: 0,
+            taxonomy: Vec::new(),
         }
     }
 
@@ -369,6 +398,8 @@ impl AppModel {
         self.undo = None;
         self.clean = None;
         self.ai = None;
+        self.review_groups.clear();
+        self.review_index = 0;
         self.error = None;
         self.confirm = None;
     }
@@ -435,66 +466,37 @@ impl AppModel {
     fn apply_payload(&mut self, payload: UiPayload) -> String {
         match payload {
             UiPayload::Scanned(scan) => {
-                let message = format!(
-                    "Scanned {} files · {} errors",
-                    scan.files_found, scan.errors
-                );
                 self.scan = Some(scan);
-                message
+                "Scan finished".into()
             }
             UiPayload::Dates(timeline) => {
                 let message = if timeline.applied {
-                    format!(
-                        "Moved {} files · {} errors",
-                        timeline.placed, timeline.errors
-                    )
+                    "Sort finished".into()
                 } else {
-                    format!(
-                        "Plan: {} files · {} groups · {} errors",
-                        timeline.total_files, timeline.groups, timeline.errors
-                    )
+                    "Date preview ready".into()
                 };
                 self.dates = Some(timeline);
                 message
             }
             UiPayload::DedupPlanned(dedup) => {
-                let message = format!(
-                    "{} groups · {} copies · {}",
-                    dedup.groups,
-                    dedup.copies,
-                    human_bytes_ui(dedup.bytes_reclaimable)
-                );
                 self.dedup = Some(dedup);
-                message
+                "Duplicates ready".into()
             }
             UiPayload::DedupApplied(apply) => {
-                let message = format!(
-                    "{} moved · {} skipped · {} conflicts",
-                    apply.placed, apply.skipped, apply.conflicts
-                );
                 self.apply = Some(apply);
-                message
+                "Copies kept".into()
             }
             UiPayload::Reviewed(review) => {
-                let message = format!("{} groups · {} previews", review.groups, review.thumbs_ok);
                 self.review = Some(review);
-                message
+                "Review ready".into()
             }
             UiPayload::Undone(undo) => {
-                let message = format!(
-                    "Restored {} · removed {} · {} errors",
-                    undo.restored, undo.removed, undo.errors
-                );
                 self.undo = Some(undo);
-                message
+                "Undo finished".into()
             }
             UiPayload::Cleaned(clean) => {
-                let message = format!(
-                    "{} moved · {} skipped · {} errors",
-                    clean.moved, clean.skipped, clean.errors
-                );
                 self.clean = Some(clean);
-                message
+                "Duplicates removed".into()
             }
             UiPayload::Ai(ai) => {
                 let message = format!("{} · {} items", ai.step, ai.lines.len());
@@ -505,9 +507,18 @@ impl AppModel {
         }
     }
 
-    pub fn apply_sync(&mut self, overview: OverviewSummary, history: Vec<HistorySummary>) {
+    pub fn apply_sync(&mut self, overview: OverviewSummary, operations: Vec<HistorySummary>) {
         self.overview = Some(overview);
-        self.history = history;
+        self.operations = operations;
+    }
+
+    pub fn set_review_groups(&mut self, groups: Vec<ReviewGroupView>) {
+        self.review_groups = groups;
+        self.review_index = 0;
+    }
+
+    pub fn set_taxonomy(&mut self, tags: Vec<TaxonomyTag>) {
+        self.taxonomy = tags;
     }
 
     pub fn request_confirm(&mut self, action: ConfirmAction) {
@@ -522,19 +533,6 @@ impl AppModel {
 
     pub fn clear_error(&mut self) {
         self.error = None;
-    }
-}
-
-fn human_bytes_ui(bytes: i64) -> String {
-    let bytes = bytes.max(0) as f64;
-    if bytes >= 1_073_741_824.0 {
-        format!("{:.1} GB", bytes / 1_073_741_824.0)
-    } else if bytes >= 1_048_576.0 {
-        format!("{:.1} MB", bytes / 1_048_576.0)
-    } else if bytes >= 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else {
-        format!("{} B", bytes as i64)
     }
 }
 
@@ -595,7 +593,7 @@ mod tests {
             })),
         );
         assert!(m.busy.is_none());
-        assert!(m.last_result.as_deref().unwrap().contains("Plan"));
+        assert_eq!(m.last_result.as_deref(), Some("Date preview ready"));
         assert_eq!(m.dates.as_ref().unwrap().groups, 2);
     }
 
@@ -644,17 +642,18 @@ mod tests {
                 history_entries: 2,
             },
             vec![HistorySummary {
-                id: 1,
+                op_id: "op-1".into(),
                 ts: "now".into(),
                 op: "move:dates:2024-01".into(),
                 kind: "2024-01".into(),
                 status: "ok".into(),
-                src: "/a".into(),
-                dst: "/b".into(),
-                hash: "h".into(),
+                entries: 3,
+                failed: 0,
+                restored: 0,
+                reversible: true,
             }],
         );
         assert_eq!(m.overview.as_ref().unwrap().files, 3);
-        assert_eq!(m.history.len(), 1);
+        assert_eq!(m.operations.len(), 1);
     }
 }

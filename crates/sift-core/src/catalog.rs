@@ -41,6 +41,21 @@ pub struct HistoryEntry {
     pub status: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OperationSummary {
+    pub op_id: String,
+    pub ts: String,
+    pub ts_epoch: i64,
+    pub op: String,
+    pub kind: String,
+    pub status: String,
+    pub entries: usize,
+    pub ok: usize,
+    pub failed: usize,
+    pub restored: usize,
+    pub reversible: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct JournalRecord {
     pub ts_epoch: i64,
@@ -497,6 +512,68 @@ impl Catalog {
         for row in rows {
             out.push(row?);
         }
+        Ok(out)
+    }
+
+    /// User-action operations grouped by operation id, newest first.
+    pub fn operation_summaries(&self) -> Result<Vec<OperationSummary>> {
+        let rows = self.journal_history()?;
+        let mut out: Vec<OperationSummary> = Vec::new();
+        let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for row in rows {
+            if row.status == "intent" || row.op == "undo" || row.op.starts_with("undo:") {
+                continue;
+            }
+            let key = if row.op_id.is_empty() {
+                format!("legacy-{}", row.id)
+            } else {
+                row.op_id.clone()
+            };
+            let restored = row.status == "restored";
+            let ok = row.status == "ok";
+            let failed = row.status == "failed";
+            if let Some(&i) = index.get(&key) {
+                let item = &mut out[i];
+                item.entries += 1;
+                item.ok += usize::from(ok);
+                item.failed += usize::from(failed);
+                item.restored += usize::from(restored);
+                item.ts_epoch = item.ts_epoch.max(row.ts_epoch);
+            } else {
+                index.insert(key.clone(), out.len());
+                out.push(OperationSummary {
+                    op_id: key,
+                    ts: row.ts.clone(),
+                    ts_epoch: row.ts_epoch,
+                    op: row.op.clone(),
+                    kind: row.kind.clone(),
+                    status: "ok".into(),
+                    entries: 1,
+                    ok: usize::from(ok),
+                    failed: usize::from(failed),
+                    restored: usize::from(restored),
+                    reversible: false,
+                });
+            }
+        }
+        for item in &mut out {
+            item.status = if item.entries > 0 && item.restored == item.entries {
+                "restored".into()
+            } else if item.failed > 0 && item.ok == 0 && item.restored == 0 {
+                "failed".into()
+            } else if item.failed > 0 || item.restored > 0 {
+                "partial".into()
+            } else {
+                "ok".into()
+            };
+            let reversible_op = item.op.starts_with("move:")
+                || item.op.starts_with("clean:")
+                || item.op.starts_with("organize:")
+                || item.op.starts_with("cluster:")
+                || item.op.starts_with("quarantine:");
+            item.reversible = reversible_op && item.status != "restored" && item.ok > 0;
+        }
+        out.sort_by_key(|item| std::cmp::Reverse(item.ts_epoch));
         Ok(out)
     }
 

@@ -128,16 +128,16 @@ pub(crate) fn journal_start(
     Ok((id, op_id))
 }
 
-/// Journals a clean intent before the trash move (destination learned after moving).
-pub(crate) fn journal_start_clean(
+/// Journals an intent under a caller-owned operation id.
+pub(crate) fn journal_start_with_op_id(
     cat: &mut Catalog,
+    op_id: &str,
     op: &str,
     src: &str,
+    dst: &str,
     hash: &str,
-) -> Result<(i64, String)> {
-    let op_id = new_op_id();
-    let id = cat.insert_journal_meta(&op_id, op, src, "", hash, "", "intent")?;
-    Ok((id, op_id))
+) -> Result<i64> {
+    cat.insert_journal(op_id, op, src, dst, hash, "intent")
 }
 
 fn debug_failpoint() -> Option<String> {

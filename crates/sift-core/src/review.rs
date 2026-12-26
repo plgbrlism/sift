@@ -7,7 +7,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
-use crate::dedup::{Group, Plan};
+use crate::dedup::{FileRef, Group, Plan};
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::signature::load_image;
@@ -34,13 +34,180 @@ pub struct DecisionGroup {
     pub copies: Vec<String>,
     #[serde(default)]
     pub decision: String,
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DecisionsFile {
-    #[serde(default)]
-    version: u32,
-    groups: Vec<DecisionGroup>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewGroup {
+    pub id: String,
+    pub kind: String,
+    pub keeper: FileRef,
+    pub copies: Vec<FileRef>,
+    pub review_only: bool,
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DecisionsFile {
+    #[serde(default = "decisions_version")]
+    pub version: u32,
+    pub groups: Vec<DecisionGroup>,
+}
+
+fn decisions_version() -> u32 {
+    2
+}
+
+#[derive(Debug, Clone)]
+pub struct Decisions {
+    pub version: u32,
+    pub approved: HashSet<String>,
+}
+
+pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("read decisions {}", path.display()))?;
+    let decisions: DecisionsFile = serde_json::from_str(&text)
+        .with_context(|| format!("parse decisions {}", path.display()))?;
+    if !(0..=2).contains(&decisions.version) {
+        bail!(
+            "unsupported decisions version {} in {}; expected 1 or 2",
+            decisions.version,
+            path.display()
+        );
+    }
+    let by_id: HashMap<String, &Group> = plan.groups.iter().map(|g| (group_id(g), g)).collect();
+    let mut approved = HashSet::new();
+    for d in &decisions.groups {
+        let Some(current) = by_id.get(&d.id) else {
+            bail!(
+                "decision group {} is not in the current dedup plan; regenerate the review page",
+                d.id
+            );
+        };
+        let current_copies: Vec<String> = current.copies.iter().map(|c| c.path.clone()).collect();
+        if current.keeper.path != d.keeper || current_copies != d.copies {
+            bail!(
+                "decision group {} does not match the current dedup plan; regenerate the review page",
+                d.id
+            );
+        }
+        if decisions.version >= 2 {
+            for copy in &d.remove {
+                if copy == &d.keeper || !current_copies.contains(copy) {
+                    bail!("decision group {} has invalid remove path", d.id);
+                }
+                approved.insert(copy.clone());
+            }
+            match d.decision.as_str() {
+                "" | "reject" => {}
+                "approve" => {
+                    approved.extend(current_copies.iter().cloned());
+                }
+                other => bail!(
+                    "unknown decision {other:?} for group {} (expected approve or reject)",
+                    d.id
+                ),
+            }
+        } else {
+            match d.decision.as_str() {
+                "" | "reject" => {}
+                "approve" => {
+                    for c in &d.copies {
+                        approved.insert(c.clone());
+                    }
+                }
+                other => bail!(
+                    "unknown decision {other:?} for group {} (expected approve or reject)",
+                    d.id
+                ),
+            }
+        }
+    }
+    Ok(Decisions {
+        version: decisions.version,
+        approved,
+    })
+}
+
+/// Load approved copy paths from a decisions file, validating against the current plan.
+pub fn approved_copies(path: &Path, plan: &Plan) -> Result<HashSet<String>> {
+    Ok(read_decisions(path, plan)?.approved)
+}
+
+/// Load all duplicate groups with current per-copy decisions.
+pub fn load_review_groups(plan_path: &Path, decisions_path: &Path) -> Result<Vec<ReviewGroup>> {
+    let text = fs::read_to_string(plan_path)
+        .with_context(|| format!("read plan {}", plan_path.display()))?;
+    let plan: Plan = serde_json::from_str(&text)
+        .with_context(|| format!("parse plan {}", plan_path.display()))?;
+    let decisions = if decisions_path.is_file() {
+        Some(read_decisions(decisions_path, &plan)?)
+    } else {
+        None
+    };
+    let mut groups = Vec::with_capacity(plan.groups.len());
+    for group in &plan.groups {
+        let id = group_id(group);
+        let remove = decisions
+            .as_ref()
+            .map(|d| {
+                let copies: Vec<String> = group.copies.iter().map(|c| c.path.clone()).collect();
+                if d.version >= 2 {
+                    copies
+                        .into_iter()
+                        .filter(|path| d.approved.contains(path))
+                        .collect()
+                } else {
+                    copies
+                        .into_iter()
+                        .filter(|path| d.approved.contains(path))
+                        .collect()
+                }
+            })
+            .unwrap_or_default();
+        groups.push(ReviewGroup {
+            id,
+            kind: group.kind.clone(),
+            keeper: group.keeper.clone(),
+            copies: group.copies.clone(),
+            review_only: group.review_only,
+            remove,
+        });
+    }
+    Ok(groups)
+}
+
+/// Save per-copy review decisions atomically as schema version 2.
+pub fn save_review_decisions(path: &Path, groups: &[DecisionGroup]) -> Result<()> {
+    let mut clean = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut remove = Vec::new();
+        for path in &group.remove {
+            if *path != group.keeper && group.copies.contains(path) && !remove.contains(path) {
+                remove.push(path.clone());
+            }
+        }
+        clean.push(DecisionGroup {
+            id: group.id.clone(),
+            kind: group.kind.clone(),
+            keeper: group.keeper.clone(),
+            copies: group.copies.clone(),
+            decision: String::new(),
+            remove,
+        });
+    }
+    let file = DecisionsFile {
+        version: 2,
+        groups: clean,
+    };
+    let body = format!(
+        "{}
+",
+        serde_json::to_string_pretty(&file)?
+    );
+    fsutil::atomic_write(path, body.as_bytes())
 }
 
 pub struct ReviewOptions {
@@ -226,51 +393,6 @@ refresh();
 "#
 }
 
-/// Load approved copy paths from a decisions file, validating against the current plan.
-pub fn approved_copies(path: &Path, plan: &Plan) -> Result<HashSet<String>> {
-    let text =
-        fs::read_to_string(path).with_context(|| format!("read decisions {}", path.display()))?;
-    let decisions: DecisionsFile = serde_json::from_str(&text)
-        .with_context(|| format!("parse decisions {}", path.display()))?;
-    if decisions.version != 0 && decisions.version != 1 {
-        bail!(
-            "unsupported decisions version {} in {}; expected 1",
-            decisions.version,
-            path.display()
-        );
-    }
-    let by_id: HashMap<String, &Group> = plan.groups.iter().map(|g| (group_id(g), g)).collect();
-    let mut approved = HashSet::new();
-    for d in &decisions.groups {
-        let Some(current) = by_id.get(&d.id) else {
-            bail!(
-                "decision group {} is not in the current dedup plan; regenerate the review page",
-                d.id
-            );
-        };
-        let current_copies: Vec<String> = current.copies.iter().map(|c| c.path.clone()).collect();
-        if current.keeper.path != d.keeper || current_copies != d.copies {
-            bail!(
-                "decision group {} does not match the current dedup plan; regenerate the review page",
-                d.id
-            );
-        }
-        match d.decision.as_str() {
-            "" | "reject" => {}
-            "approve" => {
-                for c in &d.copies {
-                    approved.insert(c.clone());
-                }
-            }
-            other => bail!(
-                "unknown decision {other:?} for group {} (expected approve or reject)",
-                d.id
-            ),
-        }
-    }
-    Ok(approved)
-}
-
 /// Build the static review page and preview thumbnails for review-only groups.
 pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport> {
     let start = Instant::now();
@@ -335,6 +457,7 @@ pub fn review(opts: &ReviewOptions, progress: &Progress) -> Result<ReviewReport>
             keeper: g.keeper.path.clone(),
             copies: copies.clone(),
             decision: String::new(),
+            remove: Vec::new(),
         });
         cards.push_str(&format!(
             r#"<section class="group" data-id="{}"><div class="ghead"><strong>{}</strong><span class="badge">kind: {}</span><span class="badge">keeper: {}</span><span class="muted">{} copy(s)</span></div><div class="pairs">"#,
@@ -496,6 +619,45 @@ mod tests {
         });
         fs::write(&path, serde_json::to_string(&bad).unwrap()).unwrap();
         assert!(approved_copies(&path, &plan).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn per_copy_decisions_save_and_validate() {
+        let dir = tmpdir("v2");
+        let plan = Plan {
+            groups: vec![group("/p/a.jpg", "/p/b.jpg")],
+            ..Default::default()
+        };
+        let id = group_id(&plan.groups[0]);
+        let path = dir.join("review.decisions.json");
+        save_review_decisions(
+            &path,
+            &[DecisionGroup {
+                id: id.clone(),
+                kind: "similar".into(),
+                keeper: "/p/a.jpg".into(),
+                copies: vec!["/p/b.jpg".into()],
+                decision: String::new(),
+                remove: vec!["/p/b.jpg".into()],
+            }],
+        )
+        .unwrap();
+        let approved = approved_copies(&path, &plan).unwrap();
+        assert!(approved.contains("/p/b.jpg"));
+        save_review_decisions(
+            &path,
+            &[DecisionGroup {
+                id,
+                kind: "similar".into(),
+                keeper: "/p/a.jpg".into(),
+                copies: vec!["/p/b.jpg".into()],
+                decision: String::new(),
+                remove: vec![],
+            }],
+        )
+        .unwrap();
+        assert!(approved_copies(&path, &plan).unwrap().is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 

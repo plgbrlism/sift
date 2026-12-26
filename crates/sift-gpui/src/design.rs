@@ -3,15 +3,15 @@
 use std::cell::Cell;
 
 pub const DEFAULT_SEED: u32 = 0x4A7C59;
-pub const RADIUS: f32 = 12.0;
+pub const RADIUS: f32 = 16.0;
 pub const SPACING: f32 = 8.0;
-pub const TITLEBAR_HEIGHT: f32 = 56.0;
-pub const TAB_HEIGHT: f32 = 44.0;
+pub const TITLEBAR_HEIGHT: f32 = 64.0;
+pub const TAB_HEIGHT: f32 = 48.0;
 pub const GRID_PADDING: f32 = 24.0;
 pub const GRID_GAP: f32 = 16.0;
 pub const ROW_HEIGHT: f32 = 192.0;
 pub const TILE_HEIGHT: f32 = 176.0;
-pub const MIN_TILE_WIDTH: f32 = 168.0;
+pub const MIN_TILE_WIDTH: f32 = 208.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
@@ -183,6 +183,6 @@ mod tests {
         let dark = Palette::from_seed(DEFAULT_SEED, true);
         assert!(dark.on_surface != dark.surface);
         assert!(dark.surface_container_lowest != dark.surface_container_highest);
-        assert_eq!(RADIUS, 12.0);
+        assert_eq!(RADIUS, 16.0);
     }
 }

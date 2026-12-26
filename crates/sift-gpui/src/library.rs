@@ -644,11 +644,11 @@ mod tests {
 
     #[test]
     fn grid_is_virtualized_by_row_and_resizes_columns() {
-        assert_eq!(grid_columns(1280.0), 6);
-        assert_eq!(grid_columns(800.0), 4);
+        assert_eq!(grid_columns(1280.0), 5);
+        assert_eq!(grid_columns(800.0), 3);
         assert_eq!(grid_columns(300.0), 2);
         assert_eq!(grid_columns(3000.0), 8);
-        assert_eq!(grid_rows(10_000, 6), 1667);
+        assert_eq!(grid_rows(10_000, 5), 2000);
         assert_eq!(grid_rows(0, 6), 0);
         assert_eq!(grid_rows(7, 0), 7);
     }

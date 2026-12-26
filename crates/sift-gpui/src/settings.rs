@@ -31,57 +31,11 @@ impl ThemeSetting {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TileDensity {
-    Small,
-    #[default]
-    Medium,
-    Large,
-}
-
-impl TileDensity {
-    pub const ALL: [TileDensity; 3] = [TileDensity::Small, TileDensity::Medium, TileDensity::Large];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            TileDensity::Small => "Small",
-            TileDensity::Medium => "Medium",
-            TileDensity::Large => "Large",
-        }
-    }
-
-    pub fn base_width(self) -> f32 {
-        match self {
-            TileDensity::Small => 136.0,
-            TileDensity::Medium => 176.0,
-            TileDensity::Large => 224.0,
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            TileDensity::Small => TileDensity::Medium,
-            TileDensity::Medium => TileDensity::Large,
-            TileDensity::Large => TileDensity::Large,
-        }
-    }
-
-    pub fn prev(self) -> Self {
-        match self {
-            TileDensity::Small => TileDensity::Small,
-            TileDensity::Medium => TileDensity::Small,
-            TileDensity::Large => TileDensity::Medium,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
     pub theme: ThemeSetting,
     pub seed_color: u32,
-    pub tile_density: TileDensity,
     pub last_screen: Screen,
     pub library_root: Option<PathBuf>,
     pub out_dir: Option<PathBuf>,
@@ -92,7 +46,6 @@ impl Default for UiSettings {
         Self {
             theme: ThemeSetting::System,
             seed_color: DEFAULT_SEED,
-            tile_density: TileDensity::Medium,
             last_screen: Screen::Library,
             library_root: None,
             out_dir: None,
@@ -167,7 +120,6 @@ mod tests {
         let settings = UiSettings {
             theme: ThemeSetting::Dark,
             seed_color: 0x2F5FB8,
-            tile_density: TileDensity::Large,
             last_screen: Screen::History,
             library_root: Some(PathBuf::from("/photos")),
             out_dir: Some(PathBuf::from("/out")),
@@ -183,11 +135,8 @@ mod tests {
     }
 
     #[test]
-    fn theme_and_density_cycles() {
+    fn theme_cycles() {
         assert_eq!(ThemeSetting::System.next(), ThemeSetting::Light);
         assert_eq!(ThemeSetting::Dark.next(), ThemeSetting::System);
-        assert_eq!(TileDensity::Small.next(), TileDensity::Medium);
-        assert_eq!(TileDensity::Large.next(), TileDensity::Large);
-        assert_eq!(TileDensity::Small.prev(), TileDensity::Small);
     }
 }

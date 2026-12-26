@@ -645,6 +645,13 @@ Status: 2026-12-25.
 - Animate each layout change with a 220 ms ease-out transition. The expanded tile grows from the clicked tile rect. Visible neighbors slide from old rects to new rects. Entering and leaving tiles fade. Scroll eases to center the expanded band.
 - Click another photo to retarget the expansion. Click the expanded tile or press `Esc` to collapse it with the reverse animation. Filter, search, navigation, resize, and density changes cancel the transition.
 
+## Update 2026-12-26: focused duplicate, date, tag workflow
+
+- Remove logo and persistent app name. Tabs renamed Photos, Duplicates, Dates, Tags, History; floating pill bar never hides. Menu adds Close and About sift last.
+- Fixed comfortable Material 3 sizes; remove tile density setting and Photos toolbar actions (scan, rescan, output, search, filters). One media count.
+- Duplicates review carousel with per-copy Keep both / Remove copy, schema v2 decisions, clean honors decisions. Auto plan on tab entry and match-chip changes. Dates auto-preview on granularity change. Tags structured editor and single Tag photos pipeline. History grouped operations with selective undo.
+- Core adds review group API, per-copy decision validation, operation summaries, filtered undo, structured taxonomy load/save.
+
 ## Update 2026-12-26: one-window Material 3 expressive shell
 
 - Remove the sidebar and fixed right details panel. Add a custom title bar with app mark, centered floating pill tabs, hamburger, and working minimize, maximize, and close controls. Media expansion replaces tabs with back, filename, and window controls.

@@ -1314,4 +1314,23 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo test --locked` pass: core 81, CLI integration 12, GPUI lib 17 + bin 2.
 - `cargo build -p sift-gpui` and `cargo check -p sift-gpui --features semantic` pass.
 - Wayland smoke with empty data/cache dirs: app opened, worker created catalog and lock, no stderr; screen capture showed custom titlebar/pill tabs/empty Library/menu overlay. Output folder selection and real-folder pilot remain manual checks.
+---
+
+## 2026-12-26 - Focused duplicate/date/tag workflow and history grouping
+
+### Achieved
+- UI shell: removed persistent logo/name; always-visible floating pill tabs now labelled Photos, Duplicates, Dates, Tags (semantic build), History; menu Close + About sift last. Fixed comfortable sizes (48px controls, 64px title bar, 44px pills, 16px body, 28px metrics). Removed density setting/toolbar actions; Photos has one media count.
+- Duplicates: auto plan on entry and kind changes; standard match labels; in-app carousel with keeper/duplicate previews, Keep both / Remove copy, persisted per-copy decisions and one Remove N copies action.
+- Dates: granularity changes auto-preview; removed Preview button.
+- Tags: structured tag editor with add/remove and prompt words; Download model + Tag photos (embed then classify) + Copy tagged; removed separate index/cluster/label/plan/apply buttons from primary UI.
+- History: operation cards grouped by op_id and selective Undo per operation; removed per-file table and refresh button.
+- Core: review decisions schema v2 per-copy `remove`, `load_review_groups`, `save_review_decisions`; `clean` honors v2 decisions for all groups; mover/clean/organize/cluster share operation ids per action; `operation_summaries`, `undo_operation`; structured `TaxonomySpec` load/save. Tests added for per-copy decisions, clean decisions, taxonomy roundtrip; GPUI worker test covers selective undo.
+- Docs updated: README desktop section, 02 architecture, 03 constraints, 12 UI architecture, roadmap, WORKLOG.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked -p sift-gpui` pass.
+- Semantic check `cargo check -p sift-gpui --features semantic` pass.
+- Core targeted tests pass: review v2, clean decisions, taxonomy spec save.
+- Wayland smoke screenshot showed no logo, top pill bar, comfortable controls.
+
 

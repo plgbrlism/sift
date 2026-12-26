@@ -49,6 +49,16 @@ updating journal statuses/paths in one transaction. Reconcile handles `undo:move
 - Output folders no longer default to `sift-archive` in the GUI. `fsutil::place_no_replace` copies through a synced temp and no-replace rename; organize and cluster no longer create hardlinks.
 - Backend reachability: Library scan, Sort year/month/week preview/apply, Dedup kind toggles/preview/stage/clean/review, AI model download/index/cluster/label/plan/apply (semantic feature), History undo, menu audit/doctor. Video files appear in the bento grid with ffmpeg frame thumbnails.
 
+### Focused workflow pass (2026-12-26)
+
+- Removed persistent logo and app name from the window chrome. The top floating pill bar is always visible: Photos, Duplicates, Dates, optional Tags, History. Hamburger menu: Settings, Audit, Doctor, Close, About sift last. No sidebar.
+- Fixed comfortable density and typography: 48 px controls, 64 px title bar, 44 px pills, 16 px body text, 28 px metrics. Tile density setting removed. Photos toolbar removed; folder choice auto-scans, scan/rescan/output buttons removed, one photo/video count only.
+- Duplicates: standard labels; auto plan on entry and match-chip changes. In-app review carousel with large keeper/duplicate previews, Keep both / Remove copy per candidate, progress, immediate per-copy decision save, and one Remove N copies action. Core decisions schema v2 and clean now honor per-copy decisions for all groups.
+- Dates: granularity changes auto-preview; no Preview button; one Sort files apply.
+- Tags: structured tag editor (add name/prompts, remove tag), one explicit model download, one Tag photos action that indexes and classifies, optional Copy tagged. Cluster/plan plumbing removed from primary UI.
+- History: grouped operation cards by operation id; selective per-operation undo via `Engine::undo_operation`; no refresh button or per-file table.
+- Navigation writes one operation id per move batch or clean run so history groups correctly.
+
 ### Linux Material Design 2 desktop MVP (2026-12-25)
 
 - `crates/sift-gpui` is now the Linux Wayland GPUI desktop MVP using pinned `gpui-kit = 1.1.0`

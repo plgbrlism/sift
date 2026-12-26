@@ -1,6 +1,6 @@
 #![allow(non_upper_case_globals)]
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,14 +29,14 @@ pub struct Taxonomy {
     pub hash: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct RawTaxonomy {
-    version: u32,
-    categories: Vec<RawCategory>,
+pub struct TaxonomySpec {
+    pub version: u32,
+    pub categories: Vec<CategorySpec>,
 }
 
-impl Default for RawTaxonomy {
+impl Default for TaxonomySpec {
     fn default() -> Self {
         Self {
             version: 1,
@@ -45,17 +45,17 @@ impl Default for RawTaxonomy {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-struct RawCategory {
-    name: String,
-    output: Option<String>,
-    description: Option<String>,
-    prompts: Vec<String>,
-    examples: Vec<String>,
-    threshold: Option<f32>,
-    margin: Option<f32>,
-    prompt_weight: Option<f32>,
+pub struct CategorySpec {
+    pub name: String,
+    pub output: Option<String>,
+    pub description: Option<String>,
+    pub prompts: Vec<String>,
+    pub examples: Vec<String>,
+    pub threshold: Option<f32>,
+    pub margin: Option<f32>,
+    pub prompt_weight: Option<f32>,
 }
 
 fn valid_output_name(name: &str) -> bool {
@@ -134,6 +134,35 @@ margin = 0.05
 "#
 }
 
+pub fn load_spec(path: &Path) -> Result<TaxonomySpec> {
+    if !path.exists() {
+        return Ok(TaxonomySpec::default());
+    }
+    let text =
+        fs::read_to_string(path).with_context(|| format!("read taxonomy {}", path.display()))?;
+    toml::from_str(&text).context("parse taxonomy toml")
+}
+
+pub fn save_spec(path: &Path, spec: &TaxonomySpec) -> Result<TaxonomySpec> {
+    let mut spec = spec.clone();
+    if spec.version == 0 {
+        spec.version = 1;
+    }
+    let body = toml::to_string_pretty(&spec).context("write taxonomy toml")?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    fs::write(&tmp, &body)?;
+    let valid = load(&tmp);
+    let _ = fs::remove_file(&tmp);
+    valid?;
+    crate::fsutil::atomic_write(path, body.as_bytes())?;
+    load_spec(path)
+}
+
 pub fn init(out: &Path, force: bool) -> Result<PathBuf> {
     if out.exists() && !force {
         bail!("{} exists; pass --force to overwrite", out.display());
@@ -152,7 +181,7 @@ pub fn load(path: &Path) -> Result<Taxonomy> {
     let bytes = fs::read(path).with_context(|| format!("read taxonomy {}", path.display()))?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     let text = std::str::from_utf8(&bytes).context("taxonomy is not utf-8")?;
-    let raw: RawTaxonomy = toml::from_str(text).context("parse taxonomy toml")?;
+    let raw: TaxonomySpec = toml::from_str(text).context("parse taxonomy toml")?;
     if raw.version != 1 {
         bail!("unsupported taxonomy version {}; expected 1", raw.version);
     }
@@ -237,6 +266,25 @@ pub fn load(path: &Path) -> Result<Taxonomy> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spec_save_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("sift-taxspec-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("taxonomy.toml");
+        let spec = TaxonomySpec {
+            version: 1,
+            categories: vec![CategorySpec {
+                name: "cats".into(),
+                prompts: vec!["a photo of a cat".into()],
+                ..Default::default()
+            }],
+        };
+        let saved = save_spec(&path, &spec).unwrap();
+        assert_eq!(saved.categories[0].name, "cats");
+        assert!(load(&path).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn starter_is_valid() {

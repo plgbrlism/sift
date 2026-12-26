@@ -54,27 +54,26 @@ Every command accepts `--json`. Add `--progress never` to hide progress output.
 cargo run -p sift-gpui --
 ```
 
-The app opens one window. It shows no folder picker path by default and does not scan the current directory. The empty Library says `Choose pictures folder`. After you choose a pictures folder, the app asks for an output folder. Apply sheets show the output folder and let you change it.
+Optional AI tagging build:
 
-The top bar has a floating pill tab bar, a menu button, and window controls. There is no sidebar.
+```sh
+cargo run -p sift-gpui --features semantic --
+```
 
-- **Library:** asymmetric bento grid for photos and videos, search, filters, tile size, and in-grid expansion. Details open as a small floating card.
-- **Sort:** date sorting by Year, Month, or Week. `Preview` is dry-run; `Apply` asks for confirmation.
-- **Dedup:** choose Exact, Creation, Resized, Similar, or Video matches. `Preview` plans, `Stage` moves copies to reversible staging, `Clean` moves copies to OS trash, and `Review` writes the local review page.
-- **AI:** optional build with `cargo run -p sift-gpui --features semantic --`. Download the model, index media, cluster media, label media, and sort by labels into the chosen output folder.
-- **History:** file actions and `Undo`. Undo asks for confirmation.
+The app opens one window with a fixed comfortable Material 3 expressive layout. The top floating pill bar is always visible. There is no sidebar, app logo, density control, or separate scan button.
 
-The menu has Settings, Audit, and Doctor. Settings changes the theme, dynamic color seed, tile size, and folders. Dynamic color generates the Material 3 light and dark tonal roles from the selected seed color.
+- **Photos:** asymmetric bento grid for photos and videos. Empty state says `Choose pictures folder`. Choosing a folder scans automatically and asks for an output folder. The grid keeps in-grid expansion and a floating details card.
+- **Duplicates:** finds duplicates automatically using Same file, Edited, Resized, Similar, and Video match types. Review is a carousel: recommended **Keep**, candidate **Duplicate**, actions **Keep both** and **Remove copy**. Per-copy decisions save immediately. **Remove N copies** asks for confirmation and sends only approved copies to OS trash.
+- **Dates:** Year, Month, and Week chips update the dry-run preview automatically. **Sort files** asks for confirmation.
+- **Tags:** optional semantic build. Define tags with name and prompt words, remove tags, download the MobileCLIP2 model explicitly, then **Tag photos** indexes and classifies in one action. Optional **Copy tagged** copies into the chosen output folder.
+- **History:** grouped operation cards, not one row per file. Each card shows action, file count, failures, time, and **Undo** when reversible. Undo applies to that operation only.
 
-Photo expansion uses a short ease-out layout transition with no spring or overshoot. Thumbnails and video frames load in the background and stay in the cache folder.
+Hamburger menu: Settings, Audit, Doctor, Close, and **About sift** last. Settings changes theme, dynamic color seed, and folders. Dynamic color generates Material 3 light and dark tonal roles from the selected seed. Apply confirmations show the destination and let you change it.
 
 Keys:
 
-- `Ctrl+F`: focus search.
-- `Ctrl+R`: rescan the folder.
-- `Ctrl+-`, `Ctrl+=`, `Ctrl+0`: change tile size.
 - `Ctrl+Shift+S`: open Settings.
-- `Esc`: collapse the expanded photo or close an overlay.
+- `Esc`: close an overlay or collapse the expanded photo.
 
 The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
 

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::apply::{journal_finish, journal_finish_clean, journal_start_clean};
+use crate::apply::{journal_finish, journal_finish_clean, new_op_id};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
 use crate::fsutil;
@@ -78,12 +78,29 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
     let plan: Plan = serde_json::from_str(&text)
         .with_context(|| format!("parse plan {}", opts.plan.display()))?;
 
+    let decisions_path = opts.state.join("manifests").join("review.decisions.json");
+    let decisions = if decisions_path.is_file() {
+        Some(crate::review::read_decisions(&decisions_path, &plan)?)
+    } else {
+        None
+    };
+    let filter_all = decisions.as_ref().is_some_and(|d| d.version >= 2);
+    let decisions_ref = &decisions;
     let total: u64 = plan
         .groups
         .iter()
-        .filter(|g| !g.review_only)
-        .map(|g| g.copies.len() as u64)
-        .sum();
+        .flat_map(|g| {
+            g.copies.iter().filter(move |c| {
+                if let Some(d) = decisions_ref {
+                    if filter_all || g.review_only {
+                        return d.approved.contains(&c.path);
+                    }
+                    return !g.review_only;
+                }
+                !g.review_only
+            })
+        })
+        .count() as u64;
     progress.set_phase(
         if opts.apply { "clean" } else { "clean plan" },
         total,
@@ -103,15 +120,21 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
         elapsed_ms: 0,
     };
     let mut seen: HashSet<String> = HashSet::new();
+    let run_op_id = new_op_id();
 
     for group in &plan.groups {
-        if group.review_only {
-            continue;
-        }
-        report.groups += 1;
         let keeper = Path::new(&group.keeper.path);
+        let mut group_used = false;
         for copy in &group.copies {
             progress.check_cancel()?;
+            if let Some(d) = &decisions {
+                if (filter_all || group.review_only) && !d.approved.contains(&copy.path) {
+                    continue;
+                }
+            } else if group.review_only {
+                continue;
+            }
+            group_used = true;
             progress.inc(1);
             let src = Path::new(&copy.path);
             if !seen.insert(copy.path.clone()) {
@@ -195,8 +218,11 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
             }
 
             let op = format!("clean:{}", group.kind);
-            let (jid, op_id) = match journal_start_clean(cat, &op, &copy.path, &copy_hash) {
-                Ok(v) => v,
+            let op_id = run_op_id.clone();
+            let jid = match cat
+                .insert_journal_meta(&op_id, &op, &copy.path, "", &copy_hash, "", "intent")
+            {
+                Ok(id) => id,
                 Err(e) => {
                     report.errors.push(CleanError {
                         path: copy.path.clone(),
@@ -303,6 +329,9 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                 trash: placement.location,
             });
         }
+        if group_used {
+            report.groups += 1;
+        }
     }
 
     report.elapsed_ms = start.elapsed().as_millis();
@@ -355,6 +384,46 @@ mod tests {
         )
         .unwrap();
         (dir, root, out, cat, plan_path)
+    }
+
+    #[test]
+    fn clean_honors_per_copy_decisions() {
+        let (dir, root, out, mut cat, plan_path) = setup("decisions");
+        let pg = Progress::noop();
+        let text = fs::read_to_string(&plan_path).unwrap();
+        let plan: crate::dedup::Plan = serde_json::from_str(&text).unwrap();
+        let group = &plan.groups[0];
+        let id = crate::review::group_id(group);
+        let decisions = serde_json::json!({
+            "version": 2,
+            "groups": [{
+                "id": id,
+                "kind": group.kind,
+                "keeper": group.keeper.path,
+                "copies": group.copies.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
+                "decision": "",
+                "remove": []
+            }]
+        });
+        fsutil::atomic_write(
+            &out.join("manifests").join("review.decisions.json"),
+            serde_json::to_string_pretty(&decisions).unwrap().as_bytes(),
+        )
+        .unwrap();
+        let dry = clean(
+            &mut cat,
+            &CleanOptions {
+                plan: plan_path.clone(),
+                state: out.clone(),
+                apply: false,
+            },
+            &pg,
+        )
+        .unwrap();
+        assert_eq!(dry.planned, 0);
+        assert!(root.join("a-decisions.jpg").exists());
+        assert!(root.join("b-decisions.jpg").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
