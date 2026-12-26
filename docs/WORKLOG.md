@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-26 — Review decision recovery and occurrence overrides
+
+- `review keep/remove` now applies the latest state to every occurrence of selected copy paths across all groups; keep still wins when a decisions file itself has conflicting states.
+- `review list` warns and shows undecided when `review.decisions.json` is stale/old/corrupt without modifying the file; warnings appear in JSON envelope and stderr.
+- `review keep/remove` backs up stale/old/corrupt decisions to `review.decisions.json.bak.<timestamp>`, warns, and starts fresh from the current plan. Mutating commands still refuse stale decisions with recovery guidance (`sift review keep|remove <GROUP_ID>`).
+- Shared exact copy in an exact + non-exact group now follows exact default (removable unless keeper or explicitly kept).
+- Tests added: CLI keep-then-remove on shared copy; stale v3 and stale-digest recovery/list warnings/backups; conflicting file state keep-wins; shared exact-copy policy. 136 default tests (98 core + 38 CLI) pass; fmt/clippy/semantic/MSRV/generated-docs checks pass.
+
+
 ## 2026-12-26 — Shared three-state review policy and keeper protection (bugs 1–3)
 
 - Replaced the separate `clean.rs`/`dedup.rs` approval predicates with one `review::ActionPolicy` shared by `clean`, `dedup apply`, `dates`, and `organize`.

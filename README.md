@@ -94,14 +94,14 @@ sift dedup plan --kinds all
 
 Keeper rule: larger file, older modified time, then smaller path.
 
-Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shared by `clean`, `dedup apply`, and `dates`:
+Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shared by `clean`, `dedup apply`, `dates`, and `organize`:
 
-- `exact` copy + `undecided` → removable.
+- `exact` copy + `undecided` → removable, even if the same path also appears in a non-exact group.
 - Non-exact copy (`creation`, `resized`, `similar`, `video`) + `undecided` → keep.
-- `keep` always wins, including for a path marked `remove` in another group.
-- A file that is a keeper in any group is protected, even if it is a copy in another group.
+- A file that is a keeper in any group is protected; explicit `keep` also protects.
+- The latest `review keep`/`review remove` applies to every occurrence of the selected group's copy paths across all groups. If a decisions file itself contains conflicting states for one path, keep wins.
 
-`review list` shows groups and current states. `review keep` and `review remove` update `manifests/review.decisions.json` (schema v4). Keepers are never removed.
+`review list` shows groups and current states; stale/old/corrupt decisions warn and show undecided without changing the file. `review keep`/`review remove` back up stale/old/corrupt decisions to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands still refuse stale decisions and tell you how to recover. Keepers are never removed.
 
 ## Commands
 

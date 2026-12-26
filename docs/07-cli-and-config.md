@@ -52,12 +52,14 @@ sift organize --taxonomy FILE [--model ID] [--apply]
 
 `dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Review decisions are per-copy states (`keep`, `remove`, `undecided`) in schema v4:
 
-- `exact` + undecided: removable.
+- `exact` + undecided: removable, even when the path also appears in a non-exact group.
 - non-exact (`creation`, `resized`, `similar`, `video`) + undecided: keep.
-- `keep` wins over `remove` across overlapping groups.
-- a path that is a keeper in any group is protected from removal by another group.
+- a path that is a keeper in any group is protected; explicit `keep` also protects.
+- the latest `review keep`/`review remove` applies to every occurrence of selected copy paths across all groups; conflicting states inside one decisions file resolve to `keep`.
 
-The same policy is used by `clean`, `dedup apply`, and `dates`.
+The same policy is used by `clean`, `dedup apply`, `dates`, and `organize`.
+
+Stale, old-version, or corrupt `review.decisions.json`: `review list` warns and shows undecided without changing the file; `review keep`/`review remove` move the old file to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands (`clean`, `dedup apply`, `dates`, `organize`) refuse and point to that recovery command.
 
 `manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 1, scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
 

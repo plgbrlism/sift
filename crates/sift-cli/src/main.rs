@@ -184,29 +184,32 @@ fn review_apply(
     data_dir: &Path,
     json: bool,
 ) -> Result<()> {
-    let mut groups = engine.review_groups_for(plan)?;
+    let (mut groups, warnings) = engine.review_groups_for_update(plan)?;
     let mut changed = 0usize;
+    let mut target_paths = std::collections::HashSet::new();
     for id in ids {
-        let Some(group) = groups.iter_mut().find(|g| &g.id == id) else {
+        let Some(group) = groups.iter().find(|g| &g.id == id) else {
             return Err(sift_core::error::coded(
                 ErrorCode::InvalidInput,
                 format!("unknown review group {id}"),
             ));
         };
-        let state = if remove {
-            sift_core::review::DecisionState::Remove
-        } else {
-            sift_core::review::DecisionState::Keep
-        };
-        group.states = group
-            .copies
-            .iter()
-            .map(|c| sift_core::review::CopyDecision {
-                path: c.path.clone(),
-                state,
-            })
-            .collect();
+        for c in &group.copies {
+            target_paths.insert(c.path.clone());
+        }
         changed += 1;
+    }
+    let state = if remove {
+        sift_core::review::DecisionState::Remove
+    } else {
+        sift_core::review::DecisionState::Keep
+    };
+    for group in &mut groups {
+        for entry in &mut group.states {
+            if target_paths.contains(&entry.path) {
+                entry.state = state;
+            }
+        }
     }
     let decisions: Vec<sift_core::review::DecisionGroup> = groups
         .iter()
@@ -223,7 +226,12 @@ fn review_apply(
         "updated": changed,
         "decisions": data_dir.join("manifests").join("review.decisions.json").display().to_string(),
     });
-    let env = Envelope::new("review update", data, Vec::new());
+    let env = Envelope::new("review update", data, Vec::new()).with_warnings(warnings.clone());
+    if !json {
+        for w in &warnings {
+            eprintln!("warning: {w}");
+        }
+    }
     emit(json, &env, |v| {
         println!("updated {} group(s) -> {}", v["updated"], v["decisions"]);
     })?;
@@ -530,8 +538,13 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Command::Review { command } => match command {
             ReviewCommand::List { plan } => {
-                let groups = engine.review_groups_for(plan.as_deref())?;
-                let env = Envelope::new("review list", &groups, Vec::new());
+                let (groups, warnings) = engine.review_groups_for_display(plan.as_deref())?;
+                if !cli.json {
+                    for w in &warnings {
+                        eprintln!("warning: {w}");
+                    }
+                }
+                let env = Envelope::new("review list", &groups, Vec::new()).with_warnings(warnings);
                 emit(cli.json, &env, |groups| {
                     if groups.is_empty() {
                         println!("no duplicate groups");

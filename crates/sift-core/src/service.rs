@@ -381,17 +381,38 @@ impl Engine {
         self.review_groups_for(None)
     }
 
+    fn review_paths(&self, plan: Option<&Path>) -> (PathBuf, PathBuf) {
+        (
+            self.config.plan_path(plan),
+            self.config
+                .data_dir
+                .join("manifests")
+                .join("review.decisions.json"),
+        )
+    }
+
     pub fn review_groups_for(
         &self,
         plan: Option<&Path>,
     ) -> Result<Vec<crate::review::ReviewGroup>> {
-        let plan = self.config.plan_path(plan);
-        let decisions = self
-            .config
-            .data_dir
-            .join("manifests")
-            .join("review.decisions.json");
+        let (plan, decisions) = self.review_paths(plan);
         crate::review::load_review_groups(&plan, &decisions)
+    }
+
+    pub fn review_groups_for_display(
+        &self,
+        plan: Option<&Path>,
+    ) -> Result<(Vec<crate::review::ReviewGroup>, Vec<String>)> {
+        let (plan, decisions) = self.review_paths(plan);
+        crate::review::load_review_groups_lenient(&plan, &decisions)
+    }
+
+    pub fn review_groups_for_update(
+        &self,
+        plan: Option<&Path>,
+    ) -> Result<(Vec<crate::review::ReviewGroup>, Vec<String>)> {
+        let (plan, decisions) = self.review_paths(plan);
+        crate::review::load_review_groups_for_update(&plan, &decisions)
     }
 
     pub fn save_review_decisions(

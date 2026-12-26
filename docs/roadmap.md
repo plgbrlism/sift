@@ -185,8 +185,11 @@ formal deprecation timeline.
   anyhow chains carry typed codes, and report errors expose `retryable`/`hint`.
 - **Review approval bugs (resolved 2026-12-26):** one shared three-state policy
   replaces separate `copy_allowed` rules; an unreviewed exact copy is removable
-  after reviewing another group, `review keep` blocks exact-copy apply, and
-  keepers in overlapping groups are protected. Remaining requested follow-ups:
+  after reviewing another group, `review keep` blocks exact-copy apply, keepers
+  in overlapping groups are protected, latest keep/remove updates all
+  occurrences, stale decisions recover via backup on review update and warn on
+  review list, and shared exact copies follow the exact default. Remaining
+  requested follow-ups:
   similar keeper ordering, rescan pruning, `dedup apply --apply`, targeted undo
   preview, and review-list resolution/distance display.
 - **Machine contract (partially resolved 2026-12-26):** envelope v1 fields,
@@ -210,7 +213,7 @@ formal deprecation timeline.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (131 tests: 96 core + 35 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (136 tests: 98 core + 38 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.

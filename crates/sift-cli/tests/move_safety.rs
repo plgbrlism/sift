@@ -994,3 +994,182 @@ fn overlapping_groups_never_remove_another_groups_keeper() {
     );
     assert!(!y.exists(), "unprotected copy y moves");
 }
+
+fn write_decisions_file(s: &Sandbox, value: &serde_json::Value) -> PathBuf {
+    let path = s.data.join("manifests").join("review.decisions.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn review_remove_overrides_previous_keep_for_shared_copy_paths() {
+    let s = Sandbox::new("keep-remove-shared");
+    let k1 = write_dated(&s.root, "k1.jpg", b"keeper-one");
+    let k2 = write_dated(&s.root, "k2.jpg", b"keeper-two");
+    let shared = write_dated(&s.root, "shared.jpg", b"shared-copy");
+    s.ok(&["scan", &s.root_arg()]);
+    let (_plan, ids) = write_review_plan(
+        &s,
+        &["similar"],
+        &[("similar", &k1, &[&shared]), ("similar", &k2, &[&shared])],
+    );
+    s.ok(&["review", "keep", &ids[0]]);
+    let after_keep = s.ok(&["review", "list", "--json"]);
+    let env: serde_json::Value = serde_json::from_slice(&after_keep.stdout).unwrap();
+    assert!(
+        env["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["states"][0]["state"] == "keep")
+    );
+
+    s.ok(&["review", "remove", &ids[0]]);
+    let listed = s.run(&["review", "list", "--json"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(
+        env["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["states"][0]["state"] == "remove"),
+        "latest keep/remove must apply to every occurrence: {env}"
+    );
+    let clean = s.run(&["clean", "--json"]);
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(
+        env["data"]["planned"], 1,
+        "shared copy must be removable again"
+    );
+}
+
+#[test]
+fn stale_decisions_do_not_block_review_recovery() {
+    let s = Sandbox::new("stale-recovery");
+    let a = write_dated(&s.root, "a.jpg", b"keeper-a");
+    let b = write_dated(&s.root, "b.jpg", b"copy-b");
+    s.ok(&["scan", &s.root_arg()]);
+    let (plan, ids) = write_review_plan(&s, &["similar"], &[("similar", &a, &[&b])]);
+    let old_bytes = {
+        let old = serde_json::json!({
+            "version": 3,
+            "plan_digest": plan.digest,
+            "groups": [{
+                "id": ids[0],
+                "kind": "similar",
+                "keeper": plan.groups[0].keeper.path,
+                "copies": [plan.groups[0].copies[0].path],
+                "decision": "",
+                "remove": [plan.groups[0].copies[0].path]
+            }]
+        });
+        let path = write_decisions_file(&s, &old);
+        fs::read_to_string(&path).unwrap()
+    };
+
+    // Mutations still refuse stale/old decisions with recovery guidance.
+    let clean = s.run(&["clean", "--json"]);
+    assert_eq!(clean.status.code(), Some(4));
+    let env: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    let msg = env["errors"][0]["error"].as_str().unwrap();
+    assert!(msg.contains("sift review keep"), "{msg}");
+    assert!(msg.contains("back up"), "{msg}");
+
+    // review list warns and shows undecided without touching the file.
+    let listed = s.run(&["review", "list", "--json"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(!env["warnings"].as_array().unwrap().is_empty(), "{env}");
+    assert_eq!(env["data"][0]["states"][0]["state"], "undecided");
+    assert_eq!(
+        fs::read_to_string(s.data.join("manifests/review.decisions.json")).unwrap(),
+        old_bytes
+    );
+
+    // review keep backs up the old file, warns, and starts fresh.
+    let kept = s.run(&["review", "keep", &ids[0], "--json"]);
+    assert_eq!(
+        kept.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&kept.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&kept.stdout).unwrap();
+    assert!(!env["warnings"].as_array().unwrap().is_empty(), "{env}");
+    let manifests = s.data.join("manifests");
+    let backup = fs::read_dir(&manifests)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("review.decisions.json.bak."))
+        })
+        .expect("backup file created");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old_bytes);
+    let fresh: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(manifests.join("review.decisions.json")).unwrap())
+            .unwrap();
+    assert_eq!(fresh["version"], 4);
+    assert_eq!(fresh["groups"][0]["states"][0]["state"], "keep");
+}
+
+#[test]
+fn stale_v4_digest_also_recovers_via_review_update() {
+    let s = Sandbox::new("stale-v4");
+    let a = write_dated(&s.root, "a.jpg", b"keeper-a");
+    let b = write_dated(&s.root, "b.jpg", b"copy-b");
+    s.ok(&["scan", &s.root_arg()]);
+    let (_plan, ids) = write_review_plan(&s, &["similar"], &[("similar", &a, &[&b])]);
+    let stale = serde_json::json!({
+        "version": 4,
+        "plan_digest": "stale-digest",
+        "groups": []
+    });
+    write_decisions_file(&s, &stale);
+    let listed = s.run(&["review", "list", "--json"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(!env["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(env["data"][0]["states"][0]["state"], "undecided");
+    let removed = s.run(&["review", "remove", &ids[0], "--json"]);
+    assert_eq!(
+        removed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    let clean = s.run(&["clean", "--json"]);
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(env["data"]["planned"], 1);
+}

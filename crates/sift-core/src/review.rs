@@ -2,7 +2,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::dedup::{FileRef, Group, Plan};
 use crate::error::{ErrorCode, coded};
@@ -84,6 +85,45 @@ fn decisions_version() -> u32 {
     DECISIONS_VERSION
 }
 
+fn recovery_help(path: &Path) -> String {
+    format!(
+        "run `sift review keep|remove <GROUP_ID>` to back up {} and start fresh from the current plan",
+        path.display()
+    )
+}
+
+fn backup_invalid_decisions(path: &Path) -> Result<PathBuf> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let base = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("review.decisions.json");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..1000u32 {
+        let candidate = parent.join(format!(
+            "{base}.bak.{nanos}-{}-{attempt}",
+            std::process::id()
+        ));
+        if !candidate.exists() {
+            fs::rename(path, &candidate).with_context(|| {
+                format!(
+                    "back up decisions {} -> {}",
+                    path.display(),
+                    candidate.display()
+                )
+            })?;
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!(
+        "could not choose a unique backup path for {}",
+        path.display()
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct Decisions {
     pub version: u32,
@@ -103,16 +143,25 @@ fn merge_state(map: &mut HashMap<String, DecisionState>, path: &str, state: Deci
 pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
     let text =
         fs::read_to_string(path).with_context(|| format!("read decisions {}", path.display()))?;
-    let decisions: DecisionsFile = serde_json::from_str(&text)
-        .with_context(|| format!("parse decisions {}", path.display()))?;
+    let decisions: DecisionsFile = serde_json::from_str(&text).map_err(|e| {
+        coded(
+            ErrorCode::SourceChanged,
+            format!(
+                "invalid decisions in {}: {e}; {}",
+                path.display(),
+                recovery_help(path)
+            ),
+        )
+    })?;
     if decisions.version != DECISIONS_VERSION {
         return Err(coded(
             ErrorCode::SourceChanged,
             format!(
-                "unsupported decisions version {} in {}; expected {}; regenerate with `sift review`",
+                "unsupported decisions version {} in {}; expected {}; {}",
                 decisions.version,
                 path.display(),
-                DECISIONS_VERSION
+                DECISIONS_VERSION,
+                recovery_help(path)
             ),
         ));
     }
@@ -121,8 +170,9 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
         return Err(coded(
             ErrorCode::SourceChanged,
             format!(
-                "decisions in {} do not match the current dedup plan digest; regenerate with `sift review`",
-                path.display()
+                "decisions in {} do not match the current dedup plan digest; {}",
+                path.display(),
+                recovery_help(path)
             ),
         ));
     }
@@ -133,8 +183,9 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
             return Err(coded(
                 ErrorCode::SourceChanged,
                 format!(
-                    "decision group {} is not in the current dedup plan; regenerate with `sift review`",
-                    d.id
+                    "decision group {} is not in the current dedup plan; {}",
+                    d.id,
+                    recovery_help(path)
                 ),
             ));
         };
@@ -143,8 +194,9 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
             return Err(coded(
                 ErrorCode::SourceChanged,
                 format!(
-                    "decision group {} does not match the current dedup plan; regenerate with `sift review`",
-                    d.id
+                    "decision group {} does not match the current dedup plan; {}",
+                    d.id,
+                    recovery_help(path)
                 ),
             ));
         }
@@ -229,9 +281,7 @@ impl ActionPolicy {
             DecisionState::Keep => CopyAction::Keep,
             DecisionState::Remove => CopyAction::Remove,
             DecisionState::Undecided => {
-                if self.non_exact_copies.contains(path) {
-                    CopyAction::Keep
-                } else if self.exact_copies.contains(path) {
+                if self.exact_copies.contains(path) {
                     CopyAction::Remove
                 } else {
                     CopyAction::Keep
@@ -255,14 +305,16 @@ impl ActionPolicy {
     }
 }
 
-/// Load all duplicate groups with current per-copy decisions.
-pub fn load_review_groups(plan_path: &Path, decisions_path: &Path) -> Result<Vec<ReviewGroup>> {
+fn load_plan(plan_path: &Path) -> Result<Plan> {
     let text = fs::read_to_string(plan_path)
         .with_context(|| format!("read plan {}", plan_path.display()))?;
     let plan: Plan = serde_json::from_str(&text)
         .with_context(|| format!("parse plan {}", plan_path.display()))?;
     plan.validate_static()?;
-    let decisions = load_decisions(decisions_path, &plan)?;
+    Ok(plan)
+}
+
+fn groups_from_decisions(plan: &Plan, decisions: Option<&Decisions>) -> Vec<ReviewGroup> {
     let mut groups = Vec::with_capacity(plan.groups.len());
     for group in &plan.groups {
         let id = group_id(group);
@@ -286,7 +338,64 @@ pub fn load_review_groups(plan_path: &Path, decisions_path: &Path) -> Result<Vec
             states,
         });
     }
-    Ok(groups)
+    groups
+}
+
+/// Load all duplicate groups with current per-copy decisions (strict).
+pub fn load_review_groups(plan_path: &Path, decisions_path: &Path) -> Result<Vec<ReviewGroup>> {
+    let plan = load_plan(plan_path)?;
+    let decisions = load_decisions(decisions_path, &plan)?;
+    Ok(groups_from_decisions(&plan, decisions.as_ref()))
+}
+
+/// Review listing: stale/old/corrupt decisions warn and show undecided without modifying the file.
+pub fn load_review_groups_lenient(
+    plan_path: &Path,
+    decisions_path: &Path,
+) -> Result<(Vec<ReviewGroup>, Vec<String>)> {
+    let plan = load_plan(plan_path)?;
+    let mut warnings = Vec::new();
+    let decisions = if decisions_path.is_file() {
+        match read_decisions(decisions_path, &plan) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                warnings.push(format!(
+                    "ignoring {}: {e}; showing undecided states; {}",
+                    decisions_path.display(),
+                    recovery_help(decisions_path)
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    Ok((groups_from_decisions(&plan, decisions.as_ref()), warnings))
+}
+
+/// Review update: stale/old/corrupt decisions are backed up, warned, and replaced by fresh undecided groups.
+pub fn load_review_groups_for_update(
+    plan_path: &Path,
+    decisions_path: &Path,
+) -> Result<(Vec<ReviewGroup>, Vec<String>)> {
+    let plan = load_plan(plan_path)?;
+    let mut warnings = Vec::new();
+    let decisions = if decisions_path.is_file() {
+        match read_decisions(decisions_path, &plan) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                let backup = backup_invalid_decisions(decisions_path)?;
+                warnings.push(format!(
+                    "review decisions were stale or invalid ({e}); backed up to {} and starting fresh from the current plan",
+                    backup.display()
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    Ok((groups_from_decisions(&plan, decisions.as_ref()), warnings))
 }
 
 /// Save per-copy review decisions atomically as schema version 4 bound to the plan digest.
@@ -435,7 +544,8 @@ mod tests {
             let err = read_decisions(&path, &plan).unwrap_err();
             let msg = format!("{err:#}");
             assert!(msg.contains("expected 4"), "{msg}");
-            assert!(msg.contains("regenerate"), "{msg}");
+            assert!(msg.contains("back up"), "{msg}");
+            assert!(msg.contains("sift review"), "{msg}");
         }
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -487,6 +597,72 @@ mod tests {
         assert!(policy.is_protected_keeper("/p/keeper.jpg"));
         assert!(!policy.should_remove("/p/keeper.jpg"));
         assert!(!policy.should_remove("/p/shared.jpg"));
+    }
+
+    #[test]
+    fn exact_copy_shared_with_nonexact_follows_exact_default_unless_kept_or_keeper() {
+        let plan = plan_with(
+            vec![
+                group("exact", "/p/exact-keeper.jpg", &["/p/shared.jpg"]),
+                group("similar", "/p/sim-keeper.jpg", &["/p/shared.jpg"]),
+            ],
+            &["exact", "similar"],
+        );
+        let undecided = ActionPolicy::new(&plan, None);
+        assert!(undecided.should_remove("/p/shared.jpg"));
+
+        let mut states = HashMap::new();
+        states.insert("/p/shared.jpg".into(), DecisionState::Keep);
+        let kept = Decisions { version: 4, states };
+        assert!(!ActionPolicy::new(&plan, Some(&kept)).should_remove("/p/shared.jpg"));
+
+        let keeper_plan = plan_with(
+            vec![
+                group("exact", "/p/exact-keeper.jpg", &["/p/shared.jpg"]),
+                group("similar", "/p/sim-keeper.jpg", &["/p/shared.jpg"]),
+                group("similar", "/p/shared.jpg", &["/p/other.jpg"]),
+            ],
+            &["exact", "similar"],
+        );
+        assert!(!ActionPolicy::new(&keeper_plan, None).should_remove("/p/shared.jpg"));
+    }
+
+    #[test]
+    fn conflicting_states_in_decisions_file_keep_wins() {
+        let dir = tmpdir("conflict");
+        let plan = plan_with(
+            vec![
+                group("similar", "/p/a.jpg", &["/p/shared.jpg"]),
+                group("similar", "/p/c.jpg", &["/p/shared.jpg"]),
+            ],
+            &["similar"],
+        );
+        let path = dir.join("review.decisions.json");
+        let json = serde_json::json!({
+            "version": 4,
+            "plan_digest": plan.digest,
+            "groups": [
+                {
+                    "id": group_id(&plan.groups[0]),
+                    "kind": "similar",
+                    "keeper": "/p/a.jpg",
+                    "copies": ["/p/shared.jpg"],
+                    "states": [{"path": "/p/shared.jpg", "state": "keep"}]
+                },
+                {
+                    "id": group_id(&plan.groups[1]),
+                    "kind": "similar",
+                    "keeper": "/p/c.jpg",
+                    "copies": ["/p/shared.jpg"],
+                    "states": [{"path": "/p/shared.jpg", "state": "remove"}]
+                }
+            ]
+        });
+        fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
+        let d = read_decisions(&path, &plan).unwrap();
+        assert_eq!(d.states.get("/p/shared.jpg"), Some(&DecisionState::Keep));
+        assert!(!ActionPolicy::new(&plan, Some(&d)).should_remove("/p/shared.jpg"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
