@@ -575,11 +575,12 @@ fn run(cli: Cli) -> Result<i32> {
                             "undecided"
                         };
                         println!(
-                            "  {}  {}  [{}]  keeper {} ({} bytes)  copies {}",
+                            "  {}  {}  [{}]  keeper {} (resolution {}, {} bytes)  copies {}",
                             g.id,
                             g.kind,
                             verdict,
                             g.keeper.path,
+                            g.keeper_resolution.as_deref().unwrap_or("unknown"),
                             g.keeper.size,
                             g.copies.len()
                         );
@@ -590,7 +591,28 @@ fn run(cli: Cli) -> Result<i32> {
                                 .find(|s| s.path == c.path)
                                 .map(|s| s.state.as_str())
                                 .unwrap_or("undecided");
-                            println!("    {}  {} ({} bytes)", mark, c.path, c.size);
+                            let resolution = c.resolution.as_deref().unwrap_or("unknown");
+                            let distance = c
+                                .match_distance
+                                .as_ref()
+                                .map(|d| match (d.dhash_bits, d.luma_mad) {
+                                    (Some(bits), Some(mad)) => format!(
+                                        "{}: {} dhash bits, luma MAD {:.3}",
+                                        d.kind, bits, mad
+                                    ),
+                                    (Some(bits), None) => {
+                                        format!("{}: {} dhash bits", d.kind, bits)
+                                    }
+                                    (None, Some(mad)) => {
+                                        format!("{}: luma MAD {:.3}", d.kind, mad)
+                                    }
+                                    (None, None) => d.kind.clone(),
+                                })
+                                .unwrap_or_else(|| "unknown".into());
+                            println!(
+                                "    {}  {} (resolution {}, {} bytes, distance {})",
+                                mark, c.path, resolution, c.size, distance
+                            );
                         }
                     }
                 })?;

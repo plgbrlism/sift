@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sift_core::catalog::Catalog;
 use sift_core::dedup::{FileRef, Group, Plan};
 use sift_core::review;
+use sift_core::signature::Signature;
 use walkdir::WalkDir;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1407,4 +1408,65 @@ fn undo_op_targets_one_operation_and_dry_run_previews() {
         String::from_utf8_lossy(&all.stderr)
     );
     assert!(f1.exists() && f2.exists());
+}
+
+#[test]
+fn review_list_shows_copy_resolution_and_match_distance() {
+    let s = Sandbox::new("review-metrics");
+    let a = write_dated(&s.root, "keeper.jpg", b"keeper-data");
+    let b = write_dated(&s.root, "copy.jpg", b"copy-data");
+    s.ok(&["scan", &s.root_arg()]);
+    let (plan, _ids) = write_review_plan(&s, &["similar"], &[("similar", &a, &[&b])]);
+    let keeper_hash = plan.groups[0].keeper.hash.clone();
+    let copy_hash = plan.groups[0].copies[0].hash.clone();
+    let mut cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    let keeper_sig = Signature {
+        dhash: 0xaaaa_aaaa_aaaa_aaaa,
+        width: 1600,
+        height: 1200,
+        luma: vec![100u8; 64 * 64],
+    };
+    let copy_sig = Signature {
+        dhash: 0xaaaa_aaaa_aaaa_aaa5,
+        width: 800,
+        height: 600,
+        luma: vec![102u8; 64 * 64],
+    };
+    cat.put_signatures(&[
+        (keeper_hash.as_str(), &keeper_sig),
+        (copy_hash.as_str(), &copy_sig),
+    ])
+    .unwrap();
+    drop(cat);
+
+    let listed = s.run(&["review", "list", "--json"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(env["data"][0]["keeper_resolution"], "1600x1200", "{env}");
+    let copy = &env["data"][0]["copies"][0];
+    assert_eq!(copy["resolution"], "800x600", "{env}");
+    assert_eq!(copy["match_distance"]["kind"], "similar", "{env}");
+    assert!(
+        copy["match_distance"]["dhash_bits"].as_u64().unwrap() > 0,
+        "{env}"
+    );
+    let mad = copy["match_distance"]["luma_mad"].as_f64().unwrap();
+    assert!((mad - 2.0).abs() < 0.001, "{mad}");
+
+    let human = s.run(&["review", "list"]);
+    assert_eq!(
+        human.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("1600x1200"), "{text}");
+    assert!(text.contains("resolution 800x600"), "{text}");
+    assert!(text.contains("distance similar"), "{text}");
 }

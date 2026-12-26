@@ -59,6 +59,8 @@ sift organize --taxonomy FILE [--model ID] [--apply]
 
 The same policy is used by `clean`, `dedup apply`, `dates`, and `organize`.
 
+`review list` also shows keeper and per-copy resolution (`WIDTHxHEIGHT`) and match distance from the keeper: explicit `exact` distance 0, `dhash_bits` and `luma_mad` for `resized`/`similar`, max matched-keyframe metrics for `video`, and `null`/`unknown` when signatures are absent (`creation` has no numeric distance).
+
 Stale, old-version, or corrupt `review.decisions.json`: `review list` warns and shows undecided without changing the file; `review keep`/`review remove` move the old file to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands (`clean`, `dedup apply`, `dates`, `organize`) refuse and point to that recovery command.
 
 `manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 2 (keeper ordering: resolution/size/mtime/path for similar), scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
@@ -107,7 +109,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - One writer at a time via `<data-dir>/.sift.lock`; `status` is read-only.
 - Startup reconcile settles crash-left intents and repairs `journal.jsonl`.
 - `undo` defaults to reverting all undoable journal history. `--op <ID>` limits to one operation id; `--dry-run` previews planned restores/removals and writes nothing. Operation ids appear in the `op_id` column of `sift audit --format csv` (and `journal.jsonl`). Unknown ids fail with `not_found` and the audit hint. `undo` report includes `applied`, `planned_restore`, `planned_remove`, `restored`, `removed`, `skipped`, `errors`, `elapsed_ms`.
-- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v4) with `plan_digest` and per-copy `states`. Stale decisions, changed plan digests, changed kinds/keepers/copies, invalid state paths, and old decision schema versions (v3 and earlier) fail validation with clear regeneration guidance; rerun `sift review` after replanning.
+- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v4) with `plan_digest` and per-copy `states`. `review list` includes `keeper_resolution`, and per copy `resolution` plus `match_distance { kind, dhash_bits, luma_mad }`. Stale decisions, changed plan digests, changed kinds/keepers/copies, invalid state paths, and old decision schema versions (v3 and earlier) fail validation with clear regeneration guidance; rerun `sift review` after replanning.
 - `dedup apply` and `clean` are dry-run unless `--apply`. They validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans. `dedup.apply.json` includes `applied`.
 - JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.
 - Noninteractive runs never prompt; `--no-input` is accepted and cannot bypass `--apply`/subcommand authorization.

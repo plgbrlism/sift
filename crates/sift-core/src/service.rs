@@ -406,12 +406,21 @@ impl Engine {
         )
     }
 
+    fn annotate_review_groups(&self, groups: &mut [crate::review::ReviewGroup]) -> Result<()> {
+        let sigs = self.catalog.load_signatures()?;
+        let video_sigs = self.catalog.load_video_signatures()?;
+        crate::review::annotate_review_groups(groups, &sigs, &video_sigs);
+        Ok(())
+    }
+
     pub fn review_groups_for(
         &self,
         plan: Option<&Path>,
     ) -> Result<Vec<crate::review::ReviewGroup>> {
         let (plan, decisions) = self.review_paths(plan);
-        crate::review::load_review_groups(&plan, &decisions)
+        let mut groups = crate::review::load_review_groups(&plan, &decisions)?;
+        self.annotate_review_groups(&mut groups)?;
+        Ok(groups)
     }
 
     pub fn review_groups_for_display(
@@ -419,7 +428,9 @@ impl Engine {
         plan: Option<&Path>,
     ) -> Result<(Vec<crate::review::ReviewGroup>, Vec<String>)> {
         let (plan, decisions) = self.review_paths(plan);
-        crate::review::load_review_groups_lenient(&plan, &decisions)
+        let (mut groups, warnings) = crate::review::load_review_groups_lenient(&plan, &decisions)?;
+        self.annotate_review_groups(&mut groups)?;
+        Ok((groups, warnings))
     }
 
     pub fn review_groups_for_update(
@@ -427,7 +438,10 @@ impl Engine {
         plan: Option<&Path>,
     ) -> Result<(Vec<crate::review::ReviewGroup>, Vec<String>)> {
         let (plan, decisions) = self.review_paths(plan);
-        crate::review::load_review_groups_for_update(&plan, &decisions)
+        let (mut groups, warnings) =
+            crate::review::load_review_groups_for_update(&plan, &decisions)?;
+        self.annotate_review_groups(&mut groups)?;
+        Ok((groups, warnings))
     }
 
     pub fn save_review_decisions(

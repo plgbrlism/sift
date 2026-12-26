@@ -94,7 +94,7 @@ sift dedup plan --kinds all
 - `similar`: near-duplicate frame; review-only.
 - `video`: keyframe-confirmed video copies; review-only.
 
-Keeper rule: larger file, older modified time, then smaller path.
+Keeper rule: resized/similar prefer higher resolution, then larger file, older modified time, smaller path; exact/video prefer larger file, older modified time, smaller path.
 
 Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shared by `clean`, `dedup apply`, `dates`, and `organize`:
 
@@ -103,7 +103,7 @@ Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shar
 - A file that is a keeper in any group is protected; explicit `keep` also protects.
 - The latest `review keep`/`review remove` applies to every occurrence of the selected group's copy paths across all groups. If a decisions file itself contains conflicting states for one path, keep wins.
 
-`review list` shows groups and current states; stale/old/corrupt decisions warn and show undecided without changing the file. `review keep`/`review remove` back up stale/old/corrupt decisions to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands still refuse stale decisions and tell you how to recover. Keepers are never removed.
+`review list` shows groups, current states, keeper/copy resolution, and per-copy match distance (dHash bits + luma MAD; exact is 0; unknown when signatures are absent); stale/old/corrupt decisions warn and show undecided without changing the file. `review keep`/`review remove` back up stale/old/corrupt decisions to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands still refuse stale decisions and tell you how to recover. Keepers are never removed.
 
 ## Commands
 

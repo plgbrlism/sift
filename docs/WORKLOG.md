@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — Review list resolution and match distance
+
+- `review list` now reports keeper/copy resolution (`WIDTHxHEIGHT`) and per-copy match distance against the keeper: exact 0 bits/MAD 0, resized/similar dHash Hamming bits and luma MAD, video max over matched keyframes, and `null`/`unknown` when signatures are absent (`creation` no numeric distance). Image dimension fallback runs when no signature is cached.
+- `ReviewGroup` adds `keeper_resolution`; copies add `resolution` and `match_distance { kind, dhash_bits, luma_mad }`. Updated review-list schema, CLI human output, docs, and roadmap test count.
+- Tests: CLI review list JSON/human metrics; core annotation tests for similar/exact/video/creation and missing-signature fallback.
+
+
 ## 2026-12-26 — Targeted undo and dry-run preview
 
 - Added `sift undo --op <id>` and `--dry-run`; plain `undo` still reverts all undoable journal history.

@@ -5,9 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::catalog::VideoFrameSig;
 use crate::dedup::{FileRef, Group, Plan};
 use crate::error::{ErrorCode, coded};
 use crate::fsutil;
+use crate::signature::Signature;
 
 pub fn group_id(group: &Group) -> String {
     let mut h = blake3::Hasher::new();
@@ -60,11 +62,35 @@ pub struct DecisionGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchDistance {
+    pub kind: String,
+    pub dhash_bits: Option<u32>,
+    pub luma_mad: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewCopy {
+    #[serde(flatten)]
+    pub file: FileRef,
+    pub resolution: Option<String>,
+    pub match_distance: Option<MatchDistance>,
+}
+
+impl std::ops::Deref for ReviewCopy {
+    type Target = FileRef;
+
+    fn deref(&self) -> &FileRef {
+        &self.file
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewGroup {
     pub id: String,
     pub kind: String,
     pub keeper: FileRef,
-    pub copies: Vec<FileRef>,
+    pub keeper_resolution: Option<String>,
+    pub copies: Vec<ReviewCopy>,
     pub review_only: bool,
     #[serde(default)]
     pub states: Vec<CopyDecision>,
@@ -333,12 +359,113 @@ fn groups_from_decisions(plan: &Plan, decisions: Option<&Decisions>) -> Vec<Revi
             id,
             kind: group.kind.clone(),
             keeper: group.keeper.clone(),
-            copies: group.copies.clone(),
+            keeper_resolution: None,
+            copies: group
+                .copies
+                .iter()
+                .map(|file| ReviewCopy {
+                    file: file.clone(),
+                    resolution: None,
+                    match_distance: None,
+                })
+                .collect(),
             review_only: group.review_only,
             states,
         });
     }
     groups
+}
+
+fn resolution_text(width: u32, height: u32) -> Option<String> {
+    (width > 0 && height > 0).then(|| format!("{width}x{height}"))
+}
+
+fn fallback_image_resolution(path: &str) -> Option<String> {
+    image::image_dimensions(path)
+        .ok()
+        .and_then(|(w, h)| resolution_text(w, h))
+}
+
+fn match_distance(
+    kind: &str,
+    keeper_sig: Option<&Signature>,
+    copy_sig: Option<&Signature>,
+    keeper_frames: Option<&[VideoFrameSig]>,
+    copy_frames: Option<&[VideoFrameSig]>,
+) -> Option<MatchDistance> {
+    match kind {
+        "exact" => Some(MatchDistance {
+            kind: "exact".into(),
+            dhash_bits: Some(0),
+            luma_mad: Some(0.0),
+        }),
+        "resized" | "similar" => {
+            let (k, c) = (keeper_sig?, copy_sig?);
+            let mad = crate::signature::signature_mad(&k.luma, &c.luma);
+            Some(MatchDistance {
+                kind: kind.to_string(),
+                dhash_bits: Some((k.dhash ^ c.dhash).count_ones()),
+                luma_mad: mad.is_finite().then_some(mad),
+            })
+        }
+        "video" => {
+            let (k, c) = (keeper_frames?, copy_frames?);
+            if k.is_empty() || k.len() != c.len() {
+                return None;
+            }
+            let bits = k
+                .iter()
+                .zip(c)
+                .map(|(a, b)| (a.sig.dhash ^ b.sig.dhash).count_ones())
+                .max()
+                .unwrap_or(0);
+            let mad = k
+                .iter()
+                .zip(c)
+                .map(|(a, b)| crate::signature::signature_mad(&a.sig.luma, &b.sig.luma))
+                .fold(0.0f32, f32::max);
+            Some(MatchDistance {
+                kind: "video".into(),
+                dhash_bits: Some(bits),
+                luma_mad: mad.is_finite().then_some(mad),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Add per-copy resolution and keeper match distance from cached signatures.
+/// Missing signatures or unreadable paths leave fields as `null`.
+pub fn annotate_review_groups(
+    groups: &mut [ReviewGroup],
+    sigs: &HashMap<String, Signature>,
+    video_sigs: &HashMap<String, Vec<VideoFrameSig>>,
+) {
+    for group in groups {
+        let keeper_sig = sigs.get(&group.keeper.hash);
+        let keeper_frames = video_sigs.get(&group.keeper.hash).map(Vec::as_slice);
+        group.keeper_resolution = keeper_frames
+            .and_then(|f| f.first())
+            .and_then(|f| resolution_text(f.sig.width, f.sig.height))
+            .or_else(|| keeper_sig.and_then(|s| resolution_text(s.width, s.height)))
+            .or_else(|| fallback_image_resolution(&group.keeper.path));
+        for copy in &mut group.copies {
+            let copy_sig = sigs.get(&copy.file.hash);
+            let copy_frames = video_sigs.get(&copy.file.hash).map(Vec::as_slice);
+            copy.resolution = copy_frames
+                .and_then(|f| f.first())
+                .and_then(|f| resolution_text(f.sig.width, f.sig.height))
+                .or_else(|| copy_sig.and_then(|s| resolution_text(s.width, s.height)))
+                .or_else(|| fallback_image_resolution(&copy.file.path));
+            copy.match_distance = match_distance(
+                &group.kind,
+                keeper_sig,
+                copy_sig,
+                keeper_frames,
+                copy_frames,
+            );
+        }
+    }
 }
 
 /// Load all duplicate groups with current per-copy decisions (strict).
@@ -717,5 +844,88 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].states[0].state, DecisionState::Remove);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn review_annotations_show_resolution_distance_and_unknown_fallback() {
+        let raw = |kind: &str, keeper: &str, kh: &str, copy: &str, ch: &str| Group {
+            kind: kind.into(),
+            hash: "x".into(),
+            keeper: file(keeper, kh),
+            copies: vec![file(copy, ch)],
+            review_only: kind != "exact",
+        };
+        let plan = plan_with(
+            vec![
+                raw("similar", "/p/k.jpg", "hk", "/p/c.jpg", "hc"),
+                raw("exact", "/p/ek.jpg", "hek", "/p/ec.jpg", "hec"),
+                raw("video", "/p/vk.mp4", "hvk", "/p/vc.mp4", "hvc"),
+                raw("creation", "/p/ck.jpg", "hck", "/p/cc.jpg", "hcc"),
+            ],
+            &["similar", "exact", "video", "creation"],
+        );
+        let mut sigs = HashMap::new();
+        sigs.insert(
+            "hk".into(),
+            Signature {
+                dhash: 0xffff_ffff_ffff_ffff,
+                width: 1600,
+                height: 1200,
+                luma: vec![100u8; 64 * 64],
+            },
+        );
+        sigs.insert(
+            "hc".into(),
+            Signature {
+                dhash: 0xffff_ffff_ffff_fffe,
+                width: 800,
+                height: 600,
+                luma: vec![102u8; 64 * 64],
+            },
+        );
+        let frame = |dhash: u64, luma: u8| VideoFrameSig {
+            frame_idx: 0,
+            ts_ms: 0,
+            sig: Signature {
+                dhash,
+                width: 1280,
+                height: 720,
+                luma: vec![luma; 64 * 64],
+            },
+        };
+        let mut video_sigs = HashMap::new();
+        video_sigs.insert("hvk".into(), vec![frame(0xaa, 100), frame(0xbb, 100)]);
+        video_sigs.insert("hvc".into(), vec![frame(0xab, 101), frame(0xb6, 104)]);
+
+        let mut groups = groups_from_decisions(&plan, None);
+        annotate_review_groups(&mut groups, &sigs, &video_sigs);
+        let g = &groups[0];
+        assert_eq!(g.keeper_resolution.as_deref(), Some("1600x1200"));
+        assert_eq!(g.copies[0].resolution.as_deref(), Some("800x600"));
+        let d = g.copies[0].match_distance.as_ref().unwrap();
+        assert_eq!(d.kind, "similar");
+        assert_eq!(d.dhash_bits, Some(1));
+        assert_eq!(d.luma_mad, Some(2.0));
+
+        let exact = &groups[1];
+        assert_eq!(exact.keeper_resolution, None);
+        let d = exact.copies[0].match_distance.as_ref().unwrap();
+        assert_eq!(
+            (d.kind.as_str(), d.dhash_bits, d.luma_mad),
+            ("exact", Some(0), Some(0.0))
+        );
+
+        let video = &groups[2];
+        assert_eq!(video.keeper_resolution.as_deref(), Some("1280x720"));
+        assert_eq!(video.copies[0].resolution.as_deref(), Some("1280x720"));
+        let d = video.copies[0].match_distance.as_ref().unwrap();
+        assert_eq!(d.kind, "video");
+        assert_eq!(d.dhash_bits, Some(3));
+        assert_eq!(d.luma_mad, Some(4.0));
+
+        let creation = &groups[3];
+        assert_eq!(creation.keeper_resolution, None);
+        assert_eq!(creation.copies[0].resolution, None);
+        assert!(creation.copies[0].match_distance.is_none());
     }
 }

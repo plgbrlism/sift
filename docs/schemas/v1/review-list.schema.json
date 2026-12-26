@@ -99,6 +99,7 @@
           "id",
           "kind",
           "keeper",
+          "keeper_resolution",
           "copies",
           "review_only",
           "states"
@@ -143,7 +144,9 @@
                 "path",
                 "size",
                 "mtime_ns",
-                "hash"
+                "hash",
+                "resolution",
+                "match_distance"
               ],
               "properties": {
                 "path": {
@@ -157,6 +160,41 @@
                 },
                 "hash": {
                   "type": "string"
+                },
+                "resolution": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "match_distance": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "dhash_bits",
+                    "luma_mad"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "dhash_bits": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "luma_mad": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -187,6 +225,12 @@
                 }
               }
             }
+          },
+          "keeper_resolution": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }
