@@ -18,7 +18,7 @@ pub const video_max_mad: f32 = 4.0;
 pub const video_aspect_tolerance: f32 = 0.02;
 const degenerate_bits: u32 = 6;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRef {
     pub path: String,
     pub size: i64,

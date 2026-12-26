@@ -18,7 +18,6 @@ use crate::fsutil;
 use crate::lock::DataDirLock;
 use crate::models;
 use crate::progress::Progress;
-use crate::review::{self, ReviewOptions, ReviewReport};
 use crate::run::{self, RunOptions, RunReport};
 use crate::scan::{self, ScanError, ScanReport};
 use crate::taxonomy;
@@ -126,6 +125,10 @@ impl Engine {
 
     pub fn config(&self) -> &CoreConfig {
         &self.config
+    }
+
+    pub fn set_out_dir(&mut self, out_dir: PathBuf) {
+        self.config.out_dir = out_dir;
     }
 
     pub fn recovery(&self) -> &ReconcileReport {
@@ -295,18 +298,6 @@ impl Engine {
         self.dates(granularity, true, progress)
     }
 
-    pub fn review(&mut self, plan: Option<&Path>, progress: &Progress) -> Result<ReviewReport> {
-        progress.check_cancel()?;
-        let plan = self.config.plan_path(plan);
-        review::review(
-            &ReviewOptions {
-                plan,
-                state: self.config.data_dir.clone(),
-            },
-            progress,
-        )
-    }
-
     pub fn clean(
         &mut self,
         plan: Option<&Path>,
@@ -374,6 +365,47 @@ impl Engine {
         )
     }
 
+    pub fn operations(&self) -> Result<Vec<crate::catalog::OperationSummary>> {
+        self.catalog.operation_summaries()
+    }
+
+    pub fn review_groups(&self) -> Result<Vec<crate::review::ReviewGroup>> {
+        self.review_groups_for(None)
+    }
+
+    pub fn review_groups_for(
+        &self,
+        plan: Option<&Path>,
+    ) -> Result<Vec<crate::review::ReviewGroup>> {
+        let plan = self.config.plan_path(plan);
+        let decisions = self
+            .config
+            .data_dir
+            .join("manifests")
+            .join("review.decisions.json");
+        crate::review::load_review_groups(&plan, &decisions)
+    }
+
+    pub fn save_review_decisions(&self, groups: &[crate::review::DecisionGroup]) -> Result<()> {
+        let decisions = self
+            .config
+            .data_dir
+            .join("manifests")
+            .join("review.decisions.json");
+        crate::review::save_review_decisions(&decisions, groups)
+    }
+
+    pub fn undo_operation(&mut self, op_id: &str, progress: &Progress) -> Result<UndoReport> {
+        progress.check_cancel()?;
+        undo::undo_operation(
+            &mut self.catalog,
+            &self.config.out_dir,
+            &self.config.data_dir,
+            op_id,
+            progress,
+        )
+    }
+
     pub fn audit(&mut self, format: AuditFormat, file: Option<&Path>) -> Result<AuditReport> {
         audit::export(
             &self.catalog,
@@ -412,6 +444,18 @@ impl Engine {
 
     pub fn taxonomy_init(&self, file: &Path, force: bool) -> Result<PathBuf> {
         taxonomy::init(file, force)
+    }
+
+    pub fn taxonomy_spec(&self, file: &Path) -> Result<taxonomy::TaxonomySpec> {
+        taxonomy::load_spec(file)
+    }
+
+    pub fn taxonomy_save(
+        &self,
+        file: &Path,
+        spec: &taxonomy::TaxonomySpec,
+    ) -> Result<taxonomy::TaxonomySpec> {
+        taxonomy::save_spec(file, spec)
     }
 
     #[cfg(feature = "semantic")]

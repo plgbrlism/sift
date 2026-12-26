@@ -66,7 +66,7 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `similar` groups are review-only and excluded from removable counts.
 - Apply command (`sift dedup apply [--plan FILE]`) reads the plan, skips `review_only` groups, and places losers at:
-  `_staging/<op-id>/<root-id>/<relative-path>`
+  `Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
 - Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
@@ -76,9 +76,9 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 
 ## CLI Sketch
 ```bash
-sift --out ~/Pictures/sift-sorted scan ~/Pictures/archive
-sift --out ~/Pictures/sift-sorted dedup plan --json > plan.json
-sift --out ~/Pictures/sift-sorted dedup apply --plan plan.json --json
+sift --out ~/Pictures/Sift scan ~/Pictures/archive
+sift --out ~/Pictures/Sift dedup plan --json > plan.json
+sift --out ~/Pictures/Sift dedup apply --plan plan.json --json
 ```
 
 ## Open Items

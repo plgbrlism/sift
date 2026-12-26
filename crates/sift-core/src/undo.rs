@@ -231,10 +231,34 @@ pub fn undo(
     state: &Path,
     progress: &Progress,
 ) -> Result<UndoReport> {
+    undo_filtered(cat, out, state, None, progress)
+}
+
+pub fn undo_operation(
+    cat: &mut Catalog,
+    out: &Path,
+    state: &Path,
+    op_id: &str,
+    progress: &Progress,
+) -> Result<UndoReport> {
+    undo_filtered(cat, out, state, Some(op_id), progress)
+}
+
+fn undo_filtered(
+    cat: &mut Catalog,
+    out: &Path,
+    state: &Path,
+    only_op: Option<&str>,
+    progress: &Progress,
+) -> Result<UndoReport> {
     let start = Instant::now();
     progress.check_cancel()?;
     let out_canon = fsutil::resolve_existing(out);
-    let entries = cat.journal_entries()?;
+    let entries: Vec<JournalEntry> = cat
+        .journal_entries()?
+        .into_iter()
+        .filter(|e| only_op.is_none_or(|op_id| e.op_id == op_id))
+        .collect();
     let total: u64 = entries
         .iter()
         .filter(|e| is_sift_created(&e.op) || is_clean(&e.op) || e.op.starts_with("move:"))

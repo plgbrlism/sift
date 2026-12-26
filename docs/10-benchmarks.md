@@ -111,7 +111,7 @@ release binary, MobileCLIP2-S2, default batch 8, 1024px image cap.
 - Clusters: 1,298 clusters, 6,600 clustered vectors.
 - Classify: 11,195 classified, 293 unknown (6.2 s).
 - Organize: 11,185 planned/placed as hardlinks (10,892 sorted + 293 unknown),
-  0 copied; `_review/clusters` 6,600 links.
+  0 copied; `Groups` 6,600 links.
 - Total wall ≈ 2 h across the initial 60 min timeout and 61.7 min resume
   (includes 32.5 min resume embed, 10.3 min cluster, 18.7 min organize).
 - **Efficiency fix found during this run**: `place_no_replace` fsynced the

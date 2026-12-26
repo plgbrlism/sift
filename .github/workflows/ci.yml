@@ -42,10 +42,10 @@ jobs:
         with:
           key: native-crt-md-v1
 
-      # ort-sys (ONNX Runtime) pulls openssl-sys on Linux; GPUI compiles Wayland/Vulkan friendly inputs
+      # ort-sys (ONNX Runtime) pulls openssl-sys on Linux
       - name: install Linux build deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: fmt
         run: cargo fmt --check
@@ -100,9 +100,9 @@ jobs:
           "$bin" "${common[@]}" scan "$root" >/dev/null
           "$bin" "${common[@]}" dedup plan --kinds exact >/dev/null
           "$bin" "${common[@]}" dedup apply --json >/dev/null
-          test -n "$(find "$out/_staging" -type f | head -1)"
+          test -n "$(find "$out/Duplicates/Staged" -type f | head -1)"
           "$bin" "${common[@]}" undo >/dev/null
-          test -z "$(find "$out/_staging" -type f 2>/dev/null | head -1)"
+          test -z "$(find "$out/Duplicates/Staged" -type f 2>/dev/null | head -1)"
           test -f "$root/a.jpg"
           test -f "$root/b.jpg"
           "$bin" "${common[@]}" audit --format csv >/dev/null
@@ -112,10 +112,10 @@ jobs:
           test ! -e "$out/manifests"
           test ! -e "$out/doctor"
           "$bin" "${common[@]}" dates --apply >/dev/null
-          test -f "$out/2024-01/"*/IMG_20240101_011233.jpg
+          test -f "$out/Dates/2024-01/"*/IMG_20240101_011233.jpg
           test -f "$data/manifests/dates.json"
           "$bin" "${common[@]}" undo >/dev/null
-          test -z "$(find "$out/2024-01" -type f 2>/dev/null | head -1)"
+          test -z "$(find "$out/Dates/2024-01" -type f 2>/dev/null | head -1)"
           test -f "$root/IMG_20240101_011233.jpg"
           rm -rf "$d"
 
@@ -139,9 +139,9 @@ jobs:
           Run-Sift @common scan $root
           Run-Sift @common dedup plan --kinds exact
           Run-Sift @common dedup apply --json
-          if (-not (Get-ChildItem -Recurse -File (Join-Path $out "_staging") | Select-Object -First 1)) { throw "staging empty" }
+          if (-not (Get-ChildItem -Recurse -File (Join-Path $out "Duplicates/Staged") | Select-Object -First 1)) { throw "staging empty" }
           Run-Sift @common undo
-          if (Get-ChildItem -Recurse -File (Join-Path $out "_staging") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "staging not cleared after undo" }
+          if (Get-ChildItem -Recurse -File (Join-Path $out "Duplicates/Staged") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "staging not cleared after undo" }
           Run-Sift @common audit --format csv
           if (-not (Test-Path (Join-Path $data "manifests\audit.csv"))) { throw "audit missing" }
           Run-Sift @common doctor --json
@@ -149,10 +149,10 @@ jobs:
           if (Test-Path (Join-Path $out "manifests")) { throw "manifests leaked into out" }
           if (Test-Path (Join-Path $out "doctor")) { throw "doctor leaked into out" }
           Run-Sift @common dates --apply
-          $dated = Get-ChildItem -Recurse -File (Join-Path $out "2024-01") | Where-Object { $_.Name -eq "IMG_20240101_011233.jpg" }
+          $dated = Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01") | Where-Object { $_.Name -eq "IMG_20240101_011233.jpg" }
           if (-not $dated) { throw "dated file missing" }
           if (-not (Test-Path (Join-Path $data "manifests\dates.json"))) { throw "dates manifest missing" }
           Run-Sift @common undo
-          if (Get-ChildItem -Recurse -File (Join-Path $out "2024-01") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
+          if (Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
           if (-not (Test-Path (Join-Path $root "IMG_20240101_011233.jpg"))) { throw "source missing after undo" }
           Remove-Item -Recurse -Force $d

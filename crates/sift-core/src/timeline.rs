@@ -246,7 +246,12 @@ pub fn build(
                 });
                 continue;
             };
-            let dst = out.join(&key).join(root_id).join(&rel);
+            let key_label = if key == "undated" {
+                "Undated"
+            } else {
+                key.as_str()
+            };
+            let dst = out.join("Dates").join(key_label).join(root_id).join(&rel);
             item.dst = dst.to_string_lossy().into_owned();
             if !src.exists() {
                 report.errors.push(TimelineError {

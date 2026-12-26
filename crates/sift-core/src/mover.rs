@@ -217,6 +217,7 @@ fn execute_moves_inner(
     progress.check_cancel()?;
     progress.set_phase("move", requests.len() as u64, "files");
     let mut report = MoveReport::default();
+    let run_op_id = new_op_id();
     for chunk in requests.chunks(MOVE_BATCH) {
         progress.check_cancel()?;
         let mut pending: Vec<&MoveRequest> = Vec::new();
@@ -260,7 +261,7 @@ fn execute_moves_inner(
         if pending.is_empty() {
             continue;
         }
-        let op_ids: Vec<String> = pending.iter().map(|_| new_op_id()).collect();
+        let op_ids: Vec<String> = pending.iter().map(|_| run_op_id.clone()).collect();
         let srcs: Vec<String> = pending
             .iter()
             .map(|r| r.src.to_string_lossy().into_owned())

@@ -68,10 +68,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
     )?;
 
     let frames_dir = opts.cache_dir.join("frames");
-    let kinds: Vec<String> = ["exact", "creation", "resized", "similar", "video"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let kinds: Vec<String> = vec!["exact".to_string()];
     let plan = dedup::plan(cat, &kinds, &frames_dir, progress)?;
     let plan_manifest = opts.data_dir.join("manifests").join("dedup.plan.json");
     fsutil::atomic_write(
@@ -192,7 +189,11 @@ mod tests {
             .filter(|e| e.file_type().is_file())
             .collect();
         assert_eq!(placed.len(), 1);
-        assert!(placed[0].path().starts_with(out.join("2024-01")));
+        assert!(
+            placed[0]
+                .path()
+                .starts_with(out.join("Dates").join("2024-01"))
+        );
         assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
         assert!(!out.join("manifests").exists());
         let u = crate::undo::undo(&mut cat, &out, &state, &Progress::noop()).unwrap();

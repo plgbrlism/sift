@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use sift_core::catalog::{Catalog, default_catalog_path};
 use sift_core::error::ErrorCode;
-use sift_core::progress::{Progress, ProgressMode};
+use sift_core::progress::{CancelToken, Progress, ProgressMode};
 use sift_core::scan::ScanError;
 use sift_core::service::{CoreConfig, Engine};
 
@@ -67,11 +67,11 @@ impl From<CliAuditFormat> for audit::AuditFormat {
     about = "Local zero-token photo and video sorter"
 )]
 struct Cli {
-    /// media output root only, for dated moves (default: platform Pictures/sift-sorted)
+    /// media output root only, for dated moves (default: platform Pictures/Sift)
     #[arg(long, global = true, env = "SIFT_OUT")]
     out: Option<PathBuf>,
 
-    /// state directory for catalog, manifests, journal, review, doctor (default: platform data dir)
+    /// state directory for catalog, manifests, journal, doctor (default: platform data dir)
     #[arg(long, global = true, env = "SIFT_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
@@ -117,11 +117,10 @@ enum Command {
         #[command(subcommand)]
         command: DedupCommand,
     },
-    /// write static HTML review page with side-by-side previews of review-only matches
+    /// review duplicate decisions without a browser page
     Review {
-        /// dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
-        #[arg(long)]
-        plan: Option<PathBuf>,
+        #[command(subcommand)]
+        command: ReviewCommand,
     },
     /// write a support diagnostics bundle and print environment/root/model checks
     Doctor {
@@ -134,7 +133,7 @@ enum Command {
         /// group granularity
         #[arg(long, value_enum, default_value = "month")]
         granularity: CliGranularity,
-        /// move files into <out>/<date-key>/<root-id>/<relative-path>
+        /// move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>
         #[arg(long)]
         apply: bool,
     },
@@ -151,7 +150,7 @@ enum Command {
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
-        /// move files into <out>/<date-key>/<root-id>/<relative-path>
+        /// move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>
         #[arg(long)]
         apply: bool,
     },
@@ -191,7 +190,7 @@ enum Command {
         model: Option<String>,
     },
     #[cfg(feature = "semantic")]
-    /// experimental: copy/hardlink classified media into sorted/<category>/ and _review/unknown/
+    /// experimental: copy classified media into Tags/<category>/ and Tags/Unknown/
     Organize {
         #[arg(long)]
         taxonomy: PathBuf,
@@ -251,17 +250,39 @@ enum ModelsCommand {
 }
 
 #[derive(Subcommand, Debug)]
+enum ReviewCommand {
+    /// list duplicate groups and current decisions
+    List {
+        /// dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    /// keep all copies in the selected groups
+    Keep {
+        #[arg(required = true)]
+        groups: Vec<String>,
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    /// remove all copies in the selected groups
+    Remove {
+        #[arg(required = true)]
+        groups: Vec<String>,
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum DedupCommand {
     /// compute duplicate groups and write a json plan; no files change
     Plan {
-        /// comma or space separated: exact, creation, resized, similar, video
+        /// comma or space separated: exact, creation, resized, similar, video, all
         #[arg(long, value_delimiter = ',', num_args = 1..,
-              default_values_t = ["exact".to_string(), "creation".to_string(),
-                                  "resized".to_string(), "similar".to_string(),
-                                  "video".to_string()])]
+              default_values_t = ["exact".to_string()])]
         kinds: Vec<String>,
     },
-    /// move duplicate copies into <out>/_staging/<op-id>/; originals untouched
+    /// move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched
     Apply {
         /// plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
@@ -309,17 +330,61 @@ fn emit<T: Serialize>(json: bool, env: &Envelope<T>, human: impl FnOnce(&T)) -> 
     Ok(())
 }
 
+fn review_apply(
+    engine: &Engine,
+    ids: &[String],
+    plan: Option<&Path>,
+    remove: bool,
+    data_dir: &Path,
+    json: bool,
+) -> Result<()> {
+    let mut groups = engine.review_groups_for(plan)?;
+    let mut changed = 0usize;
+    for id in ids {
+        let Some(group) = groups.iter_mut().find(|g| &g.id == id) else {
+            anyhow::bail!("unknown review group {id}");
+        };
+        if remove {
+            group.remove = group.copies.iter().map(|c| c.path.clone()).collect();
+        } else {
+            group.remove.clear();
+        }
+        changed += 1;
+    }
+    let decisions: Vec<sift_core::review::DecisionGroup> = groups
+        .iter()
+        .map(|g| sift_core::review::DecisionGroup {
+            id: g.id.clone(),
+            kind: g.kind.clone(),
+            keeper: g.keeper.path.clone(),
+            copies: g.copies.iter().map(|c| c.path.clone()).collect(),
+            decision: String::new(),
+            remove: g.remove.clone(),
+        })
+        .collect();
+    engine.save_review_decisions(&decisions)?;
+    let data = serde_json::json!({
+        "updated": changed,
+        "decisions": data_dir.join("manifests").join("review.decisions.json").display().to_string(),
+    });
+    let env = Envelope::new("review update", data, Vec::new());
+    emit(json, &env, |v| {
+        println!("updated {} group(s) -> {}", v["updated"], v["decisions"]);
+    })?;
+    Ok(())
+}
+
 fn default_out() -> Result<PathBuf> {
     if let Some(dirs) = UserDirs::new() {
         if let Some(pictures) = dirs.picture_dir() {
-            return Ok(pictures.join("sift-sorted"));
+            return Ok(pictures.join("Sift"));
         }
-        return Ok(dirs.home_dir().join("Pictures").join("sift-sorted"));
+        return Ok(dirs.home_dir().join("Pictures").join("Sift"));
     }
     if let Some(proj) = ProjectDirs::from("", "", "sift") {
-        return Ok(proj.data_dir().join("sift-sorted"));
+        return Ok(proj.data_dir().join("Sift"));
     }
-    Ok(Path::new("sift-sorted").to_path_buf())
+    Ok(Path::new("Sift").to_path_buf())
 }
 
 fn default_data_dir() -> PathBuf {
@@ -443,6 +508,12 @@ fn run(cli: Cli) -> Result<()> {
         .clone()
         .unwrap_or_else(|| cache_dir.join("models"));
     let progress_mode: ProgressMode = cli.progress.into();
+    let cancel = CancelToken::new();
+    let signal_cancel = cancel.clone();
+    let _ = ctrlc::set_handler(move || {
+        eprintln!("cancelling...");
+        signal_cancel.cancel();
+    });
     if matches!(cli.command, Command::Status) {
         return run_status(cli.json, &data_dir, &catalog_path, &out);
     }
@@ -469,7 +540,8 @@ fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Command::Scan { roots } => {
-            let progress = Progress::new("scan", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("scan", &data_dir, progress_mode, cancel.clone());
             let outcome = engine.scan(&roots, &progress)?;
             progress.finish();
             let env = Envelope::new("scan", outcome.report, outcome.errors);
@@ -490,7 +562,16 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Plan { kinds },
         } => {
-            let progress = Progress::new("dedup plan", &data_dir, progress_mode);
+            let kinds: Vec<String> = if kinds.iter().any(|k| k == "all") {
+                ["exact", "creation", "resized", "similar", "video"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            } else {
+                kinds
+            };
+            let progress =
+                Progress::new_with_cancel("dedup plan", &data_dir, progress_mode, cancel.clone());
             let plan = engine.plan_dedup(&kinds, &progress)?;
             progress.finish();
             let manifest = data_dir.join("manifests").join("dedup.plan.json");
@@ -509,7 +590,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Dedup {
             command: DedupCommand::Apply { plan },
         } => {
-            let progress = Progress::new("dedup apply", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("dedup apply", &data_dir, progress_mode, cancel.clone());
             let report = engine.apply_dedup(plan.as_deref(), &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -531,7 +613,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Eval { set } => {
-            let progress = Progress::new("eval", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("eval", &data_dir, progress_mode, cancel.clone());
             let report = engine.eval(&set, &progress)?;
             progress.finish();
             let env = Envelope::new("eval", report, Vec::new());
@@ -586,24 +669,52 @@ fn run(cli: Cli) -> Result<()> {
                 );
             })?;
         }
-        Command::Review { plan } => {
-            let progress = Progress::new("review", &data_dir, progress_mode);
-            let report = engine.review(plan.as_deref(), &progress)?;
-            progress.finish();
-            let env = Envelope::new("review", report, Vec::new());
-            emit(cli.json, &env, |r| {
-                println!(
-                    "review: {} groups, {} copies, {} previews ({} unavailable) -> {}",
-                    r.groups, r.copies, r.thumbs_ok, r.thumbs_missing, r.html
-                );
-                println!(
-                    "  download decisions.json from the page and save it to {}",
-                    r.decisions_path
-                );
-            })?;
-        }
+        Command::Review { command } => match command {
+            ReviewCommand::List { plan } => {
+                let groups = engine.review_groups_for(plan.as_deref())?;
+                let env = Envelope::new("review list", &groups, Vec::new());
+                emit(cli.json, &env, |groups| {
+                    if groups.is_empty() {
+                        println!("no duplicate groups");
+                        return;
+                    }
+                    println!("groups: {}", groups.len());
+                    for g in groups.iter() {
+                        let verdict = if g.remove.is_empty() {
+                            "keep"
+                        } else {
+                            "remove"
+                        };
+                        println!(
+                            "  {}  {}  [{}]  keeper {} ({} bytes)  copies {}",
+                            g.id,
+                            g.kind,
+                            verdict,
+                            g.keeper.path,
+                            g.keeper.size,
+                            g.copies.len()
+                        );
+                        for c in &g.copies {
+                            let mark = if g.remove.contains(&c.path) {
+                                "remove"
+                            } else {
+                                "keep"
+                            };
+                            println!("    {}  {} ({} bytes)", mark, c.path, c.size);
+                        }
+                    }
+                })?;
+            }
+            ReviewCommand::Keep { groups: ids, plan } => {
+                review_apply(&engine, &ids, plan.as_deref(), false, &data_dir, cli.json)?;
+            }
+            ReviewCommand::Remove { groups: ids, plan } => {
+                review_apply(&engine, &ids, plan.as_deref(), true, &data_dir, cli.json)?;
+            }
+        },
         Command::Dates { granularity, apply } => {
-            let progress = Progress::new("dates", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("dates", &data_dir, progress_mode, cancel.clone());
             let report = engine.dates(granularity.into(), apply, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -702,7 +813,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Run { roots, apply } => {
-            let progress = Progress::new("run", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("run", &data_dir, progress_mode, cancel.clone());
             let report = engine.run(&roots, apply, &progress)?;
             progress.finish();
             let env = Envelope::new("run", report, Vec::new());
@@ -736,7 +848,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Clean { plan, apply } => {
-            let progress = Progress::new("clean", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("clean", &data_dir, progress_mode, cancel.clone());
             let report = engine.clean(plan.as_deref(), apply, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -772,7 +885,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Models {
             command: ModelsCommand::Fetch { model },
         } => {
-            let progress = Progress::new("models fetch", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("models fetch", &data_dir, progress_mode, cancel.clone());
             let report = engine.models_fetch(model.as_deref(), &progress)?;
             progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
@@ -798,7 +912,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(feature = "semantic")]
         Command::Classify { taxonomy, model } => {
-            let progress = Progress::new("classify", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("classify", &data_dir, progress_mode, cancel.clone());
             let report = engine.classify(taxonomy, model.as_deref(), &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -837,7 +952,8 @@ fn run(cli: Cli) -> Result<()> {
             model,
             apply,
         } => {
-            let progress = Progress::new("organize", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("organize", &data_dir, progress_mode, cancel.clone());
             let report = engine.organize(taxonomy, model.as_deref(), apply, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -873,7 +989,8 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
         Command::Undo => {
-            let progress = Progress::new("undo", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("undo", &data_dir, progress_mode, cancel.clone());
             let report = engine.undo(&progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -904,7 +1021,8 @@ fn run(cli: Cli) -> Result<()> {
             threshold,
             k,
         } => {
-            let progress = Progress::new("cluster", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("cluster", &data_dir, progress_mode, cancel.clone());
             let report = engine.cluster(model.as_deref(), threshold, k, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report
@@ -939,7 +1057,8 @@ fn run(cli: Cli) -> Result<()> {
             limit,
             batch_size,
         } => {
-            let progress = Progress::new("embed", &data_dir, progress_mode);
+            let progress =
+                Progress::new_with_cancel("embed", &data_dir, progress_mode, cancel.clone());
             let report = engine.embed(model.as_deref(), limit, batch_size, &progress)?;
             progress.finish();
             let errors: Vec<ScanError> = report

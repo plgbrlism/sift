@@ -7,11 +7,11 @@ Manually sorting thousands of accumulated photos and videos takes too much time.
 Build a fast, local, CLI-driven Rust sorter that:
 1. Cuts down the total volume of files by isolating duplicates first.
 2. Recovers trusted capture dates (EXIF, video creation time, validated filename dates) and moves media into year/month/week folders with reversible journaled moves.
-3. Keeps semantic grouping and classification as experimental, opt-in commands, not part of the default workflow or Android target.
+3. Keeps semantic grouping and classification as experimental, opt-in commands, not part of the default workflow.
 
 ## In Scope
-- **Phase 1 (Deduplication):** Recursive scan, exact duplicate detection (images and videos), near-duplicate detection (images), automatic keeper selection, and reversible move of duplicate copies into `<out>/_staging/<op-id>/` (JSON manifest + journal).
-- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` moves files into `<out>/<key>/<root-id>/<relative-path>`; undated bucket; no model. Moves revalidate content hash, never overwrite, and are reversible via undo. Android later reads MediaStore `DATE_TAKEN`.
+- **Phase 1 (Deduplication):** Recursive scan, exact duplicate detection (images and videos), near-duplicate detection (images), automatic keeper selection, and reversible move of duplicate copies into `<out>/Duplicates/Staged/<plan-hash>/` (JSON manifest + journal).
+- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` moves files into `<out>/Dates/<key>/<folder-name>/<relative-path>`; undated bucket; no model. Moves revalidate content hash, never overwrite, and are reversible via undo. 
 - **Path Split:** `--out` holds media only. Reports/catalog/journal/review/doctor go to platform data dir; frames/indices/models go to platform cache dir.
 - **Phase 2 (Experimental Semantic Grouping, `--features semantic`):** Video keyframe extraction, local CPU vision embedding generation, incremental on-disk vector caching, HNSW similarity indexing, visual clustering, and taxonomy-driven zero-shot classification. Kept opt-in after real-archive results showed broad categories and heavy runtime.
 - **CLI Workflow:** Headless, scriptable, composable commands with JSON output. Dry-run defaults.
@@ -31,7 +31,7 @@ Build a fast, local, CLI-driven Rust sorter that:
 - Structures chosen for this target: content-hash keyed SQLite catalog, `rayon` parallel hashing, multi-index banding perceptual lookup, f16 embedding storage, `usearch` HNSW index.
 
 ## Output
-- Default media output root: platform pictures directory + `sift-sorted` (for example `~/Pictures/sift-sorted`), overridable with `--out` or `SIFT_OUT`. Data and cache dirs use platform `ProjectDirs` (`sift`) with `--data-dir`/`SIFT_DATA_DIR` and `--cache-dir`/`SIFT_CACHE_DIR` overrides.
+- Default media output root: platform pictures directory + `Sift` (for example `~/Pictures/Sift`), overridable with `--out` or `SIFT_OUT`. Data and cache dirs use platform `ProjectDirs` (`sift`) with `--data-dir`/`SIFT_DATA_DIR` and `--cache-dir`/`SIFT_CACHE_DIR` overrides.
 - Plan first; explicit `--apply` moves files into the output tree with undo. Source files change only on apply and can be restored.
 - Layout is defined in `02-architecture.md`.
 

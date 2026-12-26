@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
-use crate::apply::{journal_finish, journal_start, locate, place};
+use crate::apply::{journal_finish, journal_start_with_op_id, locate, new_op_id, place};
 use crate::catalog::Catalog;
 use crate::progress::Progress;
 
@@ -337,7 +337,8 @@ pub fn cluster(
             .cloned()
             .unwrap_or_default();
 
-        let dir = opts.out.join("_review").join("clusters").join(&id);
+        let dir = opts.out.join("Groups").join(&id);
+        let run_op_id = new_op_id();
         for m in &member_objs {
             for src_path in &m.paths {
                 progress.inc(1);
@@ -365,17 +366,19 @@ pub fn cluster(
                 }
                 let dst_str = dst.to_string_lossy().into_owned();
                 let op = format!("cluster:{id}");
-                let (jid, op_id) = match journal_start(cat, &op, src_path, &dst_str, &m.hash) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        report.errors.push(ClusterError {
-                            path: src_path.clone(),
-                            stage: "journal_intent".into(),
-                            error: format!("{e:#}"),
-                        });
-                        continue;
-                    }
-                };
+                let op_id = run_op_id.clone();
+                let jid =
+                    match journal_start_with_op_id(cat, &op_id, &op, src_path, &dst_str, &m.hash) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            report.errors.push(ClusterError {
+                                path: src_path.clone(),
+                                stage: "journal_intent".into(),
+                                error: format!("{e:#}"),
+                            });
+                            continue;
+                        }
+                    };
                 match place(src, &dst) {
                     Ok(action) => {
                         if let Some(parent) = dst.parent() {

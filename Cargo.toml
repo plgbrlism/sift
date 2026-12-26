@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sift-core", "crates/sift-cli", "crates/sift-gpui"]
+members = ["crates/sift-core", "crates/sift-cli"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,7 @@ repository = "https://github.com/plgbrlism/sift"
 anyhow = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
+ctrlc = "3"
 directories = "6"
 half = "2"
 hf-hub = { version = "1", features = ["blocking"] }

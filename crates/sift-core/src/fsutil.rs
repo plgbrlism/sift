@@ -316,27 +316,16 @@ pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// No-replace placement: hardlink first; copy fallback writes a synced temp,
-/// then links it into place without overwriting. Never replaces an existing dst.
+/// No-replace placement: copy to a synced temp, then rename into place.
+/// Never hardlinks or replaces an existing destination.
 pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {
     create_parent(dst)?;
-    match fs::hard_link(src, dst) {
-        Ok(()) => {
-            return Ok("hardlinked");
-        }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(anyhow!("destination exists: {}", dst.display()));
-        }
-        Err(_) => {}
-    }
     let tmp = tmp_path(dst);
     let res = (|| -> Result<()> {
         copy_to_new_tmp(src, &tmp)?;
-        match fs::hard_link(&tmp, dst) {
+        match rename_no_replace(&tmp, dst) {
             Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                Err(anyhow!("destination exists: {}", dst.display()))
-            }
+            Err(e) if is_exists_error(&e) => Err(anyhow!("destination exists: {}", dst.display())),
             Err(_) => copy_create_new(&tmp, dst),
         }
     })();
@@ -515,6 +504,23 @@ mod tests {
                 .any(|e| is_tmp_name(&e.unwrap().file_name().to_string_lossy()))
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn place_never_creates_hardlinks() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tmpdir("place-copy");
+        let src = dir.join("src.bin");
+        let dst = dir.join("dst.bin");
+        fs::write(&src, b"unique-bytes").unwrap();
+        assert_eq!(place_no_replace(&src, &dst).unwrap(), "copied");
+        let a = fs::metadata(&src).unwrap();
+        let b = fs::metadata(&dst).unwrap();
+        assert_ne!((a.dev(), a.ino()), (b.dev(), b.ino()));
+        assert_eq!(b.nlink(), 1);
+        assert_eq!(fs::read(&dst).unwrap(), b"unique-bytes");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

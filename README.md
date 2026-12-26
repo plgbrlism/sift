@@ -1,78 +1,142 @@
 # sift
 
-sift sorts photos and videos on your computer. It finds duplicate copies and moves files into folders by capture date. sift works offline. It does not send files to a server.
+sift is a local, offline CLI tool for photos and videos. It finds duplicate copies, sorts media by capture date, and optionally tags media with a local vision model. It never uploads files.
 
-sift uses a dry-run first. It changes files only when you confirm an action. Every move is recorded. You can undo a move later.
+Dry-run is default. Mutating commands require explicit `--apply` or a subcommand action. Every file change is journaled and reversible.
 
 ## Requirements
 
-- Rust 1.101 or newer for the desktop app.
+- Rust stable.
 - `ffmpeg` and `ffprobe` for video support.
-- `libheif` for HEIC, HEIF, and AVIF files. This is optional.
-- Linux with Wayland for the desktop app. macOS and Windows need more work.
-
-The desktop app uses Product Sans when the font is installed. If Product Sans is missing, it uses Roboto, then the system font.
+- Optional `libheif` for HEIC, HEIF, and AVIF.
+- Linux, macOS, or Windows.
 
 ## Build
 
 ```sh
 cargo build --release
-cargo run -p sift-cli -- --help
-cargo run -p sift-gpui -- /path/to/photos
+./target/release/sift --help
 ```
 
-The command-line binary is `target/release/sift`. The desktop binary is `target/release/sift-gpui`.
-
-## Command line
-
-Use `--out` for the media output folder. Use `--data-dir` for the catalog, journal, and reports. Use `--cache-dir` for frames, indexes, and models.
-
-Run the default workflow. It scans, plans duplicate cleanup, and plans a month date sort. It does not move files without `--apply`.
+Semantic tagging is opt-in:
 
 ```sh
-sift --out ~/Pictures/sorted run ~/Pictures/archive
-sift --out ~/Pictures/sorted run ~/Pictures/archive --apply
+cargo build --release --features semantic
 ```
 
-Run one step at a time:
+## Quick start
 
 ```sh
+# index media
 sift scan ~/Pictures/archive
+
+# fast exact duplicates (default: hash only)
 sift dedup plan
-sift dedup apply
-sift dates --apply
+
+# smart duplicate pass
+sift dedup plan --kinds all
+
+# review similar groups and choose decisions
+sift review list
+sift review remove g-0123456789ab
+sift review keep g-abcdef123456
+
+# dry-run then move approved duplicates to OS trash
+sift clean
+sift clean --apply
+
+# date sort preview then move
+sift dates --granularity month
+sift dates --granularity month --apply
+
+# undo journaled actions
 sift undo
 ```
 
-Use `sift audit` to write a report. Use `sift doctor` to write a support bundle. Use `sift status` to show counts and the active job.
+Use `--out` for media output, `--data-dir` for catalog/journal/reports, and `--cache-dir` for frames/indexes/models.
 
-Every command accepts `--json`. Add `--progress never` to hide progress output.
+Default output root: platform Pictures folder `Sift`.
 
-## Desktop app
+`/path/to/Sift/Dates/2024-01/<folder-name>/<relative-path>` is the date layout.
 
-```sh
-cargo run -p sift-gpui -- /path/to/photos
+## Duplicate modes
+
+`sift dedup plan` defaults to `exact`: content hash only, fast and deterministic.
+
+Smart modes are explicit:
+
+```text
+sift dedup plan --kinds exact,creation,resized,similar,video
+sift dedup plan --kinds all
 ```
 
-The app has five screens:
+- `exact`: same content hash.
+- `creation`: named edits/copies such as `photo-edited.jpg`.
+- `resized`: rescaled copied image.
+- `similar`: near-duplicate frame; needs review decisions.
+- `video`: keyframe-confirmed video copies.
 
-- **Library:** search and filter photos. Select a photo to see its path.
-- **Overview:** show file counts, duplicate plan, date plan, and folders.
-- **Plan:** make a date plan, a duplicate plan, or a review page. Apply actions ask for confirmation.
-- **History:** show file actions. Undo asks for confirmation.
-- **Settings:** choose the date group and folders.
+Keeper rule: larger file, older modified time, then smaller path.
 
-The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
+`review list` shows groups and current decisions. `review keep` and `review remove` save decisions to `manifests/review.decisions.json`. `clean --apply` sends only approved copies to OS trash. Keepers are never removed.
+
+## Commands
+
+```text
+sift scan <roots...>
+sift run <roots...> [--apply]
+sift dates [--granularity month|year|week] [--apply]
+sift dedup plan [--kinds ...]
+sift dedup apply [--plan FILE]
+sift review list [--plan FILE]
+sift review keep <GROUP_ID...> [--plan FILE]
+sift review remove <GROUP_ID...> [--plan FILE]
+sift clean [--plan FILE] [--apply]
+sift undo
+sift audit [--format csv|html] [--file FILE]
+sift doctor [--model ID]
+sift eval --set <DIR>
+sift status
+```
+
+Semantic commands (`--features semantic`):
+
+```text
+sift models fetch [--model ID]
+sift embed [--model ID] [--limit N] [--batch-size N]
+sift cluster [--model ID] [--threshold 0.80] [--k 10]
+sift taxonomy init [--file FILE] [--force]
+sift classify --taxonomy <FILE> [--model ID]
+sift organize --taxonomy <FILE> [--model ID] [--apply]
+```
+
+`sift organize --apply` copies accepted tags into `Tags/<tag>/<folder-name>/<relative-path>` and unmatched into `Tags/Unknown/`.
+
+All commands support `--json` for automation. Progress and logs go to stderr. `Ctrl+C` cancels long operations cleanly and rerunning resumes from the catalog.
+
+## Output layout
+
+New outputs use readable folder names:
+
+```text
+<Sift output root>/
+  Dates/2024-01/<source-folder>/<relative-path>
+  Dates/2024-W03/<source-folder>/<relative-path>
+  Dates/Undated/<source-folder>/<relative-path>
+  Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
+  Tags/<tag>/<source-folder>/<relative-path>
+  Tags/Unknown/<source-folder>/<relative-path>
+  Groups/<group-id>/<source-folder>/<relative-path>
+```
+
+Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoable.
 
 ## Safety
 
-- sift does not overwrite a file.
-- sift checks file content before it moves or restores a file.
-- sift writes a journal before it changes files.
-- Apply actions need confirmation in the desktop app.
-- Use `sift undo` or the History screen to restore a move.
-- Keep a backup of important files.
+- sift never overwrites a file.
+- sift checks content before a move or restore.
+- Every mutation writes a journal intent first.
+- `clean --apply` moves verified duplicates to OS trash only.
+- Undo restores only unchanged journaled files.
 
-## Status
-
-See [docs/roadmap.md](docs/roadmap.md) for current status and next steps.
+See `docs/roadmap.md` for current CLI direction.

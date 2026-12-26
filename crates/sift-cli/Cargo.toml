@@ -19,6 +19,7 @@ semantic = ["sift-core/semantic"]
 sift-core = { path = "../sift-core", version = "0.2.0" }
 anyhow.workspace = true
 clap.workspace = true
+ctrlc.workspace = true
 directories.workspace = true
 rayon.workspace = true
 serde.workspace = true

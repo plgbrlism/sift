@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::apply::{journal_finish, journal_start, locate, place};
+use crate::apply::{journal_finish, journal_start_with_op_id, locate, new_op_id, place};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
 use crate::progress::Progress;
@@ -129,14 +129,12 @@ pub fn organize(
     };
 
     let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
+    let run_op_id = new_op_id();
     for (hash, category, _score, _margin, _source) in &classifications {
         let is_unknown = category == "unknown";
         let (output, dest_base) = if is_unknown {
             report.unknown_hashes += 1;
-            (
-                "unknown".to_string(),
-                opts.out.join("_review").join("unknown"),
-            )
+            ("unknown".to_string(), opts.out.join("Tags").join("Unknown"))
         } else {
             let Some(cat_cfg) = tax.categories.iter().find(|c| &c.name == category) else {
                 report.errors.push(OrganizeError {
@@ -148,7 +146,7 @@ pub fn organize(
             };
             (
                 cat_cfg.output.clone(),
-                opts.out.join("sorted").join(&cat_cfg.output),
+                opts.out.join("Tags").join(&cat_cfg.output),
             )
         };
         let Some(hash_paths) = paths.get(hash) else {
@@ -211,8 +209,9 @@ pub fn organize(
                 continue;
             }
             let op = format!("organize:{category}");
-            let (jid, op_id) = match journal_start(cat, &op, src_path, &dst_str, hash) {
-                Ok(v) => v,
+            let op_id = run_op_id.clone();
+            let jid = match journal_start_with_op_id(cat, &op_id, &op, src_path, &dst_str, hash) {
+                Ok(id) => id,
                 Err(e) => {
                     report.errors.push(OrganizeError {
                         path: src_path.clone(),
