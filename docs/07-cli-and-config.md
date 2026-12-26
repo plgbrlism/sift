@@ -100,6 +100,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 ## Behavior contract
 
 - Plan/classify commands never modify media.
+- `scan` prunes catalog rows for missing files only under roots that completed successfully. Offline roots, unreadable folders, and cancelled scans skip pruning; journal history is retained. `scan.json` reports `pruned`.
 - Moves and copies revalidate hashes, never overwrite, and are journaled.
 - OS trash cleanup (`clean --apply`) uses the platform trash and can be undone after hash checks.
 - `--out` may sit inside a scan root; scan excludes the output tree.

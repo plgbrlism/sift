@@ -102,9 +102,15 @@
         "reused",
         "hardlinked",
         "unique_hashes",
-        "dated"
+        "dated",
+        "pruned"
       ],
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "pruned": {
+          "type": "integer"
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

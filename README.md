@@ -163,6 +163,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 - Review decisions are schema v4 with per-copy `keep`/`remove`/`undecided` states bound to the plan digest; replanning requires new review decisions.
 - `clean --apply` moves verified duplicates to OS trash only.
 - Undo restores only unchanged journaled files.
+- Rescan prunes deleted files from the catalog only inside fully scanned roots; offline roots, unreadable folders, and cancelled scans never prune. Journal history is kept.
 - `sift doctor` writes a bounded redacted support bundle under `<data-dir>/doctor/` (no media, credentials, env values, or private taxonomy examples); review before sharing.
 
 See `docs/roadmap.md` for current CLI direction.

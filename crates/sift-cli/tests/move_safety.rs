@@ -1173,3 +1173,107 @@ fn stale_v4_digest_also_recovers_via_review_update() {
     let env: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
     assert_eq!(env["data"]["planned"], 1);
 }
+
+#[test]
+fn rescan_prunes_deleted_file_and_keeps_journal_history() {
+    let s = Sandbox::new("prune");
+    let dated = write_dated(&s.root, "IMG_20240101_011233.jpg", b"dated");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    assert!(!dated.exists());
+    let extra = write_dated(&s.root, "extra.jpg", b"extra");
+    s.ok(&["scan", &s.root_arg()]);
+    let extra_canon = fs::canonicalize(&extra).unwrap();
+    fs::remove_file(&extra).unwrap();
+
+    let out = s.run(&["scan", &s.root_arg(), "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["data"]["pruned"], 1);
+    assert_eq!(env["data"]["files_found"], 0);
+
+    let cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    assert_eq!(cat.file_hash(&extra_canon.to_string_lossy()).unwrap(), None);
+    assert!(
+        !cat.journal_entries().unwrap().is_empty(),
+        "journal history preserved"
+    );
+    drop(cat);
+
+    let audit = s.ok(&["audit", "--format", "csv", "--json"]);
+    let env: serde_json::Value = serde_json::from_slice(&audit.stdout).unwrap();
+    assert!(env["data"]["actions"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn offline_root_rows_are_not_pruned_while_healthy_root_prunes() {
+    let s = Sandbox::new("prune-offline");
+    let root_a = s.root.clone();
+    let root_b = s.dir.join("root-b");
+    fs::create_dir_all(&root_b).unwrap();
+    let a_file = root_a.join("a.jpg");
+    let b_file = root_b.join("b.jpg");
+    fs::write(&a_file, b"a-data").unwrap();
+    fs::write(&b_file, b"b-data").unwrap();
+    let a_canon = fs::canonicalize(&a_file).unwrap();
+    let b_canon = fs::canonicalize(&b_file).unwrap();
+    s.ok(&["scan", &s.root_arg(), &root_b.to_string_lossy()]);
+    fs::rename(&root_b, s.dir.join("root-b-offline")).unwrap();
+    fs::remove_file(&a_file).unwrap();
+
+    let out = s.run(&["scan", &s.root_arg(), &root_b.to_string_lossy(), "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["data"]["pruned"], 1);
+    assert!(
+        env["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["stage"] == "offline_root")
+    );
+
+    let cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    assert_eq!(cat.file_hash(&a_canon.to_string_lossy()).unwrap(), None);
+    assert!(cat.file_hash(&b_canon.to_string_lossy()).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_folder_prevents_prune() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Sandbox::new("prune-perm");
+    let sub = s.root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let stale = sub.join("stale.jpg");
+    fs::write(&stale, b"stale-data").unwrap();
+    s.ok(&["scan", &s.root_arg()]);
+    let stale_canon = fs::canonicalize(&stale).unwrap();
+    fs::remove_file(&stale).unwrap();
+    let old = fs::metadata(&sub).unwrap().permissions();
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&sub).is_ok() {
+        fs::set_permissions(&sub, old).unwrap();
+        return; // running with privileges that bypass mode bits
+    }
+    let out = s.run(&["scan", &s.root_arg(), "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::set_permissions(&sub, old).unwrap();
+    let cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    assert!(
+        cat.file_hash(&stale_canon.to_string_lossy())
+            .unwrap()
+            .is_some(),
+        "unreadable folder must not prune old row"
+    );
+}

@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — Safe catalog pruning on rescan
+
+- `scan` now prunes missing files from `files` only under roots that completed successfully; offline roots, unreadable folders/errors, and cancelled scans skip pruning. Journal/signature/embedding history stays intact.
+- Added `ScanReport.pruned`, scan schema field, and docs (`README`, `04`, `07`, `roadmap`).
+- Tests: deleted-file prune + journal retention; offline root skipped while healthy root prunes; unreadable folder prevents prune; cancelled scan does not prune.
+
+
 ## 2026-12-26 — Similar keeper ordering and algorithm version bump
 
 - `similar` keeper now sorts by resolution descending, size descending, older mtime, then path; bumped `ALGORITHM_VERSION` to 2 (old plans rejected as stale).

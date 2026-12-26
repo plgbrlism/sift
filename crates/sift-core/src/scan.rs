@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,7 @@ pub struct ScanReport {
     pub hardlinked: usize,
     pub unique_hashes: usize,
     pub dated: usize,
+    pub pruned: usize,
 }
 
 struct Entry {
@@ -39,14 +40,20 @@ struct Entry {
     identity: Option<String>,
 }
 
+struct RootScan {
+    path: String,
+    complete: bool,
+}
+
 fn walk_roots(
     roots: &[PathBuf],
     out: Option<&Path>,
     progress: &Progress,
-) -> (Vec<Entry>, usize, Vec<ScanError>) {
+) -> (Vec<Entry>, usize, Vec<ScanError>, Vec<RootScan>) {
     let mut entries = Vec::new();
     let mut skipped = 0usize;
     let mut errors = Vec::new();
+    let mut scans = Vec::new();
     let out_canon = out.map(fsutil::resolve_existing);
     for root in roots {
         if progress.is_cancelled() {
@@ -59,11 +66,19 @@ fn walk_roots(
                 root.display().to_string(),
                 "scan root unavailable (offline or unmounted); reconnect and rescan",
             ));
+            let path = fsutil::resolve_existing(root)
+                .to_string_lossy()
+                .into_owned();
+            scans.push(RootScan {
+                path,
+                complete: false,
+            });
             continue;
         }
         let scan_root = root
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(root));
+        let mut complete = true;
         let out_filter = out_canon.clone();
         let iter: Box<dyn Iterator<Item = walkdir::Result<walkdir::DirEntry>>> = match out_filter {
             Some(oc) => Box::new(
@@ -76,11 +91,13 @@ fn walk_roots(
         };
         for item in iter {
             if progress.is_cancelled() {
+                complete = false;
                 break;
             }
             let entry = match item {
                 Ok(e) => e,
                 Err(e) => {
+                    complete = false;
                     let code = e
                         .io_error()
                         .map(ErrorCode::from_io)
@@ -107,25 +124,38 @@ fn walk_roots(
             match entry.metadata() {
                 Ok(meta) => match entry_info(path, &meta, ext, kind) {
                     Ok(e) => entries.push(e),
-                    Err(e) => errors.push(ScanError::new(
-                        error_code(&e),
+                    Err(e) => {
+                        complete = false;
+                        errors.push(ScanError::new(
+                            error_code(&e),
+                            "metadata",
+                            path.display().to_string(),
+                            e.to_string(),
+                        ));
+                    }
+                },
+                Err(e) => {
+                    complete = false;
+                    errors.push(ScanError::new(
+                        e.io_error()
+                            .map(ErrorCode::from_io)
+                            .unwrap_or(ErrorCode::Io),
                         "metadata",
                         path.display().to_string(),
                         e.to_string(),
-                    )),
-                },
-                Err(e) => errors.push(ScanError::new(
-                    e.io_error()
-                        .map(ErrorCode::from_io)
-                        .unwrap_or(ErrorCode::Io),
-                    "metadata",
-                    path.display().to_string(),
-                    e.to_string(),
-                )),
+                    ));
+                }
             }
         }
+        if progress.is_cancelled() {
+            complete = false;
+        }
+        scans.push(RootScan {
+            path: scan_root.to_string_lossy().into_owned(),
+            complete,
+        });
     }
-    (entries, skipped, errors)
+    (entries, skipped, errors, scans)
 }
 
 fn mtime_ns(meta: &Metadata) -> i64 {
@@ -222,7 +252,8 @@ fn scan_impl(
     progress.check_cancel()?;
     cat.add_roots(roots)?;
     progress.set_phase("walk", 0, "files");
-    let (entries, skipped, mut errors) = walk_roots(roots, out, progress);
+    let out_canon = out.map(fsutil::resolve_existing);
+    let (entries, skipped, mut errors, scans) = walk_roots(roots, out, progress);
     progress.check_cancel()?;
     let cached = cat.cached_files()?;
     let mut report = ScanReport {
@@ -418,6 +449,18 @@ fn scan_impl(
     }
     progress.check_cancel()?;
     cat.upsert_files(&new_files)?;
+    if progress.is_cancelled() || errors.iter().any(|e| e.code == ErrorCode::Cancelled) {
+        report.unique_hashes = cat.stats()?.unique_hashes as usize;
+        return Ok((report, errors));
+    }
+    let seen: HashSet<String> = entries.iter().map(|e| e.path.clone()).collect();
+    for scan in &scans {
+        if !scan.complete {
+            continue;
+        }
+        report.pruned +=
+            cat.prune_missing_under(Path::new(&scan.path), &seen, out_canon.as_deref())?;
+    }
     report.unique_hashes = cat.stats()?.unique_hashes as usize;
     Ok((report, errors))
 }
@@ -548,6 +591,30 @@ mod tests {
         assert_eq!(r3.hashed, 1);
         assert_eq!(r3.reused, if cfg!(unix) { 3 } else { 2 });
 
+        drop(cat);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn cancelled_scan_does_not_prune_catalog_rows() {
+        let dir = tmpdir("cancelprune");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), b"data").unwrap();
+        let mut cat = Catalog::open(&dir.join("catalog.sqlite")).unwrap();
+        let pg = Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let a = std::fs::canonicalize(root.join("a.jpg")).unwrap();
+        std::fs::remove_file(&a).unwrap();
+        let cancel = crate::progress::CancelToken::new();
+        cancel.cancel();
+        let pg = Progress::new_with_cancel(
+            "scan",
+            &dir.join("state"),
+            crate::progress::ProgressMode::Never,
+            cancel,
+        );
+        assert!(scan(&mut cat, std::slice::from_ref(&root), None, &pg).is_err());
+        assert!(cat.file_hash(&a.to_string_lossy()).unwrap().is_some());
         drop(cat);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -740,6 +740,55 @@ impl Catalog {
         Ok(())
     }
 
+    /// Delete catalog rows under a successfully scanned root that were not seen.
+    /// Never touches rows under the output tree or outside `root`; journal/history untouched.
+    pub fn prune_missing_under(
+        &mut self,
+        root: &Path,
+        seen: &std::collections::HashSet<String>,
+        out: Option<&Path>,
+    ) -> Result<usize> {
+        let root_text = root.to_string_lossy();
+        let mut prefix = root_text.trim_end_matches(['/', '\\']).to_string();
+        prefix.push(std::path::MAIN_SEPARATOR);
+        let escaped = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("{escaped}%");
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
+        let rows = stmt.query_map([pattern], |r| r.get::<_, String>(0))?;
+        let mut remove = Vec::new();
+        for row in rows {
+            let path = row?;
+            let p = Path::new(&path);
+            if !p.starts_with(root) {
+                continue;
+            }
+            if out.is_some_and(|o| p.starts_with(o)) {
+                continue;
+            }
+            if !seen.contains(&path) {
+                remove.push(path);
+            }
+        }
+        drop(stmt);
+        if remove.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut del = tx.prepare("DELETE FROM files WHERE path = ?1")?;
+            for path in &remove {
+                del.execute(params![path])?;
+            }
+        }
+        tx.commit()?;
+        Ok(remove.len())
+    }
+
     pub fn touch_file(
         &mut self,
         path: &str,

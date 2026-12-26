@@ -190,8 +190,10 @@ formal deprecation timeline.
   occurrences, stale decisions recover via backup on review update and warn on
   review list, and shared exact copies follow the exact default. Remaining
   requested follow-ups:
-  similar keeper ordering, rescan pruning, `dedup apply --apply`, targeted undo
-  preview, and review-list resolution/distance display.
+  `dedup apply --apply`, targeted undo preview, and review-list
+  resolution/distance display. Similar keeper ordering and safe rescan pruning
+  are fixed; scan pruning is limited to complete online roots and keeps journal
+  history.
 - **Machine contract (partially resolved 2026-12-26):** envelope v1 fields,
   per-command schemas, fatal JSON errors, exit mapping (0/1/2/3/4/130),
   compatibility rules, golden fixtures, stdout-purity tests, and `--no-input`
@@ -213,7 +215,7 @@ formal deprecation timeline.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (137 tests: 99 core + 38 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (141 tests: 100 core + 41 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.

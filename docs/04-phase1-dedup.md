@@ -18,6 +18,7 @@ Reduce total file volume before semantic processing, without touching originals.
 - Prefix hashing is not used in `scan`: every file needs a content hash for cache keying, so a prefix pass would add reads without avoiding a full hash.
 - Exact groups derive from cached full hashes: size is grouped implicitly, identical hashes are duplicates. No re-reads during `dedup plan`.
 - Cache by path + size + mtime_ns; re-hash only changed files.
+- Rescan prunes missing catalog rows only inside fully scanned roots (walk/metadata complete, not cancelled, root online); offline/unreadable/cancelled scans never prune. Journal history is kept.
 - Hardlinks share one hash: unchanged hardlinks reuse by `(dev, ino)` / volume file index; a modified inode re-hashes.
 - All files in an exact group share one content hash in the catalog.
 
