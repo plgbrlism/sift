@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-26 — Measured 1M benchmark and evaluation rerun
+
+- Completed 1M-file placeholder benchmark on release binary (`175dfa1`, default features, ext4, i5-8250U, 16 GiB): scan 113.734 s wall / 320.392 s CPU / 876.3 MB peak RSS / 411.1 MB state; exact dedup plan 4.116 s / 682.7 MB RSS; exit 0 both; 1M set 3,906.2 MB allocated; harness cleaned set/output.
+- Merged 1M rows into `docs/benchmarks-results.json` with binary/commit/rust/target/features/filesystem metadata on new rows; documented environment, command, scaling, and placeholder-only limitation in `docs/10-benchmarks.md`.
+- Reran synthetic 115-file eval on current release binary: 62/62 positives detected, miss 0%, 69 predicted pairs (62 TP, 7 FP), precision 89.86%, FPR 0.1078%, plan errors 0, wall 1.164 s; unchanged per-kind results.
+- Documented real-media held-out evaluation status and required cohorts/governance/confidence intervals in `docs/09-eval.md`; no real-media precision claim made. Date/video evidence remains synthetic plus 11k real-archive date extraction from earlier run.
+- Roadmap updated: 1M placeholder gate met; representative media/video decode/signature/semantic scale and real-media held-out eval remain open. 121 default tests, semantic/MSRV checks, generated docs check pass.
+
 ## 2026-12-26 — Platform safety matrix and release parity
 
 - Expanded `move_safety.rs` with black-box tests: two-process destination race with one winner and no temp leak; same-size/same-mtime source mutation caught as `source_changed`; copy fallback verifies copied hash before source unlink; forced corrupt copy keeps source/removes partial; undo refuses occupied source and preserves both files; offline root reports typed `source_missing` error with retry/hint while scanning other roots.

@@ -137,8 +137,22 @@ Runs all dedup kinds including `video`.
   `false_positive_examples` (up to 5).
 
 
+## Rerun (2026-12-26, current release binary)
+
+- Command: `python3 scripts/make_eval_set.py --out /tmp/opencode/sift-eval-current` then release `sift --progress never --json eval --set ...` with temp `--out/--data-dir/--cache-dir`.
+- Set: 115 files, 63 label items, 62 positive pairs, 6,493 negative pairs; wall 1.164 s, `plan_errors` 0.
+- Result: 62/62 positive pairs detected, miss 0%; predicted 69 pairs (62 TP, 7 FP), precision 89.86%, FPR 0.1078%; per-kind detection/precision unchanged (exact/creation/resized/video 100%; similar 85.11% precision review-only).
+- This is still the synthetic regression fixture; it does not establish real-world precision.
+
 ## Rerun (2026-12-25, workspace slim release build)
 
 - Command: `scripts/make_eval_set.py --out /tmp/opencode/sift-eval-7` (115 files, 63 label items) then release `sift eval --set ...` with temp `--out/--data-dir/--cache-dir`.
 - Result: 62/62 positive pairs detected, miss 0%; predicted 69 pairs (62 TP, 7 FP), precision 89.86%, FPR 0.1078%; same per-kind numbers as above (exact/creation/resized/video 100% precision/recall; similar 85.11% precision review-only).
 - Wall time: 1.097 s (release slim binary, no semantic feature).
+
+
+## Real-Media Held-Out Evaluation Status (2026-12-26)
+
+- **Open:** no consented/licensed real-media corpus with versioned provenance and held-out labels is present in this repository; no real-media precision/recall or confidence-interval claim is made here.
+- **Required before heuristic promotion:** real-media cohorts (rotation/mirror, resize/crop, recompression, screenshots, bursts, RAW/JPEG, HEIC/JPEG, video re-encode/trim/VFR), hard negatives (same scene/burst, adjacent video frames, date-only matches, altered text), recorded dataset/source rights/file hashes/labeler/version, held-out split separate from threshold tuning, paired metrics with confidence intervals, and explicit policy approval. Promotion requires a predeclared lower confidence bound and review volume, not this synthetic fixture.
+- **Date/video evidence currently available:** synthetic date/filename/video unit tests and the 11k real-archive date extraction run recorded in `10-benchmarks.md` (11,174/11,195 dated; 10,106 EXIF, 1,053 video, 15 filename; 21 undated). Real-corpus timezone/conflict and video codec strata remain open.

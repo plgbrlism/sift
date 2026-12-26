@@ -18,10 +18,10 @@ hash-checked, journaled moves; recovery and undo; `--json`; stderr progress;
 typed error codes; offline/model-free default; cross-platform CLI CI; safety
 tests and benchmark/evaluation harnesses.
 
-**Not established yet:** general real-world near-duplicate accuracy; completion
-of the 1M-file benchmark; native packaged runtime confidence on every promised
-OS; real-media scale/accuracy evidence; quiet mode and support-bundle polish.
-These are open release gates, not marketing claims.
+**Not established yet:** general real-world near-duplicate accuracy;
+representative real-media decode/signature/video scale and memory evidence;
+native packaged runtime confidence on every promised OS; quiet mode and
+support-bundle polish. These are open release gates, not marketing claims.
 
 | Area | Readiness | Evidence and limits |
 |---|---|---|
@@ -31,7 +31,7 @@ These are open release gates, not marketing claims.
 | Exact matching | High confidence for equal bytes | Full BLAKE3 hash defines exact identity; expand adversarial source-mutation tests |
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
-| Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
+| Scale | Measured 1M placeholder baseline | 10k/100k/1M placeholder scan and exact plan measured; 1M scan 113.734s/876.3MB RSS/411.1MB state, exact plan 4.116s/682.7MB; placeholder files do not measure decode/signatures/video |
 | Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; release archives Linux x86_64/arm64, macOS arm64, Windows x86_64; runtime install and filesystem coverage need work |
 | Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v3, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
@@ -117,6 +117,10 @@ must never authorize mutation.
   occupied-source undo refusal, offline-root typed error, plus existing crash
   barrier/recovery tests. Release matrix packages Linux x86_64/arm64, macOS
   arm64, and Windows x86_64.
+- Measured 1M placeholder benchmark completed: 1,000,000-file scan 113.734 s
+  wall / 320.392 s CPU / 876.3 MB peak RSS / 411.1 MB state on ext4; exact plan
+  4.116 s / 682.7 MB RSS; raw rows in `docs/benchmarks-results.json`; synthetic
+  115-file eval rerun unchanged (62/62 detected, 7 similar review FPs).
 
 ### Product-readiness gaps
 
@@ -131,10 +135,14 @@ must never authorize mutation.
   review-only. `apply` and `clean` require per-copy approval for every non-exact
   copy, enforced by group kind in core so stale or hand-edited plans cannot
   bypass review. Tests cover each non-exact kind for both apply and clean.
-- **Accuracy evidence:** `docs/09-eval.md` has 115 synthetic files and small
-  positive cohorts. Good for regressions, inadequate for broad precision/recall.
-- **Scale evidence:** `docs/10-benchmarks.md` marks 1M incomplete. Placeholder
-  files test traversal/catalog/hash, not realistic decoders/signatures/video.
+- **Accuracy evidence:** `docs/09-eval.md` has the 115-file synthetic regression
+  fixture (rerun unchanged 2026-12-26: 62/62 detected, 7 `similar` review FPs).
+  Good for regressions, inadequate for real-media precision/recall; held-out
+  real-media cohorts with provenance and confidence intervals remain open.
+- **Scale evidence (placeholder 1M resolved 2026-12-26):** 1M tiny-placeholder
+  scan/exact-plan measured and published. Placeholder files test traversal,
+  catalog, hashing, and exact grouping only; representative image decode/
+  signature, video, semantic memory, and cross-filesystem benchmarks remain open.
 - **Error stability (resolved 2026-12-26):** `ErrorCode::classify()` is removed.
   Codes originate as typed errors at operation sites, IO uses `ErrorKind` mapping,
   anyhow chains carry typed codes, and report errors expose `retryable`/`hint`.
@@ -148,8 +156,9 @@ must never authorize mutation.
   and clean validate versions, digest, roots, catalog identity, and policy;
   review decisions are schema v3 bound to the plan digest. Edited, mismatched,
   or stale plans fail closed and require replanning/review.
-- **Scan memory:** scan collects entries before catalog work; profile at 1M
-  before claiming bounded memory; stream/chunk only if measurements justify it.
+- **Scan memory:** 1M placeholder scan measured 876.3 MB peak RSS (catalog
+  411.1 MB); scan still collects entries before catalog work. Representative
+  media memory and any stream/chunk change remain open until measured.
 - **Release parity:** Linux arm64 now has a release archive; macOS arm64 is not
   in CI (CI uses macOS x86_64 runner); semantic tests skip macOS; native
   install/upgrade and filesystem behavior are not uniformly demonstrated on
@@ -295,11 +304,13 @@ image-only CLI use; make `doctor` dependency diagnostics precise.
 
 ### What existing numbers mean
 
-`docs/benchmarks-results.json` reports 10k/100k tiny placeholder files. At 100k,
-release scan is 7.125s / 97.7MB RSS and exact plan is 0.285s / 72.6MB. This is
-useful for traversal/catalog/hash scaling only. It does not measure realistic
-decoding/signatures/videos. `docs/10-benchmarks.md` marks 1M incomplete; keep
-projections labeled as projections.
+`docs/benchmarks-results.json` reports measured 10k/100k/1M tiny placeholder
+files. At 100k, release scan is 7.125s / 97.7MB RSS and exact plan is
+0.285s / 72.6MB. At 1M (2026-12-26), scan is 113.734s / 876.3MB RSS / 411.1MB
+state and exact plan is 4.116s / 682.7MB RSS. This is useful for
+traversal/catalog/hash/exact-plan scaling only. It does not measure realistic
+decoding, perceptual signatures, embeddings, or video; those benchmarks remain
+open and must not be inferred from placeholder throughput.
 
 ### Benchmark contract and matrix
 
@@ -443,10 +454,10 @@ platform durability limits documented.
 
 ### E — Scale/release hardening
 
-Complete 1M and representative media benchmarks, resource budgets, signing,
-provenance, SBOM, notes and rollback/update path.
-**Gate:** publish raw results/environment; all P0 safety/interface gates pass;
-artifacts install on all supported OS.
+1M placeholder benchmark complete 2026-12-26; representative media benchmarks,
+resource budgets, signing, provenance, SBOM, notes and rollback/update path open.
+**Gate:** 1M placeholder raw results/environment published; representative media
+and all-OS runtime gates remain open.
 
 ### F — Optional algorithm expansion
 
@@ -477,7 +488,9 @@ whether it means recall, review precision or automatic-action precision.
    2026-12-26; no message-substring classification).
 5. Version evaluation data and add private-data-safe real-media/hard-negative
    evaluation plan with confidence intervals.
-6. Complete 1M benchmark and valid photo/video runs.
+6. 1M placeholder benchmark complete 2026-12-26 (scan 113.734s / 876.3MB RSS;
+   exact plan 4.116s / 682.7MB; raw JSON published). Valid representative
+   photo/video benchmark runs remain open.
 7. Verify prebuilt release archives at runtime on Linux x86_64/arm64, macOS
    arm64, and Windows x86_64.
 8. Tested quickstarts, completions, and man pages (done 2026-12-26);

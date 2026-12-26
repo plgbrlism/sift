@@ -59,21 +59,40 @@ Observations: scan scales linearly (~20 s per 100k tiny files) and RSS stays
 under 100 MB at 100k. Disk on this filesystem is dominated by 4 KiB block
 allocation per tiny file (39 MB per 10k files; 390 MB per 100k).
 
-## 1M Files
+## 1M Files (measured 2026-12-26)
 
-1M was **not completed** in this environment: generating 1M files allocated
-3.9 GB and took about 5 minutes; the scan had not finished when the 600 s
-harness timeout expired (directory walk/canonicalize/metadata per file plus
-cleanup dominated). Linear projection from 100k (not a measurement):
+Completed in this environment with the release binary (`target/release/sift`,
+default features, workspace commit `175dfa1`) on:
+Dell Latitude 5490, Intel Core i5-8250U (4 cores / 8 threads, 1.6-3.4 GHz),
+16 GiB RAM, `/dev/sda3` ext4, ~11 GB free before run, rustc 1.101.0,
+`x86_64-unknown-linux-gnu`.
 
-- scan: ~196 s wall, ~0.9 GB RSS projected (unknown superlinear SQLite effect)
-- dedup exact: ~15 s, ~0.8 GB RSS projected
-- disk: ~3.9 GB set + ~400 MB catalog/output (mostly one 4 KiB block/file)
+Command:
 
-The 1M gate is **open**: rerun `scripts/bench_scale.py --sizes 1m --stages scan,dedup`
-on a filesystem optimized for many small files (or larger timeout / more
-sharded directories), and add real-media embed/cluster/classify rows with the
-default MobileCLIP2-S2 model (~405 MB) and representative media.
+```bash
+python3 scripts/bench_scale.py --sizes 1m --stages scan,dedup \
+  --workdir target/bench1m --json /tmp/opencode/bench-1m-results.json
+```
+
+Dataset: 1,000,000 deterministic tiny placeholder `.jpg` files (`sift-bench-<i>`,
+256 shard directories; generated in ~52 s; set allocated 3,906.2 MB, apparent
+16.1 MB). This measures traversal/catalog/BLAKE3 hashing and exact plan banding;
+it does **not** measure image decode, perceptual signatures, embeddings, or video.
+
+| Files | Stage | Wall s | CPU s | Peak RSS MB | Set disk MB (alloc) | Out disk MB (alloc) | Files/s | Exit |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,000,000 | scan | 113.734 | 320.392 | 876.3 | 3,906.2 | 411.1 | 8,793 | 0 |
+| 1,000,000 | dedup plan exact | 4.116 | 4.067 | 682.7 | 3,906.2 | 411.1 | 242,954 | 0 |
+
+Scaling vs the 100k run: wall time grows ~16x for 10x files (superlinear
+walk/canonicalize/SQLite work), peak RSS ~9x (97.7 -> 876.3 MB). Peak RSS stays
+under the 2 GB design target for this placeholder 1M scan. Temporary output and
+the generated set were cleaned up by the harness; `docs/benchmarks-results.json`
+contains the raw rows for 10k/100k/1M.
+
+The 1M placeholder gate is **met**. Representative real-media decode/signature,
+video, and full semantic pipeline scale measurements remain separate open work;
+placeholder runs must not be presented as media accuracy or decode throughput.
 
 ## Live Model Measurements (Batch 20 follow-up)
 
