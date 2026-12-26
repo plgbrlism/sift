@@ -284,6 +284,8 @@ _arguments "${_arguments_options[@]}" : \
 (dates)
 _arguments "${_arguments_options[@]}" : \
 '--granularity=[group granularity]:GRANULARITY:(year month week)' \
+'--layout=[destination layout under the date folder]:LAYOUT:((flat\:"place files directly in the date folder"
+preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 '--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
 '--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
@@ -291,11 +293,11 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
-'--apply[move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>]' \
+'--apply[move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
-'-h[Print help]' \
-'--help[Print help]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
 (audit)
@@ -317,6 +319,8 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (run)
 _arguments "${_arguments_options[@]}" : \
+'--layout=[destination layout under the date folder]:LAYOUT:((flat\:"place files directly in the date folder"
+preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 '--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
 '--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
@@ -324,11 +328,11 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
-'--apply[move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>]' \
+'--apply[move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
-'-h[Print help]' \
-'--help[Print help]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
 '*::roots:_files' \
 && ret=0
 ;;

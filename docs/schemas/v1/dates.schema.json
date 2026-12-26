@@ -94,6 +94,7 @@
       ],
       "required": [
         "granularity",
+        "layout",
         "applied",
         "total_files",
         "dated",

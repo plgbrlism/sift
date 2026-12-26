@@ -94,6 +94,7 @@
       ],
       "required": [
         "applied",
+        "layout",
         "out",
         "roots",
         "files_scanned",

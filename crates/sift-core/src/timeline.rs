@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::apply::locate;
@@ -31,6 +31,24 @@ impl Granularity {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// File basename directly in the date folder.
+    #[default]
+    Flat,
+    /// Keep <source-folder>/<relative-path> below the date folder.
+    Preserve,
+}
+
+impl Layout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Layout::Flat => "flat",
+            Layout::Preserve => "preserve",
+        }
+    }
+}
+
 pub type TimelineError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
@@ -49,6 +67,7 @@ pub struct TimelineItem {
 #[derive(Debug, Serialize)]
 pub struct TimelineGroup {
     pub key: String,
+    pub label: String,
     pub count: usize,
     pub bytes: i64,
     pub items: Vec<TimelineItem>,
@@ -57,6 +76,7 @@ pub struct TimelineGroup {
 #[derive(Debug, Serialize)]
 pub struct TimelineReport {
     pub granularity: String,
+    pub layout: String,
     pub applied: bool,
     pub total_files: usize,
     pub dated: usize,
@@ -77,11 +97,71 @@ fn timeline_error(e: MoveError) -> TimelineError {
     e
 }
 
+fn group_label(key: &str, granularity: Granularity, representative: Option<&str>) -> String {
+    if key == "undated" {
+        return "Undated".to_string();
+    }
+    let Some(date) = representative else {
+        return key.to_string();
+    };
+    match granularity {
+        Granularity::Year => date[..4].to_string(),
+        Granularity::Month => dates::month_label_for_date(date).unwrap_or_else(|| key.to_string()),
+        Granularity::Week => dates::iso_week_parts(date)
+            .and_then(|(year, week, month)| {
+                dates::month_label(year, month)
+                    .map(|month_label| format!("{month_label}/week-{week:02}"))
+            })
+            .unwrap_or_else(|| key.to_string()),
+    }
+}
+
+fn short_source_hash(root_id: &str, rel: &Path) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(root_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(rel.to_string_lossy().as_bytes());
+    hasher.finalize().to_hex()[..8].to_string()
+}
+
+fn suffixed_name(path: &Path, root_id: &str, rel: &Path, attempt: usize) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let extension = path.extension().map(|e| e.to_string_lossy().into_owned());
+    let tag = short_source_hash(root_id, rel);
+    let name = if attempt <= 1 {
+        match &extension {
+            Some(ext) => format!("{stem}-{tag}.{ext}"),
+            None => format!("{stem}-{tag}"),
+        }
+    } else {
+        match &extension {
+            Some(ext) => format!("{stem}-{tag}-{attempt}.{ext}"),
+            None => format!("{stem}-{tag}-{attempt}"),
+        }
+    };
+    match path.parent() {
+        Some(parent) => parent.join(name),
+        None => PathBuf::from(name),
+    }
+}
+
+fn destination_key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+fn same_content(path: &Path, expected_hash: &str) -> bool {
+    path.is_file() && crate::scan::hash_file(path).is_ok_and(|hash| hash == expected_hash)
+}
+
 pub fn build(
     cat: &mut Catalog,
     out: &Path,
     state: &Path,
     granularity: Granularity,
+    layout: Layout,
     apply: bool,
     progress: &Progress,
 ) -> Result<TimelineReport> {
@@ -174,8 +254,14 @@ pub fn build(
                 .then_with(|| a.path.cmp(&b.path))
         });
         let bytes = items.iter().map(|i| i.size).sum();
+        let label = group_label(
+            &key,
+            granularity,
+            items.first().and_then(|item| item.taken_at.as_deref()),
+        );
         groups.push(TimelineGroup {
             key,
+            label,
             count: items.len(),
             bytes,
             items,
@@ -185,6 +271,7 @@ pub fn build(
     if let Some(items) = undated_items {
         groups.push(TimelineGroup {
             key: "undated".into(),
+            label: "Undated".into(),
             count: items.len(),
             bytes: items.iter().map(|i| i.size).sum(),
             items,
@@ -194,6 +281,7 @@ pub fn build(
     let total_files = dated + undated;
     let mut report = TimelineReport {
         granularity: granularity.as_str().into(),
+        layout: layout.as_str().into(),
         applied: apply,
         total_files,
         dated,
@@ -220,8 +308,10 @@ pub fn build(
         "files",
     );
     let mut requests: Vec<MoveRequest> = Vec::new();
+    let mut reserved: HashMap<String, String> = HashMap::new();
     for mut group in groups {
         let key = group.key.clone();
+        let label = group.label.clone();
         let mut kept = Vec::with_capacity(group.items.len());
         for mut item in group.items {
             progress.inc(1);
@@ -235,14 +325,16 @@ pub fn build(
                 ));
                 continue;
             };
-            let key_label = if key == "undated" {
-                "Undated"
-            } else {
-                key.as_str()
+            let date_dir = out.join("Dates").join(&label);
+            let base_dst = match layout {
+                Layout::Flat => match rel.file_name() {
+                    Some(name) => date_dir.join(name),
+                    None => date_dir.join(&rel),
+                },
+                Layout::Preserve => date_dir.join(&root_id).join(&rel),
             };
-            let dst = out.join("Dates").join(key_label).join(root_id).join(&rel);
-            item.dst = dst.to_string_lossy().into_owned();
             if !src.exists() {
+                item.dst = base_dst.to_string_lossy().into_owned();
                 report.errors.push(TimelineError::new(
                     ErrorCode::SourceMissing,
                     "missing",
@@ -251,7 +343,47 @@ pub fn build(
                 ));
                 continue;
             }
-            if dst.exists() {
+
+            let mut dst = base_dst.clone();
+            let mut already_present = false;
+            match layout {
+                Layout::Flat => {
+                    let mut attempt = 0usize;
+                    loop {
+                        if reserved.contains_key(&destination_key(&dst)) {
+                            attempt += 1;
+                            dst = suffixed_name(&base_dst, &root_id, &rel, attempt);
+                            continue;
+                        }
+                        match fs::symlink_metadata(&dst) {
+                            Ok(_) if same_content(&dst, &item.hash) => {
+                                already_present = true;
+                                break;
+                            }
+                            Ok(_) => {
+                                attempt += 1;
+                                dst = suffixed_name(&base_dst, &root_id, &rel, attempt);
+                                continue;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if !already_present {
+                        reserved.insert(destination_key(&dst), item.path.clone());
+                    }
+                }
+                Layout::Preserve => {
+                    if reserved.contains_key(&destination_key(&dst))
+                        || fs::symlink_metadata(&dst).is_ok()
+                    {
+                        already_present = true;
+                    } else {
+                        reserved.insert(destination_key(&dst), item.path.clone());
+                    }
+                }
+            }
+            item.dst = dst.to_string_lossy().into_owned();
+            if already_present {
                 report.skipped += 1;
                 item.action = "skipped".into();
                 item.status = "skipped_exists".into();
@@ -325,4 +457,47 @@ pub fn build(
         format!("{}\n", serde_json::to_string_pretty(&report)?).as_bytes(),
     )?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_labels_use_readable_month_and_nested_week() {
+        assert_eq!(
+            group_label("2026-01", Granularity::Month, Some("2026-01-15")),
+            "2026-01-january"
+        );
+        assert_eq!(
+            group_label("2026-W01", Granularity::Week, Some("2025-12-29")),
+            "2026-01-january/week-01"
+        );
+        assert_eq!(
+            group_label("2026-W01", Granularity::Week, Some("2026-01-04")),
+            "2026-01-january/week-01"
+        );
+        assert_eq!(
+            group_label("2026", Granularity::Year, Some("2026-02-01")),
+            "2026"
+        );
+        assert_eq!(group_label("undated", Granularity::Month, None), "Undated");
+    }
+
+    #[test]
+    fn flat_collision_names_are_deterministic() {
+        let base = Path::new("/out/Dates/2026-01-january/IMG_1.jpg");
+        let rel = Path::new("a/IMG_1.jpg");
+        let first = suffixed_name(base, "root-a", rel, 1);
+        let second = suffixed_name(base, "root-a", rel, 2);
+        assert_eq!(first, suffixed_name(base, "root-a", rel, 1));
+        assert_ne!(first, second);
+        assert!(
+            first
+                .to_string_lossy()
+                .contains(&format!("-{}", short_source_hash("root-a", rel)))
+        );
+        assert!(first.to_string_lossy().ends_with(".jpg"));
+        assert!(second.to_string_lossy().contains("-2.jpg"));
+    }
 }

@@ -131,19 +131,108 @@ fn collision_never_overwrites_existing_destination() {
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dates", "--apply"]);
     assert!(!src.exists(), "move should remove source");
-    let dst = only_file(&s.out.join("Dates").join("2024-01"));
+    let dst = only_file(&s.out.join("Dates").join("2024-01-january"));
     assert_eq!(fs::read(&dst).unwrap(), b"first");
 
     fs::write(&src, b"second").unwrap();
     s.ok(&["scan", &s.root_arg()]);
-    let _ = s.run(&["dates", "--apply"]);
+    s.ok(&["dates", "--apply"]);
     assert_eq!(fs::read(&dst).unwrap(), b"first", "destination overwritten");
+    assert!(!src.exists(), "source should move to collision-free name");
+    let placed = files(&s.out);
     assert_eq!(
-        fs::read(&src).unwrap(),
-        b"second",
-        "source lost on collision"
+        placed.len(),
+        2,
+        "collision should keep both files: {placed:?}"
     );
-    assert_eq!(files(&s.out).len(), 1);
+    let renamed = placed
+        .iter()
+        .find(|p| *p != &dst)
+        .expect("second destination missing");
+    assert_eq!(fs::read(renamed).unwrap(), b"second");
+    assert!(
+        renamed
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("IMG_20240101_011233-"),
+        "unexpected collision name: {}",
+        renamed.display()
+    );
+}
+
+#[test]
+fn week_sort_nests_under_readable_month_and_undo_restores() {
+    let s = Sandbox::new("week");
+    let src = write_dated(&s.root, "IMG_20240101_011233.jpg", b"week");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--granularity", "week", "--apply"]);
+    let dst = s
+        .out
+        .join("Dates")
+        .join("2024-01-january")
+        .join("week-01")
+        .join("IMG_20240101_011233.jpg");
+    assert!(!src.exists());
+    assert_eq!(fs::read(&dst).unwrap(), b"week");
+    s.ok(&["undo"]);
+    assert_eq!(fs::read(&src).unwrap(), b"week");
+    assert!(!dst.exists());
+}
+
+#[test]
+fn flat_layout_defaults_and_preserve_keeps_source_tree() {
+    let s = Sandbox::new("layouts");
+    let sub = s.root.join("nested");
+    fs::create_dir_all(&sub).unwrap();
+    let src = sub.join("IMG_20240505_140000.jpg");
+    fs::write(&src, b"layout").unwrap();
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    let flat = s
+        .out
+        .join("Dates")
+        .join("2024-05-may")
+        .join("IMG_20240505_140000.jpg");
+    assert_eq!(fs::read(&flat).unwrap(), b"layout");
+    assert!(!src.exists());
+
+    s.ok(&["undo"]);
+    assert!(src.exists());
+    s.ok(&["dates", "--layout", "preserve", "--apply"]);
+    let preserved = s
+        .out
+        .join("Dates")
+        .join("2024-05-may")
+        .join("root")
+        .join("nested")
+        .join("IMG_20240505_140000.jpg");
+    assert_eq!(fs::read(&preserved).unwrap(), b"layout");
+    assert!(!src.exists());
+    assert!(!flat.exists());
+}
+
+#[test]
+fn flat_layout_disambiguates_same_name_in_one_bucket() {
+    let s = Sandbox::new("flatcollision");
+    let a_dir = s.root.join("a");
+    let b_dir = s.root.join("b");
+    fs::create_dir_all(&a_dir).unwrap();
+    fs::create_dir_all(&b_dir).unwrap();
+    fs::write(a_dir.join("IMG_20240101_011233.jpg"), b"a").unwrap();
+    fs::write(b_dir.join("IMG_20240101_011233.jpg"), b"b").unwrap();
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    let placed = files(&s.out.join("Dates").join("2024-01-january"));
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    let mut contents: Vec<Vec<u8>> = placed.iter().map(|p| fs::read(p).unwrap()).collect();
+    contents.sort();
+    assert_eq!(contents, vec![b"a".to_vec(), b"b".to_vec()]);
+    assert_eq!(
+        files(&s.root).len(),
+        0,
+        "both sources should move to unique destinations"
+    );
 }
 
 #[test]
@@ -212,8 +301,7 @@ fn out_inside_root_is_allowed_with_exclusion() {
     };
     let expected = out
         .join("Dates")
-        .join("2024-04")
-        .join("root")
+        .join("2024-04-april")
         .join("IMG_20240404_130000.jpg");
     run(&["scan", &s.root_arg()]);
     run(&["dates", "--apply"]);
@@ -297,8 +385,7 @@ fn symlinked_out_path_canonicalizes_consistently() {
     let real_out = s.root.join("sorted");
     let expected = real_out
         .join("Dates")
-        .join("2024-04")
-        .join("root")
+        .join("2024-04-april")
         .join("IMG_20240404_130000.jpg");
     assert_eq!(files(&real_out), vec![expected.clone()]);
     run(&["scan", &s.root_arg()]);

@@ -4,16 +4,29 @@
 .SH NAME
 run \- one\-command workflow: scan, dedup plan, month date sort (dry\-run unless \-\-apply)
 .SH SYNOPSIS
-\fBrun\fR [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+\fBrun\fR [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
 .SH DESCRIPTION
 one\-command workflow: scan, dedup plan, month date sort (dry\-run unless \-\-apply)
 .SH OPTIONS
 .TP
+\fB\-\-layout\fR \fI<LAYOUT>\fR [default: flat]
+destination layout under the date folder
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+flat: place files directly in the date folder
+.IP \(bu 2
+preserve: keep <source\-folder>/<relative\-path> below the date folder
+.RE
+.TP
 \fB\-\-apply\fR
-move files into <out>/Dates/<date\-key>/<folder\-name>/<relative\-path>
+move files into <out>/Dates/<date\-label>/ (flat) or <out>/Dates/<date\-label>/<folder\-name>/<relative\-path> (preserve)
 .TP
 \fB\-h\fR, \fB\-\-help\fR
-Print help
+Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 <\fIROOTS\fR>
 

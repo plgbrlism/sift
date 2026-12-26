@@ -290,7 +290,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dates)
-            opts="-h --granularity --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --granularity --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -298,6 +298,10 @@ _sift() {
             case "${prev}" in
                 --granularity)
                     COMPREPLY=($(compgen -W "year month week" -- "${cur}"))
+                    return 0
+                    ;;
+                --layout)
+                    COMPREPLY=($(compgen -W "flat preserve" -- "${cur}"))
                     return 0
                     ;;
                 --out)
@@ -1120,12 +1124,16 @@ _sift() {
             return 0
             ;;
         sift__subcmd__run)
-            opts="-h --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                --layout)
+                    COMPREPLY=($(compgen -W "flat preserve" -- "${cur}"))
+                    return 0
+                    ;;
                 --out)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0

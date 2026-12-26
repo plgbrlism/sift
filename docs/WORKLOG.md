@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — Readable date folders, flat layout default, and collision names
+
+- Date folders now use `YYYY-MM-month` (for example `2024-01-january`) and weekly output nests as `YYYY-MM-month/week-WW`. Week month comes from the ISO week's Thursday so a week never splits across months.
+- `dates` and `run` default to `--layout flat` (basename directly under the date folder); `--layout preserve` keeps `<source-folder>/<relative-path>`. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix derived from root id + relative path; identical existing content is skipped, existing different content is never overwritten. Undo uses the journaled final destination and restores the original path.
+- Reports add `layout` and group `label`; journal `op` keys remain stable. Updated README, architecture/scope/CLI docs, schemas, generated CLI docs, and tests for month labels, ISO week month boundaries, week nesting, flat/preserve layouts, collisions, and undo.
+
+
 ## 2026-12-26 — Review list resolution and match distance
 
 - `review list` now reports keeper/copy resolution (`WIDTHxHEIGHT`) and per-copy match distance against the keeper: exact 0 bits/MAD 0, resized/similar dHash Hamming bits and luma MAD, video max over matched keyframes, and `null`/`unknown` when signatures are absent (`creation` no numeric distance). Image dimension fallback runs when no signature is cached.

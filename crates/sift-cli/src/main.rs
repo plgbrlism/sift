@@ -43,6 +43,15 @@ impl From<CliGranularity> for timeline::Granularity {
     }
 }
 
+impl From<CliLayout> for timeline::Layout {
+    fn from(value: CliLayout) -> Self {
+        match value {
+            CliLayout::Flat => timeline::Layout::Flat,
+            CliLayout::Preserve => timeline::Layout::Preserve,
+        }
+    }
+}
+
 impl From<CliAuditFormat> for audit::AuditFormat {
     fn from(value: CliAuditFormat) -> Self {
         match value {
@@ -624,10 +633,14 @@ fn run(cli: Cli) -> Result<i32> {
                 review_apply(&engine, &ids, plan.as_deref(), true, &data_dir, cli.json)?;
             }
         },
-        Command::Dates { granularity, apply } => {
+        Command::Dates {
+            granularity,
+            layout,
+            apply,
+        } => {
             let progress =
                 Progress::new_with_cancel("dates", &data_dir, progress_mode, cancel.clone());
-            let report = engine.dates(granularity.into(), apply, &progress)?;
+            let report = engine.dates(granularity.into(), layout.into(), apply, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
             if !errors.is_empty() {
@@ -636,8 +649,9 @@ fn run(cli: Cli) -> Result<i32> {
             let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
-                    "dates ({}) {}: {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
+                    "dates ({}/{}) {}: {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
                     r.granularity,
+                    r.layout,
                     if r.applied { "applied" } else { "dry-run" },
                     r.total_files,
                     r.dated,
@@ -732,10 +746,14 @@ fn run(cli: Cli) -> Result<i32> {
                 );
             })?;
         }
-        Command::Run { roots, apply } => {
+        Command::Run {
+            roots,
+            layout,
+            apply,
+        } => {
             let progress =
                 Progress::new_with_cancel("run", &data_dir, progress_mode, cancel.clone());
-            let report = engine.run(&roots, apply, &progress)?;
+            let report = engine.run(&roots, layout.into(), apply, &progress)?;
             progress.finish();
             let env = Envelope::new("run", report, Vec::new());
             emit(cli.json, &env, |r| {

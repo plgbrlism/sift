@@ -21,7 +21,7 @@ use crate::progress::Progress;
 use crate::run::{self, RunOptions, RunReport};
 use crate::scan::{self, ScanError, ScanReport};
 use crate::taxonomy;
-use crate::timeline::{self, Granularity, TimelineReport};
+use crate::timeline::{self, Granularity, Layout, TimelineReport};
 use crate::undo::{self, UndoReport};
 
 #[derive(Debug, Clone)]
@@ -288,6 +288,7 @@ impl Engine {
     pub fn dates(
         &mut self,
         granularity: Granularity,
+        layout: Layout,
         apply: bool,
         progress: &Progress,
     ) -> Result<TimelineReport> {
@@ -297,6 +298,7 @@ impl Engine {
             &self.config.out_dir,
             &self.config.data_dir,
             granularity,
+            layout,
             apply,
             progress,
         )
@@ -305,17 +307,19 @@ impl Engine {
     pub fn plan_dates(
         &mut self,
         granularity: Granularity,
+        layout: Layout,
         progress: &Progress,
     ) -> Result<TimelineReport> {
-        self.dates(granularity, false, progress)
+        self.dates(granularity, layout, false, progress)
     }
 
     pub fn apply_dates(
         &mut self,
         granularity: Granularity,
+        layout: Layout,
         progress: &Progress,
     ) -> Result<TimelineReport> {
-        self.dates(granularity, true, progress)
+        self.dates(granularity, layout, true, progress)
     }
 
     pub fn clean(
@@ -359,6 +363,7 @@ impl Engine {
     pub fn run(
         &mut self,
         roots: &[PathBuf],
+        layout: Layout,
         apply: bool,
         progress: &Progress,
     ) -> Result<RunReport> {
@@ -383,6 +388,7 @@ impl Engine {
                 data_dir: self.config.data_dir.clone(),
                 cache_dir: self.config.cache_dir.clone(),
                 apply,
+                layout,
             },
             progress,
         )
@@ -726,7 +732,9 @@ mod tests {
         assert!(events.iter().any(|event| event.phase == "hash"));
         drop(events);
 
-        let outcome = engine.dates(Granularity::Month, true, &progress).unwrap();
+        let outcome = engine
+            .dates(Granularity::Month, Layout::Flat, true, &progress)
+            .unwrap();
         assert_eq!(outcome.placed, 1);
         assert_eq!(outcome.errors.len(), 0);
         assert!(!root.join("IMG_20240101_011233.jpg").exists());

@@ -16,6 +16,14 @@ pub enum CliGranularity {
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum CliLayout {
+    /// place files directly in the date folder
+    Flat,
+    /// keep <source-folder>/<relative-path> below the date folder
+    Preserve,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum CliAuditFormat {
     Csv,
     Html,
@@ -98,7 +106,10 @@ pub enum Command {
         /// group granularity
         #[arg(long, value_enum, default_value = "month")]
         granularity: CliGranularity,
-        /// move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>
+        /// destination layout under the date folder
+        #[arg(long, value_enum, default_value = "flat")]
+        layout: CliLayout,
+        /// move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)
         #[arg(long)]
         apply: bool,
     },
@@ -115,7 +126,10 @@ pub enum Command {
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
-        /// move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>
+        /// destination layout under the date folder
+        #[arg(long, value_enum, default_value = "flat")]
+        layout: CliLayout,
+        /// move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)
         #[arg(long)]
         apply: bool,
     },

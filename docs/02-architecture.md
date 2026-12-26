@@ -10,7 +10,7 @@ sift is a local Rust CLI with two workspace crates:
 ```text
 scan -> catalog (SQLite + content hashes + capture dates)
   ├─ dedup plan -> dedup.plan.json -> review decisions -> clean --apply (OS trash) / dedup apply (staged moves)
-  ├─ dates -> dates.json -> apply moves into Dates/<key>/<folder>/<rel>
+  ├─ dates -> dates.json -> apply moves into Dates/<label>/ (flat default; preserve keeps <folder>/<rel>)
   └─ semantic opt-in -> embeddings -> clusters/taxonomy -> Tags/<tag>/<folder>/<rel>
 ```
 
@@ -35,9 +35,10 @@ scan -> catalog (SQLite + content hashes + capture dates)
 
 ```text
 <out>/
-  Dates/YYYY-MM/<folder-name>/<relative-path>
-  Dates/YYYY-Www/<folder-name>/<relative-path>
-  Dates/Undated/<folder-name>/<relative-path>
+  Dates/YYYY-MM-month/<file>
+  Dates/YYYY-MM-month/week-WW/<file>
+  Dates/Undated/<file>
+  # --layout preserve: <date-label>/<folder-name>/<relative-path>
   Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>
   Tags/<tag>/<folder-name>/<relative-path>
   Tags/Unknown/<folder-name>/<relative-path>

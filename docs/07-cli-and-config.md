@@ -24,8 +24,8 @@ No interactive prompts. Dry-run is default for plan commands. Ctrl+C cancels lon
 
 ```text
 sift scan <roots...>
-sift run <roots...> [--apply]
-sift dates [--granularity month|year|week] [--apply]
+sift run <roots...> [--layout flat|preserve] [--apply]
+sift dates [--granularity month|year|week] [--layout flat|preserve] [--apply]
 sift dedup plan [--kinds exact,creation,resized,similar,video,all]
 sift dedup apply [--plan FILE] [--apply]
 sift review list [--plan FILE]
@@ -88,14 +88,17 @@ Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs t
 
 ```text
 <Sift>/
-  Dates/YYYY-MM/<source-folder>/<relative-path>
-  Dates/YYYY-Www/<source-folder>/<relative-path>
-  Dates/Undated/<source-folder>/<relative-path>
+  Dates/YYYY-MM-month/<file>
+  Dates/YYYY-MM-month/week-WW/<file>
+  Dates/YYYY/<file>
+  Dates/Undated/<file>
   Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
   Tags/<tag>/<source-folder>/<relative-path>
   Tags/Unknown/<source-folder>/<relative-path>
   Groups/<group-id>/<source-folder>/<relative-path>
 ```
+
+`dates` and `run` default to `--layout flat`: basename directly under the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Week folders nest as `YYYY-MM-month/week-WW` using ISO week-year and the month of the ISO week's Thursday. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix before the extension; identical existing content is skipped, and existing different content is never overwritten. Legacy date folders remain readable for undo; rerun `undo` then `dates --apply` to adopt the new layout.
 
 Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for undo/reconcile.
 

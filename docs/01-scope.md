@@ -11,7 +11,7 @@ Build a fast, local, CLI-driven Rust sorter that:
 
 ## In Scope
 - **Phase 1 (Deduplication):** Recursive scan, exact duplicate detection (images and videos), near-duplicate detection (images), automatic keeper selection, and reversible move of duplicate copies into `<out>/Duplicates/Staged/<plan-hash>/` (JSON manifest + journal).
-- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` moves files into `<out>/Dates/<key>/<folder-name>/<relative-path>`; undated bucket; no model. Moves revalidate content hash, never overwrite, and are reversible via undo. 
+- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` moves files into `<out>/Dates/<label>/` flat by default (`--layout preserve` keeps `<folder-name>/<relative-path>`); readable month labels and nested week folders; undated bucket; no model. Moves revalidate content hash, never overwrite, and are reversible via undo.
 - **Path Split:** `--out` holds media only. Reports/catalog/journal/review/doctor go to platform data dir; frames/indices/models go to platform cache dir.
 - **Phase 2 (Experimental Semantic Grouping, `--features semantic`):** Video keyframe extraction, local CPU vision embedding generation, incremental on-disk vector caching, HNSW similarity indexing, visual clustering, and taxonomy-driven zero-shot classification. Kept opt-in after real-archive results showed broad categories and heavy runtime.
 - **CLI Workflow:** Headless, scriptable, composable commands with JSON output. Dry-run defaults.

@@ -238,6 +238,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;dates' {
             [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
             [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
             [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
@@ -245,11 +246,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
             [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
             [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
             [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             break
         }
         'sift;audit' {
@@ -269,6 +270,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;run' {
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
             [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
             [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
@@ -276,11 +278,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
             [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
             [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
             [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             break
         }
         'sift;clean' {

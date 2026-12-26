@@ -63,9 +63,11 @@ sift review keep g-abcdef123456
 sift clean
 sift clean --apply
 
-# date sort preview then move
+# date sort preview then move (flat layout default)
 sift dates --granularity month
 sift dates --granularity month --apply
+sift dates --granularity week --apply
+sift dates --layout preserve --apply
 
 # undo journaled actions
 sift undo
@@ -77,7 +79,7 @@ Use `--out` for media output, `--data-dir` for catalog/journal/reports, and `--c
 
 Default output root: platform Pictures folder `Sift`.
 
-`/path/to/Sift/Dates/2024-01/<folder-name>/<relative-path>` is the date layout.
+`/path/to/Sift/Dates/2024-01-january/<file>` is the default flat date layout. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder.
 
 ## Duplicate modes
 
@@ -111,8 +113,8 @@ Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shar
 
 ```text
 sift scan <roots...>
-sift run <roots...> [--apply]
-sift dates [--granularity month|year|week] [--apply]
+sift run <roots...> [--layout flat|preserve] [--apply]
+sift dates [--granularity month|year|week] [--layout flat|preserve] [--apply]
 sift dedup plan [--kinds ...]
 sift dedup apply [--plan FILE] [--apply]
 sift review list [--plan FILE]
@@ -145,13 +147,14 @@ All commands support `--json` for automation: one versioned JSON envelope on std
 
 ## Output layout
 
-New outputs use readable folder names:
+New outputs use readable folder names and flat date folders by default:
 
 ```text
 <Sift output root>/
-  Dates/2024-01/<source-folder>/<relative-path>
-  Dates/2024-W03/<source-folder>/<relative-path>
-  Dates/Undated/<source-folder>/<relative-path>
+  Dates/2024-01-january/<file>
+  Dates/2024-01-january/week-01/<file>
+  Dates/Undated/<file>
+  # --layout preserve instead uses <date-label>/<source-folder>/<relative-path>
   Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
   Tags/<tag>/<source-folder>/<relative-path>
   Tags/Unknown/<source-folder>/<relative-path>

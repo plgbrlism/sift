@@ -193,6 +193,8 @@ complete -c sift -n "__fish_sift_using_subcommand doctor" -s h -l help -d 'Print
 complete -c sift -n "__fish_sift_using_subcommand dates" -l granularity -d 'group granularity' -r -f -a "year\t''
 month\t''
 week\t''"
+complete -c sift -n "__fish_sift_using_subcommand dates" -l layout -d 'destination layout under the date folder' -r -f -a "flat\t'place files directly in the date folder'
+preserve\t'keep <source-folder>/<relative-path> below the date folder'"
 complete -c sift -n "__fish_sift_using_subcommand dates" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand dates" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand dates" -l cache-dir -d 'cache directory for frames and indices (default: platform cache dir)' -r -F
@@ -202,10 +204,10 @@ complete -c sift -n "__fish_sift_using_subcommand dates" -l model-dir -d 'local 
 complete -c sift -n "__fish_sift_using_subcommand dates" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
-complete -c sift -n "__fish_sift_using_subcommand dates" -l apply -d 'move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>'
+complete -c sift -n "__fish_sift_using_subcommand dates" -l apply -d 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)'
 complete -c sift -n "__fish_sift_using_subcommand dates" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand dates" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
-complete -c sift -n "__fish_sift_using_subcommand dates" -s h -l help -d 'Print help'
+complete -c sift -n "__fish_sift_using_subcommand dates" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c sift -n "__fish_sift_using_subcommand audit" -l format -d 'output format' -r -f -a "csv\t''
 html\t''"
 complete -c sift -n "__fish_sift_using_subcommand audit" -l file -d 'output file; defaults to <data-dir>/manifests/audit.<csv|html>' -r -F
@@ -221,6 +223,8 @@ never\t''"
 complete -c sift -n "__fish_sift_using_subcommand audit" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand audit" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand audit" -s h -l help -d 'Print help'
+complete -c sift -n "__fish_sift_using_subcommand run" -l layout -d 'destination layout under the date folder' -r -f -a "flat\t'place files directly in the date folder'
+preserve\t'keep <source-folder>/<relative-path> below the date folder'"
 complete -c sift -n "__fish_sift_using_subcommand run" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand run" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand run" -l cache-dir -d 'cache directory for frames and indices (default: platform cache dir)' -r -F
@@ -230,10 +234,10 @@ complete -c sift -n "__fish_sift_using_subcommand run" -l model-dir -d 'local mo
 complete -c sift -n "__fish_sift_using_subcommand run" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
-complete -c sift -n "__fish_sift_using_subcommand run" -l apply -d 'move files into <out>/Dates/<date-key>/<folder-name>/<relative-path>'
+complete -c sift -n "__fish_sift_using_subcommand run" -l apply -d 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)'
 complete -c sift -n "__fish_sift_using_subcommand run" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand run" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
-complete -c sift -n "__fish_sift_using_subcommand run" -s h -l help -d 'Print help'
+complete -c sift -n "__fish_sift_using_subcommand run" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c sift -n "__fish_sift_using_subcommand clean" -l plan -d 'dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json' -r -F
 complete -c sift -n "__fish_sift_using_subcommand clean" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand clean" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F

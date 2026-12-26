@@ -8,11 +8,12 @@ use crate::dedup;
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::scan_with_out;
-use crate::timeline::{self, Granularity};
+use crate::timeline::{self, Granularity, Layout};
 
 #[derive(Debug, Serialize)]
 pub struct RunReport {
     pub applied: bool,
+    pub layout: String,
     pub out: String,
     pub roots: Vec<String>,
     pub files_scanned: usize,
@@ -42,6 +43,7 @@ pub struct RunOptions {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub apply: bool,
+    pub layout: Layout,
 }
 
 /// One-command workflow: scan -> dedup plan -> month date sort (dry-run unless apply).
@@ -81,12 +83,14 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         &opts.out,
         &opts.data_dir,
         Granularity::Month,
+        opts.layout,
         opts.apply,
         progress,
     )?;
 
     let report = RunReport {
         applied: opts.apply,
+        layout: dates.layout.clone(),
         out: opts.out.to_string_lossy().into_owned(),
         roots: opts.roots.iter().map(|r| r.display().to_string()).collect(),
         files_scanned: scan_report.files_found,
@@ -151,6 +155,7 @@ mod tests {
             data_dir: state.clone(),
             cache_dir: cache,
             apply: false,
+            layout: Layout::Flat,
         };
         let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
         assert_eq!(report.files_scanned, 1);
@@ -180,6 +185,7 @@ mod tests {
             data_dir: state.clone(),
             cache_dir: cache,
             apply: true,
+            layout: Layout::Flat,
         };
         let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
         assert_eq!(report.placed, 1);
@@ -192,7 +198,11 @@ mod tests {
         assert!(
             placed[0]
                 .path()
-                .starts_with(out.join("Dates").join("2024-01"))
+                .starts_with(out.join("Dates").join("2024-01-january"))
+        );
+        assert_eq!(
+            placed[0].path().parent(),
+            Some(out.join("Dates").join("2024-01-january").as_path())
         );
         assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
         assert!(!out.join("manifests").exists());
@@ -215,6 +225,7 @@ mod tests {
             data_dir: dir.join("state"),
             cache_dir: dir.join("cache"),
             apply: true,
+            layout: Layout::Flat,
         };
         let err = run(&mut cat, &opts, &Progress::noop())
             .unwrap_err()
