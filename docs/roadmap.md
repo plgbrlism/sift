@@ -1,34 +1,468 @@
-# sift CLI Roadmap
+# Sift CLI-First Roadmap
 
-Status: 2026-12-26. Web UI and Android port plans removed. The bento grid was preserved as the separate `bento-layout` project.
+Status: 2026-12-26. This is the product roadmap for a local-first, accurate,
+fast, cross-platform command-line tool. GUI and Android application development
+are out of scope. The latest main commit removed GPUI from this repository; the
+bento grid continues separately as `bento-layout`.
 
-## Done
+## 1. Executive Assessment
 
-- Local CLI for photo/video scanning, exact and near duplicate detection, video duplicate confirmation, date sorting, journaling, crash recovery, undo, OS trash cleanup.
-- Optional local MobileCLIP2 tagging with user taxonomy.
-- Dry-run first, no-overwrite moves, content revalidation, data-dir lock, model/manifest recovery.
-- Cross-platform CI and release packaging for Linux, macOS, Windows.
-- Line-oriented review workflow: `review list`, `review keep`, `review remove`; no browser review page.
-- Readable output folders under `Dates`, `Duplicates/Staged`, `Tags`, `Groups`.
-- SIGINT cancellation token wiring and resumable catalog.
-- Plain readable CLI output; JSON envelopes for automation.
+**Goal:** make photo/video library maintenance safe and straightforward for
+people, shell scripts, and AI agents: inspect media, plan changes, understand
+why each decision was made, explicitly approve a plan, then verify or undo it.
+Sift is not a cloud photo service, autonomous deletion agent, or proven semantic
+search product.
 
-## Next
+**Strong foundation:** Rust core behind a CLI; SQLite catalog; BLAKE3 content
+identity; incremental/resumable work; dry-run-first planning; no-overwrite,
+hash-checked, journaled moves; recovery and undo; `--json`; stderr progress;
+typed error codes; offline/model-free default; cross-platform CLI CI; safety
+tests and benchmark/evaluation harnesses.
 
-1. Verify smart duplicate modes on real libraries and tune thresholds.
-2. Add per-phase timing and resume coverage for cancellation during perceptual and video stages.
-3. Complete 1M-file benchmark on reproducible hardware.
-4. Publish real-photo precision/recall report from `eval`.
-5. Improve output-name collision handling tests across multiple roots.
-6. Verify release packages on Linux, macOS, Windows.
-7. Keep CLI command and JSON manifest docs synchronized with tests.
+**Not established yet:** general real-world near-duplicate accuracy; completion
+of the 1M-file benchmark; public JSON/exit-code compatibility; native packaged
+runtime confidence on every promised OS; and broad automation/user usability.
+These are open release gates, not marketing claims.
 
-## Rules
+| Area | Readiness | Evidence and limits |
+|---|---|---|
+| Privacy | Strong | Default workflow local/model-free; model download is explicit and semantic is opt-in |
+| Mutation safety | Strong design, needs wider fault evidence | Hash checks, no-replace moves, durable journal, recovery, undo; filesystem/process-death matrix incomplete |
+| CLI automation | Good foundation | JSON option, stderr progress, deterministic intent, typed codes; schema and exit compatibility policy incomplete |
+| Exact matching | High confidence for equal bytes | Full BLAKE3 hash defines exact identity; expand adversarial source-mutation tests |
+| Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
+| Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
+| Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
+| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS Intel, Windows x86_64; macOS arm64/runtime installs and filesystem coverage need work |
+| Agent UX | Promising, incomplete | JSON and composable commands exist; stable schemas, exit codes, plan freshness, and safe authorization need definition |
+| Product focus | CLI-aligned | Latest main commit limits workspace to core/CLI and removes GPUI; keep CLI docs and releases aligned |
 
-- Dry-run stays default.
-- No overwrite.
-- Verify content before move, restore, or trash cleanup.
-- Journal every action.
-- Local and offline in normal runs.
-- Semantic model download is explicit only.
-- No GUI, Android port, or server in this repository.
+## 2. Industry Position and CLI Expectations
+
+Sift is best positioned as a **local-first media library maintenance CLI**. It
+should meet mature CLI expectations:
+
+- composable commands with useful exit codes and clean pipeline streams;
+- stable flags, environment/default precedence, paths, schemas, errors, and
+  compatibility/deprecation policy;
+- discoverable help, examples, completion, man pages, installation instructions,
+  and actionable failures;
+- automation that never hangs on prompts, with explicit destructive authority;
+- explainable plans, operation IDs, durable audit, conflict refusal, recovery,
+  and undo;
+- behavior and claims validated on each promised OS with reproducible data.
+
+Sift already exceeds prototype quality in local safety/resumability. It is **not
+yet industry-proven for heuristic accuracy, million-file scale, or release
+quality**. Do not claim “zero false positives” based on small fixtures, “1M
+supported” based on projections, or OS support based on compilation alone. These
+are product criteria, not claims of formal compliance with a CLI standard.
+
+**Agent-friendly does not mean apply-by-default.** Agents can inspect status,
+create plans, parse evidence and request approval. Keep `--apply` explicit.
+Noninteractive mode must fail closed if authorization is absent; `--no-input`
+must never authorize mutation.
+
+## 3. Product Invariants
+
+1. Default operation is local/offline and model-free.
+2. Scan, plan, status, audit and eval do not mutate user media.
+3. Every mutation requires explicit apply authorization and an identifiable plan.
+4. Never overwrite a destination or silently replace a source.
+5. Revalidate content/source identity immediately before mutation; refuse stale,
+   changed, missing, inaccessible or ambiguous inputs.
+6. Journal intent before mutation; reconcile interruptions; retain operation-linked
+   history and hash-checked undo.
+7. Full-hash equality proves byte identity. Similarity, filenames, dates,
+   metadata and embeddings identify candidates, not identity.
+8. Partial success remains explicit in human and JSON output.
+9. Semantic/model functionality stays opt-in and outside the default CLI build.
+10. Every product promise has measurable acceptance criteria and evidence.
+
+## 4. Actual Baseline and Open Gaps
+
+### Implemented
+
+- `sift-core` service API and thin `sift-cli`; SQLite catalog and BLAKE3 hashes.
+- Incremental scanning, EXIF/video/filename date extraction, image signatures,
+  duplicate plans, optional semantic cache/index.
+- Exact, `creation`, `resized`, `similar`, and sampled `video` candidate kinds.
+  Image signature uses orientation-aware decode, dHash, 64x64 luma, banded
+  candidate lookup, aspect/dimension checks, and MAD thresholds.
+- Dry-run plans, explicit `--apply`, hash revalidation, no-replace moves, journal,
+  startup reconcile, JSONL repair, undo, and explicit OS-trash clean operation.
+- `--json`, stderr progress, atomic manifests, cancellation, doctor/audit/eval,
+  error codes, and default feature set without semantic inference.
+- Linux x86_64/arm64, macOS x86_64, and Windows x86_64 CLI CI with black-box
+  move-safety tests.
+
+### Product-readiness gaps
+
+- **Build boundary:** resolved in latest main (`036619a`): workspace members are
+  now core and CLI. Keep CI/default builds free of frontend dependencies.
+- **Docs alignment:** latest main removes UI plans and rewrites the README around
+  CLI use. Audit remaining architecture/constraints/history references and keep
+  historical records distinguishable from current promises.
+- **Heuristic approval policy:** `dedup plan` now defaults to `exact`; smart
+  modes are explicit. However, apply/clean currently gate only groups marked
+  `review_only` (currently `similar`). Explicit smart plans can therefore
+  automatically stage/trash `creation`, `resized`, and `video` candidates
+  without per-copy approval. Recommended target: require explicit review for
+  every non-exact group before any staging/trash action. Enforce this in core,
+  not only in prompts/docs.
+- **Accuracy evidence:** `docs/09-eval.md` has 115 synthetic files and small
+  positive cohorts. Good for regressions, inadequate for broad precision/recall.
+- **Scale evidence:** `docs/10-benchmarks.md` marks 1M incomplete. Placeholder
+  files test traversal/catalog/hash, not realistic decoders/signatures/video.
+- **Error stability:** `ErrorCode::classify()` derives some codes from English
+  substrings; codes must originate as typed errors at the operation site.
+- **Machine contract:** JSON envelope has a version but no per-command JSON
+  Schemas, compatibility policy, or complete golden tests.
+- **Plan freshness:** apply rechecks hashes, but define a plan digest bound to
+  inputs, roots, config, schema, and algorithm/policy version; stale/edited plans
+  must fail closed.
+- **Scan memory:** scan collects entries before catalog work; profile at 1M
+  before claiming bounded memory; stream/chunk only if measurements justify it.
+- **Release parity:** macOS arm64 is not in CI; semantic tests skip macOS; native
+  install/upgrade and filesystem behavior are not uniformly demonstrated.
+
+## 5. P0 — Align the Product Around the CLI
+
+### Build, dependency, and scope boundary
+
+1. Make CLI/core build and test independent of GPUI:
+   `cargo build -p sift-cli --release --locked` and
+   `cargo test -p sift-core -p sift-cli --locked` are the baseline.
+2. Set explicit default workspace members or isolate `sift-gpui` so routine
+   workspace commands/CI do not build it. Keep it maintenance-only or retire it
+   in a separate decision; no new UI feature work in this roadmap.
+3. Audit `cargo tree -p sift-cli` and binary: default build excludes GPUI, ONNX,
+   model hub and GPU dependencies.
+4. Align README, scope, architecture, constraints, CLI docs, CI and release docs;
+   retain worklog as history, not current scope.
+5. Set an actual tested MSRV. Separate source-build requirements from prebuilt
+   binary runtime requirements.
+
+**Gate:** clean CLI build/test succeeds without UI native libraries; docs and
+artifacts describe the same CLI product and only proven OS targets.
+
+### Stable JSON, exit, and automation contract
+
+Publish a versioned contract for:
+
+- Envelope fields: schema version, command, CLI version, `ok`, operation ID,
+  `data`, errors, warnings and partial-result state; specify required/null fields.
+- A JSON Schema for each command; stable ordering where meaningful; exactly one
+  JSON document on stdout per `--json` invocation; never progress/human prose on
+  stdout in JSON mode.
+- Stable structured error fields: code, stage, safe path/reference, retryability,
+  remediation hint, human message. Human prose may change without changing code.
+- Exit code mapping for success, report with item errors, usage error, conflict,
+  cancellation and internal failure. Document and test every case.
+- Stderr/progress behavior: TTY auto, `--progress never`, quiet mode, and no
+  accidental path/credential leakage.
+- Compatibility policy: additive fields, breaking schema version, deprecation
+  period, golden fixtures for supported versions.
+- Cancellation/partial result semantics: committed, pending, failed and skipped
+  items are distinct; cancellation never claims rollback if work committed.
+
+Document and test the safe agent workflow: `doctor`/`status` → `scan` → dry-run
+plan → inspect structured evidence/errors → obtain caller authorization → apply
+the reviewed plan identity → verify status/history → undo only if needed. Define
+`--no-input` and TTY behavior so CI cannot hang, but no-input never authorizes
+apply. Consider `capabilities` only with a stable schema. A plan digest should
+bind plan bytes, roots, config, schema and matching policy; modified/stale plans
+must fail safely.
+
+**Gate:** every command has schema/golden, stdout-purity, exit-code,
+invalid-input and help-example tests. An agent can parse results without
+scraping human text.
+
+### Discoverability and ergonomics
+
+- Keep verbs composable: `scan`, `status`, `dedup plan/apply`, `dates`, `undo`,
+  `audit`, `doctor`, `eval`; add commands only for evidenced needs.
+- Test quickstarts for dry-run, exact staging, date plan/apply, JSON inspection,
+  audit, undo, custom state/cache dirs and CI usage.
+- Generate bash/zsh/fish/PowerShell completions from clap and man pages from the
+  same help source; include them in release artifacts.
+- Document global flag placement, env/default precedence, relative paths, repeated
+  roots, symlink/reparse behavior, output-in-root exclusion, Unicode/long paths,
+  and shell quoting.
+- Keep human summaries concise/actionable; detailed per-file info stays in JSON.
+- Run shell and PowerShell examples against temporary fixtures in CI. Avoid a
+  config file until demonstrated use cases justify one.
+
+**Gate:** docs match `--help`; completions/man pages ship; examples run on
+supported shells.
+
+## 6. P0 — Accuracy and Safe Duplicate Policy
+
+### Match tiers and action policy
+
+| Kind | Evidence | Initial action target |
+|---|---|---|
+| `exact` | Full BLAKE3 equality | Only candidate for automatic reversible staging, after checks |
+| `creation` | Filename/export naming relationship; different bytes | Review-only until real-world gate |
+| `resized` | Visual signature across dimensions/resampling | Review-only until real-world gate |
+| `similar` | Perceptual proximity | Review-only; never auto-clean |
+| `video` | Sampled frame/time similarity | Review-only until video-specific held-out gate |
+
+This is the **target policy**, not current behavior. Implement it in code, plan
+serialization, CLI output, apply validation and tests before describing it as
+shipped. Policy/version changes invalidate prior plans. Even byte-identical files
+may have different user intent; never permanently delete. Show paths, sizes,
+hashes, match reason and staging destination. `--apply` remains explicit.
+
+### Evaluation program
+
+Keep the synthetic 115-file set as a deterministic regression fixture. Add
+versioned, provenance-tracked evaluation:
+
+- Positive cohorts: exact, metadata-only, rotation/mirror, resize, crop,
+  recompression, screenshot, burst, RAW/JPEG, live-photo sidecar, edited export,
+  HEIC/JPEG; video re-encode, trims, rotation and variable frame rate.
+- Hard negatives: same scene/burst, adjacent video frames, same subject, same
+  basename/different bytes, date-only matches, similar colors, altered meme text,
+  blank/degenerate images, unrelated files with similar names.
+- Data governance: no private libraries in Git/CI; use consented/licensed data;
+  record dataset/version, file hashes, labels, source, rights, cohort counts and
+  evaluator. Keep held-out release set separate from threshold tuning.
+- Per-kind metrics: precision, recall, false-positive rate, missed pairs, group
+  purity/completeness, candidate review volume, unreadable/unsupported coverage,
+  error types, denominator and confidence interval. Bootstrap by source/group,
+  not correlated pair alone.
+- Separate suggestion/review/automatic operating curves; do not mix review-only
+  recall into automatic-action precision.
+- Record algorithm/decoder version, signature params, thresholds and model /
+  preprocessing. Publish representative error analysis without leaking private
+  media. Threshold changes require held-out run, plan version, changelog, rollback.
+
+Gates:
+
+- Exact apply checks full-hash equality and rehashes immediately before mutation;
+  test bytes changed while size/mtime appear unchanged.
+- Heuristics cannot auto-stage under the initial safe policy.
+- Promotion requires a predeclared real-world precision lower confidence bound,
+  recall target, acceptable candidate volume, held-out test, error review and
+  explicit policy approval. High precision alone is not sufficient.
+- If a kind fails, keep it review-only or disable it; never tune only to improve
+  recall while ignoring false positives.
+
+### Date correctness
+
+Preserve raw candidate, normalized date, source field, parser/version,
+timezone/offset, confidence and conflict. Test EXIF `DateTimeOriginal`,
+`OffsetTimeOriginal`, other EXIF fields, MP4/MOV creation/track time and validated
+filename patterns. Include DST/offsets, date-only values, epoch seconds/ms,
+invalid dates, conflicts, camera oddities and Unicode paths. Do not infer from
+mtime/current date/folder by default. Explain `undated`/ambiguity in JSON. Clock
+correction is user-selected, never silent.
+
+**Gate:** source-specific real-corpus accuracy report; all ambiguous/invalid
+cases are deterministic, explained and covered by tests.
+
+### Video and decoder failures
+
+Sampled frames are candidate evidence, not video identity. Test codec/duration
+strata, VFR, edits/trims, color shifts, rotation, black frames, corrupt files,
+ffmpeg versions and missing ffmpeg. Record sample times/tool version/hash/errors.
+“Not evaluated” must not become “not duplicate.” Keep ffmpeg optional for
+image-only CLI use; make `doctor` dependency diagnostics precise.
+
+## 7. P1 — Performance and Scale
+
+### What existing numbers mean
+
+`docs/benchmarks-results.json` reports 10k/100k tiny placeholder files. At 100k,
+release scan is 7.125s / 97.7MB RSS and exact plan is 0.285s / 72.6MB. This is
+useful for traversal/catalog/hash scaling only. It does not measure realistic
+decoding/signatures/videos. `docs/10-benchmarks.md` marks 1M incomplete; keep
+projections labeled as projections.
+
+### Benchmark contract and matrix
+
+Each result records commit/version, Rust/target/features, OS, CPU/RAM, storage and
+filesystem, free space, dataset hash/provenance, type/codec/resolution/size mix,
+cache state, run count/median/spread, exit/errors, wall+CPU time, files/s, MB/s,
+peak RSS, allocated bytes, catalog/WAL size, cache reuse and resume counts.
+Separate warm/cold cache where controllable.
+
+Run: 10k/100k/1M placeholder traversal/hash/exact plans; valid representative
+image decode/signature; video by codec/resolution/duration with and without
+ffmpeg; mixed real archive; cold scan/unchanged rescan/changed subset/resume;
+apply/undo with before-after hashes; low-memory 4GB and typical 8-16GB profiles;
+and supported OS/filesystem variants.
+
+Work order: finish reliable 1M harness with disk preflight, progress and safe
+cleanup; profile walk/metadata/hash/decode/signature/SQL/fsync/serialization;
+measure `Vec<Entry>` memory and stream/chunk only if needed; tune `--jobs` by
+storage type; preserve crash tests when batching durability work; publish raw JSON
+and environment with releases.
+
+**Gate:** measured (not projected) 1M run, representative media results, tested
+resource ceiling, scaling slope and reproducible harness. Do not promise fixed
+runtime across hardware.
+
+## 8. P1 — Cross-Platform CLI Quality
+
+Target Linux x86_64/arm64, macOS Apple Silicon, Windows x86_64. Promise Intel
+macOS only when built, tested and released. Compilation alone is not support.
+
+Per promised OS test: install/upgrade/uninstall/PATH/signature; spaces/Unicode/
+long paths/symlinks/reparse/case collisions; no-replace rename and cross-volume
+copy/hash/fsync/unlink; exFAT/FAT32 when available, external/network/offline roots;
+read-only/permission denied/locked file/disk full; ctrl-c and process death during
+scan/apply/undo; restart/reconcile; timestamp precision; lock contention and
+read-only status; missing/present ffmpeg and HEIF dependency diagnosis.
+
+CI/release: Linux x64+arm64 format/clippy/test/functional/package; macOS arm64
+runtime/package (Intel only if promised); Windows x64 functional workflow and
+signed artifact. Test semantic feature separately from default CLI and don't
+claim ONNX platforms without runtime artifacts. Document minimum OS, architecture,
+libc/runtime and tools. Publish checksums, signing/provenance, SBOM, release notes
+and rollback/update path.
+
+Extend `crates/sift-cli/tests/move_safety.rs`: destination race has one winner;
+same-size/mtime source mutation is caught; cross-volume destination verifies
+before unlink; crash at each journal boundary recovers truthfully; no partial
+success-shaped temp; symlink/output exclusions consistent; inode reuse cannot
+reuse wrong cache; permission/offline errors typed; undo refuses edited output or
+occupied source. Document weaker durability where filesystem cannot guarantee it.
+
+## 9. P1 — Errors, Resume, Support, and Security
+
+- Create typed error codes at failure sites; stop inferring public codes from
+  English strings. Add retryability/remediation: reconnect, rescan, replan, free
+  disk, grant permission, resolve conflict, or do not retry.
+- Each operation has ID, phases, progress unit/total semantics, cancel state,
+  committed/pending/failed/skipped counts and history link. Cancellation checks
+  before destructive steps; partial work remains partial, never claimed rolled
+  back. Resume reports cached/reused/skipped/failed work and never auto-applies.
+- `doctor` reports OS/tool/build/catalog/free-disk/lock/dependency/root state.
+  Support bundles are bounded, local, reviewable, path-redacted by default, and
+  exclude media, credentials, environment values and private taxonomy examples.
+- Threat model untrusted decoders, symlinks/path traversal, malicious names,
+  edited plans, config/taxonomy inputs, model downloads and TOCTOU. Validate
+  imported plans for schema, bounds, paths, containment, hashes, freshness and
+  action policy.
+- Fuzz bounded parsers and plan/path validation; test malformed media.
+- Run dependency advisory/license checks; maintain SBOM; document model licenses;
+  verify trusted model artifact hashes; no telemetry/upload by default.
+
+## 10. P2 — Algorithm Work Only When Evidence Requires It
+
+Do not add complexity because a paper/library exists. Compare against held-out
+data and end-to-end compute cost first.
+
+**Images:** retain BLAKE3 for byte identity. Compare dHash+luma with pHash,
+wavelet, block mean, aligned SSIM, or local features for crop/rotation. Track
+candidate recall, false-match cost and review volume separately. Embeddings may
+rank review candidates, not prove identity; version model/preprocess/quantization.
+Cheap metadata/exact filtering first, expensive alignment last. Test crop, mirror,
+color-only edit, watermark, text overlay, border, screenshot, burst, RAW/JPEG,
+live photo and exports.
+
+**Video:** compare sampling strategies by recall, false positives and CPU cost.
+Preserve per-frame/time evidence; a single coincidentally similar frame cannot
+merge clips. Distinguish byte-identical, re-encoded, trimmed and similar-scene
+clips. Keep review-only until held-out video evidence clears policy.
+
+**Dates/sidecars:** keep source-specific parser fixtures; sidecar pairing is a
+separate feature with a specified non-destructive contract before implementation.
+
+## 11. Documentation and Release Adoption
+
+- README: install, one-minute dry-run, JSON example, explicit apply, undo,
+  privacy, supported OS and links to full docs.
+- `docs/07-cli-and-config.md`: flags, env/default precedence, JSON schemas, exit
+  codes, progress, version policy and tested examples.
+- `docs/09-eval.md`: data governance, methods, cohorts, results, limitations and
+  rerun commands; distinguish synthetic from real evidence.
+- `docs/10-benchmarks.md`: measured values and environment; projections labeled;
+  open gates clear.
+- `docs/03-constraints.md`: safety and filesystem/platform guarantees.
+- Changelog/release-note process for schema, matching and behavior changes.
+- Provide POSIX and PowerShell examples. Use terms “candidate,” “review-only,”
+  “exact byte duplicate,” and “automatic staging” precisely; avoid “AI accurate.”
+
+## 12. Phases and Exit Gates
+
+### A — CLI product boundary
+
+**Largely complete in `036619a`:** isolate CLI/core workspace, remove GPUI and
+web/Android plans, align README, retain bento separately. Remaining: audit
+current docs and establish tested MSRV/support details.
+**Gate:** clean CLI build/test needs no frontend native dependencies; docs and
+artifacts match CLI-only direction and proven targets.
+
+### B — Agent contract and safe policy
+
+Publish schemas, exit codes, stdout rules and compatibility; typed errors,
+plan digest/staleness, fail-closed noninteractive behavior; exact-only automatic
+staging, explicit per-copy review approval for every non-exact kind.
+**Gate:** golden/schema, stdout and exit tests pass; stale/edited plan refused;
+heuristic matches cannot stage/trash without approval; apply explicit.
+
+### C — Accuracy evidence
+
+Versioned real-media/hard-negative corpus and held-out split; confidence
+intervals, date provenance, video error analysis.
+**Gate:** claims separate exact from heuristic; no heuristic promotion from
+synthetic-only evidence; promotion has predeclared thresholds and approval.
+
+### D — Cross-platform reliability
+
+Packaged install/upgrade, filesystem/path, cancellation/recovery and support
+tests on every promised OS.
+**Gate:** packaged scan/plan/apply/undo passes each OS; no overwrite/silent loss;
+platform durability limits documented.
+
+### E — Scale/release hardening
+
+Complete 1M and representative media benchmarks, resource budgets, signing,
+provenance, SBOM, notes and rollback/update path.
+**Gate:** publish raw results/environment; all P0 safety/interface gates pass;
+artifacts install on all supported OS.
+
+### F — Optional algorithm expansion
+
+Evaluate alternate signatures or model-assisted review ranking, always opt-in.
+**Gate:** reproducible held-out improvement, acceptable candidate volume/resource
+cost, versioned thresholds and rollback.
+
+## 13. Per-Release Metrics
+
+Publish supported targets/package smoke; core/CLI and safety test status; scan
+and exact-plan throughput/RSS; cold scan, unchanged rescan, subset, resume and
+recovery; exact invariants/test counts; heuristic precision/recall with
+confidence interval, denominators and dataset version; date source/conflict/error
+rates; artifact size, dependency/SBOM/provenance; open gates and regressions.
+Never publish one “accuracy %” without cohort, labels, threshold, denominator and
+whether it means recall, review precision or automatic-action precision.
+
+## 14. Immediate Work Order
+
+1. Audit remaining docs/history after the CLI-only workspace and README change.
+2. Preserve exact-only default. Require per-copy approval for all non-exact kinds
+   (`creation`, `resized`, `similar`, `video`) before `dedup apply` or `clean`;
+   encode policy/version in plans and test mismatches.
+3. Specify JSON schemas, exit mapping, stdout purity and noninteractive behavior.
+4. Replace message-substring error classification with typed operation errors.
+5. Version evaluation data and add private-data-safe real-media/hard-negative
+   evaluation plan with confidence intervals.
+6. Complete 1M benchmark and valid photo/video runs.
+7. Verify release packages on Linux, macOS, and Windows. Add macOS arm64 runtime
+   coverage or document `macos-latest` architecture; decide Intel macOS promise
+   from runtime evidence.
+8. Add tested agent examples, completion/man pages and support-bundle disclosure.
+
+## 15. Explicitly Out of Scope
+
+- New GPUI features, Android/Compose app, web dashboard or TUI.
+- Cloud APIs, remote LLM, accounts, telemetry or automatic upload.
+- Permanent automatic deletion.
+- Treating embedding/perceptual/name/date similarity as proof of identity.
+- New algorithm/model dependencies without a measured need and maintained eval.
+- Claims of 1M scale, zero false positives or all-platform release readiness from
+  projections or compile-only CI.
