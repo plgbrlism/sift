@@ -117,10 +117,10 @@ jobs:
           test ! -e "$out/manifests"
           test ! -e "$out/doctor"
           "$bin" "${common[@]}" dates --apply >/dev/null
-          test -f "$out/Dates/2024-01/"*/IMG_20240101_011233.jpg
+          test -f "$out/Dates/2024-01-january/IMG_20240101_011233.jpg"
           test -f "$data/manifests/dates.json"
           "$bin" "${common[@]}" undo >/dev/null
-          test -z "$(find "$out/Dates/2024-01" -type f 2>/dev/null | head -1)"
+          test -z "$(find "$out/Dates/2024-01-january" -type f 2>/dev/null | head -1)"
           test -f "$root/IMG_20240101_011233.jpg"
           rm -rf "$d"
 
@@ -154,11 +154,11 @@ jobs:
           if (Test-Path (Join-Path $out "manifests")) { throw "manifests leaked into out" }
           if (Test-Path (Join-Path $out "doctor")) { throw "doctor leaked into out" }
           Run-Sift @common dates --apply
-          $dated = Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01") | Where-Object { $_.Name -eq "IMG_20240101_011233.jpg" }
+          $dated = Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01-january") | Where-Object { $_.Name -eq "IMG_20240101_011233.jpg" }
           if (-not $dated) { throw "dated file missing" }
           if (-not (Test-Path (Join-Path $data "manifests\dates.json"))) { throw "dates manifest missing" }
           Run-Sift @common undo
-          if (Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
+          if (Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01-january") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
           if (-not (Test-Path (Join-Path $root "IMG_20240101_011233.jpg"))) { throw "source missing after undo" }
           Remove-Item -Recurse -Force $d
 
