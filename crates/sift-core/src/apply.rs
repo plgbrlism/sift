@@ -741,10 +741,14 @@ mod tests {
         );
         let placed = &r1.items[0];
         assert!(Path::new(&placed.dst).exists(), "staged copy exists");
+        let staged = crate::fsutil::resolve_existing(&out)
+            .join("Duplicates")
+            .join("Staged");
         assert!(
-            Path::new(&placed.dst).starts_with(out.join("Duplicates").join("Staged")),
-            "unexpected staging path: {}",
-            placed.dst
+            Path::new(&placed.dst).starts_with(&staged),
+            "unexpected staging path: {} (expected under {})",
+            placed.dst,
+            staged.display()
         );
         let journal = out.join("manifests").join("journal.jsonl");
         let text = fs::read_to_string(&journal).unwrap();

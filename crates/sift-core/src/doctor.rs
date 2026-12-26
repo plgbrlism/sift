@@ -197,7 +197,19 @@ pub fn diagnose(
         elapsed_ms: 0,
     };
     report.elapsed_ms = start.elapsed().as_millis();
-    let mappings = redaction_mappings(&report);
+    let mut mappings = redaction_mappings(&report);
+    for (raw, alias) in [
+        (out, "<out>"),
+        (state, "<data>"),
+        (catalog_path, "<catalog>"),
+        (model_dir_base, "<cache>/models"),
+    ] {
+        let raw = raw.to_string_lossy().into_owned();
+        if !raw.is_empty() && !mappings.iter().any(|(from, _)| from == &raw) {
+            mappings.push((raw, alias.to_string()));
+        }
+    }
+    mappings.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
     let redacted = redact_report(&report, &mappings);
     write_bundle(&bundle_dir, &state_abs, &redacted, &mappings)?;
     Ok(report)
