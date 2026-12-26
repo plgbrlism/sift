@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
+
+use crate::error::{ErrorCode, coded};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -178,10 +180,13 @@ pub fn ensure_out_not_covering_roots(out: &Path, roots: &[PathBuf]) -> Result<()
     for root in roots {
         let root_abs = resolve_existing(root);
         if root_abs.starts_with(&out_abs) {
-            return Err(anyhow!(
-                "scan root {} is inside output root {}; choose a different --out",
-                root_abs.display(),
-                out_abs.display()
+            return Err(coded(
+                ErrorCode::InvalidInput,
+                format!(
+                    "scan root {} is inside output root {}; choose a different --out",
+                    root_abs.display(),
+                    out_abs.display()
+                ),
             ));
         }
     }
@@ -282,7 +287,10 @@ pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
             return Ok(());
         }
         Err(e) if is_exists_error(&e) => {
-            return Err(anyhow!("destination exists: {}", dst.display()));
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            ));
         }
         Err(_) => {}
     }
@@ -298,7 +306,10 @@ pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
             return Ok(());
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(anyhow!("destination exists: {}", dst.display()));
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            ));
         }
         Err(_) => {}
     }
@@ -325,7 +336,10 @@ pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {
         copy_to_new_tmp(src, &tmp)?;
         match rename_no_replace(&tmp, dst) {
             Ok(()) => Ok(()),
-            Err(e) if is_exists_error(&e) => Err(anyhow!("destination exists: {}", dst.display())),
+            Err(e) if is_exists_error(&e) => Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            )),
             Err(_) => copy_create_new(&tmp, dst),
         }
     })();

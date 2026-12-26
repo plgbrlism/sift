@@ -86,12 +86,21 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
   "command": "dedup plan",
   "version": 1,
   "ok": true,
-  "errors": [{"code": "conflict", "path": "...", "stage": "...", "error": "..."}],
+  "errors": [{
+    "code": "conflict",
+    "path": "...",
+    "stage": "...",
+    "error": "...",
+    "retryable": false,
+    "hint": "resolve the destination conflict before retrying"
+  }],
   "data": {}
 }
 ```
 
 Stable error codes: `invalid_input`, `not_found`, `conflict`, `source_changed`, `source_missing`, `disk_full`, `permission`, `catalog_busy`, `cancelled`, `io`, `internal`.
+
+Codes are assigned at the failure site; changing error text never changes the code. Each per-item error carries `code`, `path`, `stage`, `error`, `retryable`, and `hint`. `retryable` is true for `disk_full`, `permission`, `catalog_busy`, `cancelled`, `source_missing`, and `io`; hints name the remediation (rescan/replan/review, reconnect, free disk, grant permission, resolve conflict, wait, rerun, or collect `sift doctor`).
 
 ## Manifests
 

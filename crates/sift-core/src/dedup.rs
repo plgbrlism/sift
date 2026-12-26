@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog::{Catalog, VideoFrameSig};
+use crate::error::{ErrorRecord, error_code};
 use crate::progress::Progress;
 use crate::signature::{Signature, compute};
 use std::path::Path;
@@ -69,12 +70,7 @@ pub struct Group {
     pub review_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PlanError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type PlanError = ErrorRecord;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -681,11 +677,12 @@ fn ensure_signatures(
                 stored.push((hash.clone(), sig.clone()));
                 sigs.insert(hash, sig);
             }
-            Err(e) => errors.push(PlanError {
+            Err(e) => errors.push(PlanError::new(
+                error_code(&e),
+                "signature",
                 path,
-                stage: "signature".into(),
-                error: format!("{e:#}"),
-            }),
+                format!("{e:#}"),
+            )),
         }
     }
     let refs: Vec<(&str, &Signature)> = stored.iter().map(|(h, s)| (h.as_str(), s)).collect();
@@ -743,11 +740,12 @@ fn ensure_video_signatures(
     for (hash, path, res) in computed {
         match res {
             Ok(frames) => good.push((hash, frames)),
-            Err(e) => errors.push(PlanError {
+            Err(e) => errors.push(PlanError::new(
+                error_code(&e),
+                "video_signature",
                 path,
-                stage: "video_signature".into(),
-                error: format!("{e:#}"),
-            }),
+                format!("{e:#}"),
+            )),
         }
     }
     let refs: Vec<(&str, Vec<VideoFrameSig>)> =

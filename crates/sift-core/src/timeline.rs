@@ -9,7 +9,7 @@ use crate::apply::locate;
 use crate::catalog::Catalog;
 use crate::dates;
 use crate::dedup::Plan;
-use crate::error::ErrorCode;
+use crate::error::{ErrorCode, ErrorRecord};
 use crate::fsutil;
 use crate::mover::{self, MoveError, MoveRequest};
 use crate::progress::Progress;
@@ -31,13 +31,7 @@ impl Granularity {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct TimelineError {
-    pub code: ErrorCode,
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type TimelineError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct TimelineItem {
@@ -80,12 +74,7 @@ pub struct TimelineReport {
 }
 
 fn timeline_error(e: MoveError) -> TimelineError {
-    TimelineError {
-        code: e.code,
-        path: e.path,
-        stage: e.stage,
-        error: e.error,
-    }
+    e
 }
 
 pub fn build(
@@ -238,12 +227,12 @@ pub fn build(
             progress.inc(1);
             let src = Path::new(&item.path);
             let Some((root_id, rel)) = locate(&roots, &item.path) else {
-                report.errors.push(TimelineError {
-                    code: ErrorCode::NotFound,
-                    path: item.path.clone(),
-                    stage: "root".into(),
-                    error: "no scan root matches this path".into(),
-                });
+                report.errors.push(TimelineError::new(
+                    ErrorCode::NotFound,
+                    "root",
+                    item.path.clone(),
+                    "no scan root matches this path",
+                ));
                 continue;
             };
             let key_label = if key == "undated" {
@@ -254,12 +243,12 @@ pub fn build(
             let dst = out.join("Dates").join(key_label).join(root_id).join(&rel);
             item.dst = dst.to_string_lossy().into_owned();
             if !src.exists() {
-                report.errors.push(TimelineError {
-                    code: ErrorCode::SourceMissing,
-                    path: item.path.clone(),
-                    stage: "missing".into(),
-                    error: "source file not found".into(),
-                });
+                report.errors.push(TimelineError::new(
+                    ErrorCode::SourceMissing,
+                    "missing",
+                    item.path.clone(),
+                    "source file not found",
+                ));
                 continue;
             }
             if dst.exists() {

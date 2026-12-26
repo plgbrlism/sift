@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::{append_journal_line, new_op_id};
 use crate::catalog::Catalog;
-use crate::error::ErrorCode;
+use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
@@ -23,13 +23,7 @@ pub struct MoveRequest {
     pub expected_hash: String,
 }
 
-#[derive(Debug, Serialize)]
-pub struct MoveError {
-    pub code: ErrorCode,
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type MoveError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct MoveItem {
@@ -107,28 +101,43 @@ fn move_path_inner(
     failpoint: Option<&str>,
 ) -> Result<MoveVia> {
     if src == dst {
-        bail!("source and destination are the same path");
+        return Err(coded(
+            ErrorCode::InvalidInput,
+            "source and destination are the same path",
+        ));
     }
     let meta = fs::symlink_metadata(src).with_context(|| format!("stat {}", src.display()))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        bail!("source is not a regular file: {}", src.display());
+        return Err(coded(
+            ErrorCode::InvalidInput,
+            format!("source is not a regular file: {}", src.display()),
+        ));
     }
     if expected_hash.is_empty() {
-        bail!("missing expected content hash for {}", src.display());
+        return Err(coded(
+            ErrorCode::InvalidInput,
+            format!("missing expected content hash for {}", src.display()),
+        ));
     }
     if verify_source {
         let actual = hash_file(src).with_context(|| format!("hash {}", src.display()))?;
         if actual != expected_hash {
-            bail!(
-                "source content changed since scan: {} (expected {}, got {})",
-                src.display(),
-                expected_hash,
-                actual
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "source content changed since scan: {} (expected {}, got {})",
+                    src.display(),
+                    expected_hash,
+                    actual
+                ),
+            ));
         }
     }
     if fs::symlink_metadata(dst).is_ok() {
-        bail!("destination exists: {}", dst.display());
+        return Err(coded(
+            ErrorCode::Conflict,
+            format!("destination exists: {}", dst.display()),
+        ));
     }
     fsutil::create_parent(dst)?;
 
@@ -136,7 +145,10 @@ fn move_path_inner(
         match fsutil::rename_no_replace(src, dst) {
             Ok(()) => return Ok(MoveVia::Rename),
             Err(e) if fsutil::is_exists_error(&e) => {
-                bail!("destination exists: {}", dst.display());
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!("destination exists: {}", dst.display()),
+                ));
             }
             Err(_) => {}
         }
@@ -149,7 +161,10 @@ fn move_path_inner(
                 return Ok(MoveVia::Link);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                bail!("destination exists: {}", dst.display());
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!("destination exists: {}", dst.display()),
+                ));
             }
             Err(_) => {}
         }
@@ -166,12 +181,15 @@ fn move_path_inner(
                 out.write_all(&buf[..n])?;
             }
             out.sync_all()?;
-            bail!("simulated disk full");
+            return Err(coded(ErrorCode::DiskFull, "simulated disk full"));
         }
         fsutil::copy_to_new_tmp(src, &tmp)?;
         let copied_hash = hash_file(&tmp).with_context(|| format!("hash {}", tmp.display()))?;
         if copied_hash != expected_hash {
-            bail!("copied content hash mismatch");
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                "copied content hash mismatch",
+            ));
         }
         if let Ok(modified) = meta.modified()
             && let Ok(f) = OpenOptions::new().write(true).open(&tmp)
@@ -181,7 +199,10 @@ fn move_path_inner(
         match fs::hard_link(&tmp, dst) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                bail!("destination exists: {}", dst.display());
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!("destination exists: {}", dst.display()),
+                ));
             }
             Err(_) => fsutil::copy_create_new(&tmp, dst)?,
         }
@@ -226,34 +247,35 @@ fn execute_moves_inner(
                 Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {}
                 Ok(_) => {
                     report.failed += 1;
-                    report.errors.push(MoveError {
-                        code: ErrorCode::InvalidInput,
-                        path: req.src.to_string_lossy().into_owned(),
-                        stage: "source".into(),
-                        error: "source is not a regular file".into(),
-                    });
+                    report.errors.push(MoveError::new(
+                        ErrorCode::InvalidInput,
+                        "source",
+                        req.src.to_string_lossy().into_owned(),
+                        "source is not a regular file",
+                    ));
                     continue;
                 }
                 Err(e) => {
                     report.failed += 1;
+                    let code = ErrorCode::from_io(&e);
                     let error = format!("{e:#}");
-                    report.errors.push(MoveError {
-                        code: ErrorCode::classify(&error),
-                        path: req.src.to_string_lossy().into_owned(),
-                        stage: "source".into(),
+                    report.errors.push(MoveError::new(
+                        code,
+                        "source",
+                        req.src.to_string_lossy().into_owned(),
                         error,
-                    });
+                    ));
                     continue;
                 }
             }
             if fs::symlink_metadata(&req.dst).is_ok() {
                 report.failed += 1;
-                report.errors.push(MoveError {
-                    code: ErrorCode::Conflict,
-                    path: req.dst.to_string_lossy().into_owned(),
-                    stage: "conflict".into(),
-                    error: "destination exists".into(),
-                });
+                report.errors.push(MoveError::new(
+                    ErrorCode::Conflict,
+                    "conflict",
+                    req.dst.to_string_lossy().into_owned(),
+                    "destination exists",
+                ));
                 continue;
             }
             pending.push(req);
@@ -331,13 +353,11 @@ fn execute_moves_inner(
                         status: "failed".into(),
                         via: String::new(),
                     });
+                    let code = error_code(&e);
                     let error = format!("{e:#}");
-                    report.errors.push(MoveError {
-                        code: ErrorCode::classify(&error),
-                        path: srcs[i].clone(),
-                        stage: "move".into(),
-                        error,
-                    });
+                    report
+                        .errors
+                        .push(MoveError::new(code, "move", srcs[i].clone(), error));
                     if failpoint == Some("copy_write_enospc") {
                         bail!("simulated disk full");
                     }

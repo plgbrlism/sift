@@ -9,17 +9,13 @@ use crate::apply::{
     append_journal_line, journal_finish, journal_start, new_op_id, resolve_journal_path,
 };
 use crate::catalog::{Catalog, JournalEntry};
+use crate::error::{ErrorCode, ErrorRecord, error_code};
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
 use crate::trash::{self, TrashCheck};
 
-#[derive(Debug, Serialize)]
-pub struct UndoError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type UndoError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct UndoReport {
@@ -73,11 +69,12 @@ fn undo_move_entries(
                 .canonicalize()
                 .unwrap_or_else(|_| fsutil::resolve_existing(&dst));
             if !dst_canon.starts_with(out_canon) {
-                report.errors.push(UndoError {
-                    path: entry.dst.clone(),
-                    stage: "outside_out".into(),
-                    error: "refusing to move path outside output root".into(),
-                });
+                report.errors.push(UndoError::new(
+                    ErrorCode::InvalidInput,
+                    "outside_out",
+                    entry.dst.clone(),
+                    "refusing to move path outside output root",
+                ));
                 continue;
             }
             if !dst.exists() {
@@ -85,19 +82,21 @@ fn undo_move_entries(
                 continue;
             }
             if !dst.is_file() {
-                report.errors.push(UndoError {
-                    path: entry.dst.clone(),
-                    stage: "not_file".into(),
-                    error: "refusing to undo move of non-file".into(),
-                });
+                report.errors.push(UndoError::new(
+                    ErrorCode::InvalidInput,
+                    "not_file",
+                    entry.dst.clone(),
+                    "refusing to undo move of non-file",
+                ));
                 continue;
             }
             if fs::symlink_metadata(&src).is_ok() {
-                report.errors.push(UndoError {
-                    path: entry.src.clone(),
-                    stage: "restore_conflict".into(),
-                    error: "original path is occupied; refusing to overwrite".into(),
-                });
+                report.errors.push(UndoError::new(
+                    ErrorCode::Conflict,
+                    "restore_conflict",
+                    entry.src.clone(),
+                    "original path is occupied; refusing to overwrite",
+                ));
                 continue;
             }
             cands.push(Candidate {
@@ -139,21 +138,21 @@ fn undo_move_entries(
                     Ok(h) if h == cand.entry.hash => {}
                     Ok(_) => {
                         hash_ok = false;
-                        report.errors.push(UndoError {
-                            path: cand.entry.dst.clone(),
-                            stage: "modified".into(),
-                            error:
-                                "file content differs from journaled hash; refusing to move back"
-                                    .into(),
-                        });
+                        report.errors.push(UndoError::new(
+                            ErrorCode::SourceChanged,
+                            "modified",
+                            cand.entry.dst.clone(),
+                            "file content differs from journaled hash; refusing to move back",
+                        ));
                     }
                     Err(e) => {
                         hash_ok = false;
-                        report.errors.push(UndoError {
-                            path: cand.entry.dst.clone(),
-                            stage: "hash".into(),
-                            error: format!("{e:#}"),
-                        });
+                        report.errors.push(UndoError::new(
+                            error_code(&e),
+                            "hash",
+                            cand.entry.dst.clone(),
+                            format!("{e:#}"),
+                        ));
                     }
                 }
             }
@@ -185,11 +184,12 @@ fn undo_move_entries(
                 }
                 Err(e) => {
                     statuses.push((ids[i], "failed"));
-                    report.errors.push(UndoError {
-                        path: cand.entry.dst.clone(),
-                        stage: "restore".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "restore",
+                        cand.entry.dst.clone(),
+                        format!("{e:#}"),
+                    ));
                     jsonl.push((i, "failed"));
                 }
             }
@@ -295,13 +295,12 @@ fn undo_filtered(
                         report.skipped += 1;
                         cat.set_journal_status(entry.id, "restored")?;
                     }
-                    _ => report.errors.push(UndoError {
-                        path: entry.src.clone(),
-                        stage: "restore_conflict".into(),
-                        error:
-                            "original path is occupied by a different file; refusing to overwrite"
-                                .into(),
-                    }),
+                    _ => report.errors.push(UndoError::new(
+                        ErrorCode::Conflict,
+                        "restore_conflict",
+                        entry.src.clone(),
+                        "original path is occupied by a different file; refusing to overwrite",
+                    )),
                 }
                 continue;
             }
@@ -311,20 +310,22 @@ fn undo_filtered(
                     continue;
                 }
                 Ok(TrashCheck::PresentHash(h)) if h != entry.hash => {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "modified".into(),
-                        error: "trashed file content differs from journaled hash".into(),
-                    });
+                    report.errors.push(UndoError::new(
+                        ErrorCode::SourceChanged,
+                        "modified",
+                        entry.dst.clone(),
+                        "trashed file content differs from journaled hash",
+                    ));
                     continue;
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "trash_check".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "trash_check",
+                        entry.dst.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             }
@@ -332,11 +333,12 @@ fn undo_filtered(
             {
                 Ok(v) => v,
                 Err(e) => {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "journal_intent".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "journal_intent",
+                        entry.dst.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
@@ -357,11 +359,12 @@ fn undo_filtered(
                             &entry.hash,
                             "ok",
                         ) {
-                            report.errors.push(UndoError {
-                                path: entry.src.clone(),
-                                stage: "journal_finish".into(),
-                                error: format!("{e:#}"),
-                            });
+                            report.errors.push(UndoError::new(
+                                error_code(&e),
+                                "journal_finish",
+                                entry.src.clone(),
+                                format!("{e:#}"),
+                            ));
                         }
                     }
                     Ok(_) => {
@@ -377,11 +380,12 @@ fn undo_filtered(
                             &entry.hash,
                             "failed",
                         );
-                        report.errors.push(UndoError {
-                            path: entry.src.clone(),
-                            stage: "hash_after_restore".into(),
-                            error: "restored file content differs from journaled hash".into(),
-                        });
+                        report.errors.push(UndoError::new(
+                            ErrorCode::Internal,
+                            "hash_after_restore",
+                            entry.src.clone(),
+                            "restored file content differs from journaled hash",
+                        ));
                     }
                     Err(e) => {
                         let _ = journal_finish(
@@ -396,11 +400,12 @@ fn undo_filtered(
                             &entry.hash,
                             "failed",
                         );
-                        report.errors.push(UndoError {
-                            path: entry.src.clone(),
-                            stage: "hash_after_restore".into(),
-                            error: format!("{e:#}"),
-                        });
+                        report.errors.push(UndoError::new(
+                            error_code(&e),
+                            "hash_after_restore",
+                            entry.src.clone(),
+                            format!("{e:#}"),
+                        ));
                     }
                 },
                 Err(e) => {
@@ -416,11 +421,12 @@ fn undo_filtered(
                         &entry.hash,
                         "failed",
                     );
-                    report.errors.push(UndoError {
-                        path: entry.src.clone(),
-                        stage: "restore".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "restore",
+                        entry.src.clone(),
+                        format!("{e:#}"),
+                    ));
                 }
             }
             continue;
@@ -437,11 +443,12 @@ fn undo_filtered(
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(&resolved));
         if !resolved_canon.starts_with(&out_canon) {
-            report.errors.push(UndoError {
-                path: entry.dst.clone(),
-                stage: "outside_out".into(),
-                error: "refusing to remove path outside output root".into(),
-            });
+            report.errors.push(UndoError::new(
+                ErrorCode::InvalidInput,
+                "outside_out",
+                entry.dst.clone(),
+                "refusing to remove path outside output root",
+            ));
             continue;
         }
         if !resolved.exists() {
@@ -449,11 +456,12 @@ fn undo_filtered(
             continue;
         }
         if !resolved.is_file() {
-            report.errors.push(UndoError {
-                path: entry.dst.clone(),
-                stage: "not_file".into(),
-                error: "refusing to remove non-file".into(),
-            });
+            report.errors.push(UndoError::new(
+                ErrorCode::InvalidInput,
+                "not_file",
+                entry.dst.clone(),
+                "refusing to remove non-file",
+            ));
             continue;
         }
         if !entry.src.is_empty() {
@@ -461,11 +469,12 @@ fn undo_filtered(
                 .canonicalize()
                 .unwrap_or_else(|_| fsutil::resolve_existing(Path::new(&entry.src)));
             if src_canon == resolved_canon {
-                report.errors.push(UndoError {
-                    path: entry.dst.clone(),
-                    stage: "same_as_source".into(),
-                    error: "refusing to remove original source".into(),
-                });
+                report.errors.push(UndoError::new(
+                    ErrorCode::InvalidInput,
+                    "same_as_source",
+                    entry.dst.clone(),
+                    "refusing to remove original source",
+                ));
                 continue;
             }
         }
@@ -475,20 +484,21 @@ fn undo_filtered(
             match hash_file(&resolved) {
                 Ok(h) if h == entry.hash => {}
                 Ok(_) => {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "modified".into(),
-                        error: "file content differs from journaled hash; refusing to remove"
-                            .into(),
-                    });
+                    report.errors.push(UndoError::new(
+                        ErrorCode::SourceChanged,
+                        "modified",
+                        entry.dst.clone(),
+                        "file content differs from journaled hash; refusing to remove",
+                    ));
                     continue;
                 }
                 Err(e) => {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "hash".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "hash",
+                        entry.dst.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             }
@@ -496,11 +506,12 @@ fn undo_filtered(
         let (jid, op_id) = match journal_start(cat, "undo", "", &entry.dst, &entry.hash) {
             Ok(v) => v,
             Err(e) => {
-                report.errors.push(UndoError {
-                    path: entry.dst.clone(),
-                    stage: "journal_intent".into(),
-                    error: format!("{e:#}"),
-                });
+                report.errors.push(UndoError::new(
+                    error_code(&e),
+                    "journal_intent",
+                    entry.dst.clone(),
+                    format!("{e:#}"),
+                ));
                 continue;
             }
         };
@@ -519,11 +530,12 @@ fn undo_filtered(
                     &entry.hash,
                     "ok",
                 ) {
-                    report.errors.push(UndoError {
-                        path: entry.dst.clone(),
-                        stage: "journal_finish".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(UndoError::new(
+                        error_code(&e),
+                        "journal_finish",
+                        entry.dst.clone(),
+                        format!("{e:#}"),
+                    ));
                 }
                 let mut parent = resolved.parent();
                 while let Some(p) = parent {
@@ -549,11 +561,12 @@ fn undo_filtered(
                     &entry.hash,
                     "failed",
                 );
-                report.errors.push(UndoError {
-                    path: entry.dst.clone(),
-                    stage: "remove".into(),
-                    error: format!("{e:#}"),
-                });
+                report.errors.push(UndoError::new(
+                    ErrorCode::from_io(&e),
+                    "remove",
+                    entry.dst.clone(),
+                    format!("{e:#}"),
+                ));
             }
         }
     }

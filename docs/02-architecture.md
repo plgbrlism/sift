@@ -54,6 +54,11 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 - `apply` and `clean` enforce exact-only automatic action in core: non-exact copies require their path in approved decisions.
 - `clean` honors v3 decisions as an allowlist for every group; absent decisions allow exact only.
 
+## Errors
+
+- Per-item report errors use `ErrorRecord { code, path, stage, error, retryable, hint }`; module aliases (`ApplyError`, `ScanError`, etc.) share the type.
+- `ErrorCode` values originate at operation sites. IO errors map by `io::ErrorKind`; `coded()` carries codes through `anyhow` chains; `error_code()` extracts them. No message-substring classification.
+
 ## Service layer
 
 `CoreConfig` and `Engine` own the data-dir lock, catalog, startup reconcile, and journal repair. Methods cover scan, dedup, dates, review groups/decisions, clean, undo/undo_operation, operations, audit, eval, doctor, taxonomy spec/save, and semantic operations. Progress/cancel use `Progress` and `CancelToken`; CLI wires Ctrl+C to cancellation.

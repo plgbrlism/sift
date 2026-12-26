@@ -8,15 +8,11 @@ use std::time::Instant;
 use crate::apply::{journal_finish, journal_start_with_op_id, locate, new_op_id, place};
 use crate::catalog::Catalog;
 use crate::dedup::Plan;
+use crate::error::{ErrorCode, ErrorRecord, error_code};
 use crate::progress::Progress;
 use crate::taxonomy;
 
-#[derive(Debug, Serialize)]
-pub struct OrganizeError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type OrganizeError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct OrganizeItem {
@@ -137,11 +133,12 @@ pub fn organize(
             ("unknown".to_string(), opts.out.join("Tags").join("Unknown"))
         } else {
             let Some(cat_cfg) = tax.categories.iter().find(|c| &c.name == category) else {
-                report.errors.push(OrganizeError {
-                    path: hash.clone(),
-                    stage: "category".into(),
-                    error: format!("category {category:?} not found in taxonomy"),
-                });
+                report.errors.push(OrganizeError::new(
+                    ErrorCode::InvalidInput,
+                    "category",
+                    hash.clone(),
+                    format!("category {category:?} not found in taxonomy"),
+                ));
                 continue;
             };
             (
@@ -150,11 +147,12 @@ pub fn organize(
             )
         };
         let Some(hash_paths) = paths.get(hash) else {
-            report.errors.push(OrganizeError {
-                path: hash.clone(),
-                stage: "paths".into(),
-                error: "no file paths for hash".into(),
-            });
+            report.errors.push(OrganizeError::new(
+                ErrorCode::NotFound,
+                "paths",
+                hash.clone(),
+                "no file paths for hash",
+            ));
             continue;
         };
         for src_path in hash_paths {
@@ -166,21 +164,23 @@ pub fn organize(
             report.planned_files += 1;
             let src = Path::new(src_path);
             let Some((root_id, rel)) = locate(&roots, src_path) else {
-                report.errors.push(OrganizeError {
-                    path: src_path.clone(),
-                    stage: "root".into(),
-                    error: "no scan root matches this path".into(),
-                });
+                report.errors.push(OrganizeError::new(
+                    ErrorCode::NotFound,
+                    "root",
+                    src_path.clone(),
+                    "no scan root matches this path",
+                ));
                 continue;
             };
             let dst = dest_base.join(root_id).join(&rel);
             let dst_str = dst.to_string_lossy().into_owned();
             if !src.exists() {
-                report.errors.push(OrganizeError {
-                    path: src_path.clone(),
-                    stage: "missing".into(),
-                    error: "source file not found".into(),
-                });
+                report.errors.push(OrganizeError::new(
+                    ErrorCode::SourceMissing,
+                    "missing",
+                    src_path.clone(),
+                    "source file not found",
+                ));
                 continue;
             }
             if dst.exists() {
@@ -213,11 +213,12 @@ pub fn organize(
             let jid = match journal_start_with_op_id(cat, &op_id, &op, src_path, &dst_str, hash) {
                 Ok(id) => id,
                 Err(e) => {
-                    report.errors.push(OrganizeError {
-                        path: src_path.clone(),
-                        stage: "journal_intent".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(OrganizeError::new(
+                        error_code(&e),
+                        "journal_intent",
+                        src_path.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
@@ -244,11 +245,12 @@ pub fn organize(
                         hash,
                         "ok",
                     ) {
-                        report.errors.push(OrganizeError {
-                            path: src_path.clone(),
-                            stage: "journal_finish".into(),
-                            error: format!("{e:#}"),
-                        });
+                        report.errors.push(OrganizeError::new(
+                            error_code(&e),
+                            "journal_finish",
+                            src_path.clone(),
+                            format!("{e:#}"),
+                        ));
                     }
                     report.items.push(OrganizeItem {
                         hash: hash.clone(),
@@ -273,11 +275,12 @@ pub fn organize(
                         hash,
                         "failed",
                     );
-                    report.errors.push(OrganizeError {
-                        path: src_path.clone(),
-                        stage: "place".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(OrganizeError::new(
+                        error_code(&e),
+                        "place",
+                        src_path.clone(),
+                        format!("{e:#}"),
+                    ));
                 }
             }
         }

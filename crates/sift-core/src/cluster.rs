@@ -8,14 +8,10 @@ use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
 use crate::apply::{journal_finish, journal_start_with_op_id, locate, new_op_id, place};
 use crate::catalog::Catalog;
+use crate::error::{ErrorCode, ErrorRecord, error_code};
 use crate::progress::Progress;
 
-#[derive(Debug, Serialize)]
-pub struct ClusterError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type ClusterError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct ClusterMember {
@@ -344,19 +340,21 @@ pub fn cluster(
                 progress.inc(1);
                 let src = Path::new(src_path);
                 let Some((root_id, rel)) = locate(&roots, src_path) else {
-                    report.errors.push(ClusterError {
-                        path: src_path.clone(),
-                        stage: "root".into(),
-                        error: "no scan root matches this path".into(),
-                    });
+                    report.errors.push(ClusterError::new(
+                        ErrorCode::NotFound,
+                        "root",
+                        src_path.clone(),
+                        "no scan root matches this path",
+                    ));
                     continue;
                 };
                 if !src.exists() {
-                    report.errors.push(ClusterError {
-                        path: src_path.clone(),
-                        stage: "missing".into(),
-                        error: "source file not found".into(),
-                    });
+                    report.errors.push(ClusterError::new(
+                        ErrorCode::SourceMissing,
+                        "missing",
+                        src_path.clone(),
+                        "source file not found",
+                    ));
                     continue;
                 }
                 let dst = dir.join(root_id).join(&rel);
@@ -371,11 +369,12 @@ pub fn cluster(
                     match journal_start_with_op_id(cat, &op_id, &op, src_path, &dst_str, &m.hash) {
                         Ok(id) => id,
                         Err(e) => {
-                            report.errors.push(ClusterError {
-                                path: src_path.clone(),
-                                stage: "journal_intent".into(),
-                                error: format!("{e:#}"),
-                            });
+                            report.errors.push(ClusterError::new(
+                                error_code(&e),
+                                "journal_intent",
+                                src_path.clone(),
+                                format!("{e:#}"),
+                            ));
                             continue;
                         }
                     };
@@ -401,11 +400,12 @@ pub fn cluster(
                             &m.hash,
                             "ok",
                         ) {
-                            report.errors.push(ClusterError {
-                                path: src_path.clone(),
-                                stage: "journal_finish".into(),
-                                error: format!("{e:#}"),
-                            });
+                            report.errors.push(ClusterError::new(
+                                error_code(&e),
+                                "journal_finish",
+                                src_path.clone(),
+                                format!("{e:#}"),
+                            ));
                         }
                     }
                     Err(e) => {
@@ -421,11 +421,12 @@ pub fn cluster(
                             &m.hash,
                             "failed",
                         );
-                        report.errors.push(ClusterError {
-                            path: src_path.clone(),
-                            stage: "place".into(),
-                            error: format!("{e:#}"),
-                        });
+                        report.errors.push(ClusterError::new(
+                            error_code(&e),
+                            "place",
+                            src_path.clone(),
+                            format!("{e:#}"),
+                        ));
                     }
                 }
             }

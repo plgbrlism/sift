@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-26 — Typed error codes and remediation metadata
+
+- Removed `ErrorCode::classify()` and `service::classify_error`; no public code is derived from message text.
+- Added `ErrorCode::from_io` (`ErrorKind` mapping), `coded()`/`CodedError` for typed anyhow errors, and `error_code()` to extract codes through anyhow chains.
+- Unified per-item errors on `ErrorRecord { code, path, stage, error, retryable, hint }`; module aliases (`ScanError`, `ApplyError`, `CleanError`, `OrganizeError`, `UndoError`, `TimelineError`, `PlanError`, `ClusterError`, `EmbedError`, `ClassifyError`, `MoveError`) share the type.
+- Assigned typed codes at all report sites: scan walk/metadata/hash, mover/apply source/conflict/hash/disk-full, clean/trash verify, undo restore/modify/remove, organize, timeline, dedup signatures, semantic embed/classify/cluster, plus typed cancellation and catalog-busy errors.
+- CLI passes report errors directly into the JSON envelope; no reclassification step.
+- Tests: codes independent of message text, IO `ErrorKind` mapping, anyhow-chain extraction; 91 core + 12 CLI default tests plus semantic feature tests pass.
+
 ## 2026-12-26 — Plan identity, digest freshness, and review binding
 
 - Dedup plan schema v2: `schema_version=2`, `policy_version=1`, `algorithm_version=1`, sorted `roots`, `thresholds`, per-file content `hash` (`FileRef`), and BLAKE3 `digest`.

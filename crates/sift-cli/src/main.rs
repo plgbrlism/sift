@@ -7,7 +7,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 use sift_core::catalog::{Catalog, default_catalog_path};
-use sift_core::error::ErrorCode;
 use sift_core::progress::{CancelToken, Progress, ProgressMode};
 use sift_core::scan::ScanError;
 use sift_core::service::{CoreConfig, Engine};
@@ -594,16 +593,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("dedup apply", &data_dir, progress_mode, cancel.clone());
             let report = engine.apply_dedup(plan.as_deref(), &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("dedup apply", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -717,16 +707,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("dates", &data_dir, progress_mode, cancel.clone());
             let report = engine.dates(granularity.into(), apply, &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -852,16 +833,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("clean", &data_dir, progress_mode, cancel.clone());
             let report = engine.clean(plan.as_deref(), apply, &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("clean", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -916,16 +888,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("classify", &data_dir, progress_mode, cancel.clone());
             let report = engine.classify(taxonomy, model.as_deref(), &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("classify", report, errors);
             emit(cli.json, &env, |r| {
                 let accepted: usize = r
@@ -956,16 +919,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("organize", &data_dir, progress_mode, cancel.clone());
             let report = engine.organize(taxonomy, model.as_deref(), apply, &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("organize", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -993,16 +947,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("undo", &data_dir, progress_mode, cancel.clone());
             let report = engine.undo(&progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -1025,16 +970,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("cluster", &data_dir, progress_mode, cancel.clone());
             let report = engine.cluster(model.as_deref(), threshold, k, &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("cluster", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -1061,16 +997,7 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("embed", &data_dir, progress_mode, cancel.clone());
             let report = engine.embed(model.as_deref(), limit, batch_size, &progress)?;
             progress.finish();
-            let errors: Vec<ScanError> = report
-                .errors
-                .iter()
-                .map(|e| ScanError {
-                    code: ErrorCode::classify(&e.error),
-                    path: e.path.clone(),
-                    stage: e.stage.clone(),
-                    error: e.error.clone(),
-                })
-                .collect();
+            let errors = report.errors.clone();
             let env = Envelope::new("embed", report, errors);
             emit(cli.json, &env, |r| {
                 println!(

@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+
+use crate::error::{ErrorCode, coded};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
 
@@ -32,10 +34,13 @@ impl DataDirLock {
     pub fn acquire(data_dir: &Path) -> Result<Self> {
         match Self::try_acquire(data_dir)? {
             Some(lock) => Ok(lock),
-            None => bail!(
-                "catalog busy: another sift process holds {}",
-                data_dir.join(".sift.lock").display()
-            ),
+            None => Err(coded(
+                ErrorCode::CatalogBusy,
+                format!(
+                    "catalog busy: another sift process holds {}",
+                    data_dir.join(".sift.lock").display()
+                ),
+            )),
         }
     }
 }

@@ -8,17 +8,13 @@ use std::time::Instant;
 use crate::apply::{journal_finish, journal_finish_clean, new_op_id};
 use crate::catalog::Catalog;
 use crate::dedup::{self, Group, Plan};
+use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
 use crate::trash::{self, TrashCheck};
 
-#[derive(Debug, Serialize)]
-pub struct CleanError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type CleanError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct CleanItem {
@@ -56,7 +52,10 @@ pub struct CleanOptions {
 fn validate_file(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        anyhow::bail!("not a regular file: {}", path.display());
+        return Err(coded(
+            ErrorCode::InvalidInput,
+            format!("not a regular file: {}", path.display()),
+        ));
     }
     Ok(())
 }
@@ -64,7 +63,10 @@ fn validate_file(path: &Path) -> Result<()> {
 fn catalog_hash(cat: &Catalog, path: &str) -> Result<String> {
     match cat.file_hash(path)? {
         Some(h) if !h.is_empty() => Ok(h),
-        _ => anyhow::bail!("no catalog hash for {}; rescan first", path),
+        _ => Err(coded(
+            ErrorCode::SourceChanged,
+            format!("no catalog hash for {}; rescan first", path),
+        )),
     }
 }
 
@@ -145,61 +147,72 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                 continue;
             }
             if group.keeper.path == copy.path {
-                report.errors.push(CleanError {
-                    path: copy.path.clone(),
-                    stage: "guard".into(),
-                    error: "copy path equals keeper path; refusing".into(),
-                });
+                report.errors.push(CleanError::new(
+                    ErrorCode::InvalidInput,
+                    "guard",
+                    copy.path.clone(),
+                    "copy path equals keeper path; refusing",
+                ));
                 continue;
             }
             if let Err(e) = validate_file(src).and_then(|_| validate_file(keeper)) {
-                report.errors.push(CleanError {
-                    path: copy.path.clone(),
-                    stage: "missing".into(),
-                    error: format!("{e:#}"),
-                });
+                report.errors.push(CleanError::new(
+                    error_code(&e),
+                    "missing",
+                    copy.path.clone(),
+                    format!("{e:#}"),
+                ));
                 continue;
             }
             let copy_hash = match catalog_hash(cat, &copy.path).and_then(|expected| {
                 let actual = hash_file(src)?;
                 if actual != expected {
-                    anyhow::bail!("file changed since scan; rescan before clean");
+                    return Err(coded(
+                        ErrorCode::SourceChanged,
+                        "file changed since scan; rescan before clean",
+                    ));
                 }
                 Ok(actual)
             }) {
                 Ok(h) => h,
                 Err(e) => {
-                    report.errors.push(CleanError {
-                        path: copy.path.clone(),
-                        stage: "hash".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(CleanError::new(
+                        error_code(&e),
+                        "hash",
+                        copy.path.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
             let keeper_hash = match catalog_hash(cat, &group.keeper.path).and_then(|expected| {
                 let actual = hash_file(keeper)?;
                 if actual != expected {
-                    anyhow::bail!("keeper changed since scan; rescan before clean");
+                    return Err(coded(
+                        ErrorCode::SourceChanged,
+                        "keeper changed since scan; rescan before clean",
+                    ));
                 }
                 Ok(actual)
             }) {
                 Ok(h) => h,
                 Err(e) => {
-                    report.errors.push(CleanError {
-                        path: copy.path.clone(),
-                        stage: "keeper".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(CleanError::new(
+                        error_code(&e),
+                        "keeper",
+                        copy.path.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
             if group.kind == "exact" && copy_hash != keeper_hash {
-                report.errors.push(CleanError {
-                    path: copy.path.clone(),
-                    stage: "verify".into(),
-                    error: "exact duplicate content differs from keeper; plan is stale".into(),
-                });
+                report.errors.push(CleanError::new(
+                    ErrorCode::SourceChanged,
+                    "verify",
+                    copy.path.clone(),
+                    "exact duplicate content differs from keeper; plan is stale",
+                ));
                 continue;
             }
 
@@ -227,11 +240,12 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
             {
                 Ok(id) => id,
                 Err(e) => {
-                    report.errors.push(CleanError {
-                        path: copy.path.clone(),
-                        stage: "journal_intent".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(CleanError::new(
+                        error_code(&e),
+                        "journal_intent",
+                        copy.path.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
@@ -250,29 +264,34 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                         &copy_hash,
                         "failed",
                     );
-                    report.errors.push(CleanError {
-                        path: copy.path.clone(),
-                        stage: "trash".into(),
-                        error: format!("{e:#}"),
-                    });
+                    report.errors.push(CleanError::new(
+                        error_code(&e),
+                        "trash",
+                        copy.path.clone(),
+                        format!("{e:#}"),
+                    ));
                     continue;
                 }
             };
             // Verify what landed in the trash where a path is exposed; roll back on mismatch.
             let mut verified = true;
             let mut verify_err = String::new();
+            let mut verify_code = ErrorCode::SourceChanged;
             match trash::check_trashed(&placement.location, &placement.meta) {
                 Ok(TrashCheck::Missing) => {
                     verified = false;
+                    verify_code = ErrorCode::SourceMissing;
                     verify_err = "trashed file missing after move".into();
                 }
                 Ok(TrashCheck::PresentHash(h)) if h != copy_hash => {
                     verified = false;
+                    verify_code = ErrorCode::SourceChanged;
                     verify_err = "trashed file hash differs from source".into();
                 }
                 Ok(_) => {}
                 Err(e) => {
                     verified = false;
+                    verify_code = error_code(&e);
                     verify_err = format!("verify trash: {e:#}");
                 }
             }
@@ -292,11 +311,12 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                     &copy_hash,
                     "failed",
                 );
-                report.errors.push(CleanError {
-                    path: copy.path.clone(),
-                    stage: "verify".into(),
-                    error: verify_err,
-                });
+                report.errors.push(CleanError::new(
+                    verify_code,
+                    "verify",
+                    copy.path.clone(),
+                    verify_err,
+                ));
                 continue;
             }
             if let Err(e) = journal_finish_clean(
@@ -312,11 +332,12 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
                 &copy_hash,
                 "ok",
             ) {
-                report.errors.push(CleanError {
-                    path: copy.path.clone(),
-                    stage: "journal_finish".into(),
-                    error: format!("{e:#}"),
-                });
+                report.errors.push(CleanError::new(
+                    error_code(&e),
+                    "journal_finish",
+                    copy.path.clone(),
+                    format!("{e:#}"),
+                ));
                 continue;
             }
             report.moved += 1;

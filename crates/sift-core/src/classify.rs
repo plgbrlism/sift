@@ -8,16 +8,12 @@ use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 use crate::catalog::Catalog;
+use crate::error::{ErrorCode, ErrorRecord};
 use crate::models::ensure_model;
 use crate::progress::Progress;
 use crate::taxonomy::{self, Category};
 
-#[derive(Debug, Serialize)]
-pub struct ClassifyError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type ClassifyError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct ClassifiedItem {
@@ -398,11 +394,12 @@ pub fn classify(
         let mut batch: Vec<crate::catalog::ClassificationRow> = Vec::with_capacity(chunk.len());
         for hash in chunk {
             let Some(mean) = embeddings.get(hash) else {
-                errors.push(ClassifyError {
-                    path: hash.clone(),
-                    stage: "embedding".into(),
-                    error: "missing mean embedding".into(),
-                });
+                errors.push(ClassifyError::new(
+                    ErrorCode::NotFound,
+                    "embedding",
+                    hash.clone(),
+                    "missing mean embedding",
+                ));
                 continue;
             };
             let frame_vecs = frames.get(hash);

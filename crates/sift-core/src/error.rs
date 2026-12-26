@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::io;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,89 +36,156 @@ impl ErrorCode {
         }
     }
 
-    pub fn classify(message: &str) -> Self {
-        let m = message.to_ascii_lowercase();
-        if m.contains("changed since scan") || m.contains("hash mismatch") {
-            ErrorCode::SourceChanged
-        } else if m.contains("destination exists") || m.contains("occupied") {
-            ErrorCode::Conflict
-        } else if m.contains("disk full") || m.contains("no space") || m.contains("enospc") {
+    /// Typed mapping from an OS/IO error. Never inspects message text.
+    pub fn from_io(err: &io::Error) -> Self {
+        match err.kind() {
+            io::ErrorKind::PermissionDenied => ErrorCode::Permission,
+            io::ErrorKind::NotFound => ErrorCode::SourceMissing,
+            io::ErrorKind::AlreadyExists => ErrorCode::Conflict,
+            io::ErrorKind::StorageFull => ErrorCode::DiskFull,
+            _ => ErrorCode::Io,
+        }
+    }
+
+    /// True when the same operation may succeed after remediation without replanning.
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
             ErrorCode::DiskFull
-        } else if m.contains("source file not found") || m.contains("not found") {
-            ErrorCode::SourceMissing
-        } else if m.contains("permission denied") || m.contains("read-only") {
-            ErrorCode::Permission
-        } else if m.contains("catalog busy") || m.contains("locked by another") {
-            ErrorCode::CatalogBusy
-        } else if m.contains("cancelled") || m.contains("canceled") {
-            ErrorCode::Cancelled
-        } else if m.contains("not a regular file") || m.contains("same path") {
-            ErrorCode::InvalidInput
-        } else if m.contains("os error") || m.contains("io error") {
-            ErrorCode::Io
-        } else {
-            ErrorCode::Internal
+                | ErrorCode::Permission
+                | ErrorCode::CatalogBusy
+                | ErrorCode::Cancelled
+                | ErrorCode::SourceMissing
+                | ErrorCode::Io
+        )
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            ErrorCode::InvalidInput => "check the command arguments and file types",
+            ErrorCode::NotFound => "check the path and rescan the root",
+            ErrorCode::Conflict => "resolve the destination conflict before retrying",
+            ErrorCode::SourceChanged => "rescan, replan, and regenerate review decisions",
+            ErrorCode::SourceMissing => "reconnect the drive or restore the file, then retry",
+            ErrorCode::DiskFull => "free disk space and retry",
+            ErrorCode::Permission => "grant read/write permission and retry",
+            ErrorCode::CatalogBusy => "wait for the other sift process to finish",
+            ErrorCode::Cancelled => "rerun the command; completed work is cached",
+            ErrorCode::Io => "check filesystem health and retry",
+            ErrorCode::Internal => "run `sift doctor` and report the issue with its bundle",
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ErrorInfo {
+/// An anyhow-compatible error carrying a typed public code at its origin.
+#[derive(Debug)]
+pub struct CodedError {
     pub code: ErrorCode,
-    pub stage: String,
-    pub path: String,
-    pub error: String,
+    pub message: String,
 }
 
-impl ErrorInfo {
+impl fmt::Display for CodedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CodedError {}
+
+pub fn coded(code: ErrorCode, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(CodedError {
+        code,
+        message: message.into(),
+    })
+}
+
+/// Extract the typed code from an anyhow chain (coded error > io error > internal).
+pub fn error_code(err: &anyhow::Error) -> ErrorCode {
+    for cause in err.chain() {
+        if let Some(c) = cause.downcast_ref::<CodedError>() {
+            return c.code;
+        }
+        if let Some(io) = cause.downcast_ref::<io::Error>() {
+            return ErrorCode::from_io(io);
+        }
+    }
+    ErrorCode::Internal
+}
+
+/// Public per-item error record with stable code, retryability, and remediation hint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErrorRecord {
+    pub code: ErrorCode,
+    pub path: String,
+    pub stage: String,
+    pub error: String,
+    pub retryable: bool,
+    pub hint: String,
+}
+
+impl ErrorRecord {
     pub fn new(
+        code: ErrorCode,
         stage: impl Into<String>,
         path: impl Into<String>,
         error: impl Into<String>,
     ) -> Self {
-        let error = error.into();
         Self {
-            code: ErrorCode::classify(&error),
-            stage: stage.into(),
+            code,
             path: path.into(),
-            error,
+            stage: stage.into(),
+            error: error.into(),
+            retryable: code.retryable(),
+            hint: code.hint().into(),
         }
     }
 }
+
+/// Backwards-compatible alias for error records.
+pub type ErrorInfo = ErrorRecord;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn classifies_common_safety_errors() {
-        assert_eq!(
-            ErrorCode::classify("source content changed since scan"),
-            ErrorCode::SourceChanged
+    fn codes_originate_from_sites_not_message_text() {
+        let r = ErrorRecord::new(
+            ErrorCode::SourceChanged,
+            "hash",
+            "/x.jpg",
+            "totally custom wording that mentions nothing",
         );
-        assert_eq!(
-            ErrorCode::classify("destination exists: /x"),
-            ErrorCode::Conflict
-        );
-        assert_eq!(
-            ErrorCode::classify("simulated disk full"),
-            ErrorCode::DiskFull
-        );
-        assert_eq!(
-            ErrorCode::classify("source is not a regular file"),
-            ErrorCode::InvalidInput
-        );
-        assert_eq!(
-            ErrorCode::classify("catalog busy: another sift process"),
-            ErrorCode::CatalogBusy
-        );
-        assert_eq!(
-            ErrorCode::classify("operation cancelled"),
-            ErrorCode::Cancelled
-        );
-        assert_eq!(
-            ErrorCode::classify("something unexpected"),
-            ErrorCode::Internal
-        );
+        assert_eq!(r.code, ErrorCode::SourceChanged);
+        assert!(!r.retryable);
+        assert!(r.hint.contains("rescan"));
+        let r = ErrorRecord::new(ErrorCode::DiskFull, "copy", "/x.jpg", "whatever");
+        assert!(r.retryable);
+        assert!(r.hint.contains("free disk"));
+    }
+
+    #[test]
+    fn io_errors_map_by_kind() {
+        let perm = io::Error::new(io::ErrorKind::PermissionDenied, "anything");
+        let missing = io::Error::new(io::ErrorKind::NotFound, "anything");
+        let exists = io::Error::new(io::ErrorKind::AlreadyExists, "anything");
+        let full = io::Error::new(io::ErrorKind::StorageFull, "anything");
+        let other = io::Error::other("anything");
+        assert_eq!(ErrorCode::from_io(&perm), ErrorCode::Permission);
+        assert_eq!(ErrorCode::from_io(&missing), ErrorCode::SourceMissing);
+        assert_eq!(ErrorCode::from_io(&exists), ErrorCode::Conflict);
+        assert_eq!(ErrorCode::from_io(&full), ErrorCode::DiskFull);
+        assert_eq!(ErrorCode::from_io(&other), ErrorCode::Io);
+    }
+
+    #[test]
+    fn error_code_reads_anyhow_chain() {
+        let io = io::Error::new(io::ErrorKind::PermissionDenied, "no");
+        let err = anyhow::Error::new(io).context("outer text with no keywords");
+        assert_eq!(error_code(&err), ErrorCode::Permission);
+        let err = coded(ErrorCode::SourceChanged, "wording").context("wrapper");
+        assert_eq!(error_code(&err), ErrorCode::SourceChanged);
+        let err = anyhow::anyhow!("untyped");
+        assert_eq!(error_code(&err), ErrorCode::Internal);
     }
 }

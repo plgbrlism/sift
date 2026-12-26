@@ -1,4 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
+
+use crate::error::{ErrorCode, coded};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use serde::Serialize;
 use std::fs;
@@ -243,7 +245,7 @@ impl Progress {
 
     pub fn check_cancel(&self) -> Result<()> {
         if self.is_cancelled() {
-            bail!("operation cancelled");
+            return Err(coded(ErrorCode::Cancelled, "operation cancelled"));
         }
         Ok(())
     }

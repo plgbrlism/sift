@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::catalog::Catalog;
+use crate::error::{ErrorCode, ErrorRecord, error_code};
 use crate::models::ensure_model;
 use crate::progress::Progress;
 use crate::signature::load_image;
@@ -29,12 +30,7 @@ fn bound_image(img: image::DynamicImage) -> image::DynamicImage {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct EmbedError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type EmbedError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct EmbedReport {
@@ -299,11 +295,12 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
                 Err(e) => {
                     report.failed += 1;
                     let stage = if kind == "video" { "video" } else { "decode" };
-                    report.errors.push(EmbedError {
+                    report.errors.push(EmbedError::new(
+                        error_code(&e),
+                        stage,
                         path,
-                        stage: stage.into(),
-                        error: format!("{e:#}"),
-                    });
+                        format!("{e:#}"),
+                    ));
                 }
             }
         }
@@ -345,11 +342,12 @@ pub fn embed(cat: &mut Catalog, opts: &EmbedOptions, progress: &Progress) -> Res
                 let msg = format!("{e}");
                 for slot in slots {
                     report.failed += 1;
-                    report.errors.push(EmbedError {
-                        path: slot.path,
-                        stage: "infer".into(),
-                        error: msg.clone(),
-                    });
+                    report.errors.push(EmbedError::new(
+                        ErrorCode::Io,
+                        "infer",
+                        slot.path,
+                        msg.clone(),
+                    ));
                 }
             }
         }

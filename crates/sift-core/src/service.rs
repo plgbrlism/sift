@@ -12,7 +12,6 @@ use crate::catalog::{Catalog, HistoryEntry, Stats};
 use crate::clean::{self, CleanOptions, CleanReport};
 use crate::dedup::{self, Plan};
 use crate::doctor::{self, DoctorReport};
-use crate::error::ErrorCode;
 use crate::eval::{self, EvalReport};
 use crate::fsutil;
 use crate::lock::DataDirLock;
@@ -586,15 +585,10 @@ impl Engine {
     }
 }
 
-/// Classify a service error message using the shared typed error codes.
-pub fn classify_error(message: &str) -> ErrorCode {
-    ErrorCode::classify(message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorCode;
+    use crate::error::{ErrorCode, error_code};
     use crate::progress::{CancelToken, Progress, ProgressEvent};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -697,7 +691,7 @@ mod tests {
         let err = engine
             .scan(std::slice::from_ref(&root), &progress)
             .unwrap_err();
-        assert_eq!(ErrorCode::classify(&err.to_string()), ErrorCode::Cancelled);
+        assert_eq!(error_code(&err), ErrorCode::Cancelled);
         drop(engine);
         fs::remove_dir_all(&dir).unwrap();
     }

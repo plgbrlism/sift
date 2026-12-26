@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::catalog::Catalog;
 use crate::dedup::{self, Plan};
+use crate::error::{ErrorCode, ErrorRecord};
 use crate::fsutil;
 use crate::mover::{self, MoveRequest};
 use crate::progress::Progress;
@@ -17,12 +18,7 @@ use crate::scan::hash_file;
 
 static OP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Serialize, Default)]
-pub struct ApplyError {
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type ApplyError = ErrorRecord;
 
 #[derive(Debug, Serialize)]
 pub struct Item {
@@ -573,11 +569,12 @@ pub fn apply(
             progress.inc(1);
             let src = Path::new(&copy.path);
             let Some((root_id, rel)) = locate(&roots, &copy.path) else {
-                report.errors.push(ApplyError {
-                    path: copy.path.clone(),
-                    stage: "root".into(),
-                    error: "no scan root matches this path; rescan the root first".into(),
-                });
+                report.errors.push(ApplyError::new(
+                    ErrorCode::NotFound,
+                    "root",
+                    copy.path.clone(),
+                    "no scan root matches this path; rescan the root first",
+                ));
                 continue;
             };
             let dst = stage_base.join(root_id).join(&rel);
@@ -585,11 +582,12 @@ pub fn apply(
             if dst.exists() {
                 if src.exists() {
                     report.conflicts += 1;
-                    report.errors.push(ApplyError {
-                        path: copy.path.clone(),
-                        stage: "conflict".into(),
-                        error: format!("destination exists: {dst_str}"),
-                    });
+                    report.errors.push(ApplyError::new(
+                        ErrorCode::Conflict,
+                        "conflict",
+                        copy.path.clone(),
+                        format!("destination exists: {dst_str}"),
+                    ));
                     report.items.push(Item {
                         kind: group.kind.clone(),
                         src: copy.path.clone(),
@@ -610,21 +608,23 @@ pub fn apply(
                 continue;
             }
             if !src.exists() {
-                report.errors.push(ApplyError {
-                    path: copy.path.clone(),
-                    stage: "missing".into(),
-                    error: "source file not found".into(),
-                });
+                report.errors.push(ApplyError::new(
+                    ErrorCode::SourceMissing,
+                    "missing",
+                    copy.path.clone(),
+                    "source file not found",
+                ));
                 continue;
             }
             let expected_hash = match cat.file_hash(&copy.path)? {
                 Some(h) if !h.is_empty() => h,
                 _ => {
-                    report.errors.push(ApplyError {
-                        path: copy.path.clone(),
-                        stage: "hash".into(),
-                        error: "no catalog hash for source; rescan first".into(),
-                    });
+                    report.errors.push(ApplyError::new(
+                        ErrorCode::SourceChanged,
+                        "hash",
+                        copy.path.clone(),
+                        "no catalog hash for source; rescan and replan first",
+                    ));
                     continue;
                 }
             };
@@ -642,19 +642,10 @@ pub fn apply(
     if !requests.is_empty() {
         let move_report = mover::execute_moves(cat, state, &requests, progress)?;
         for err in move_report.errors {
-            let conflict = err.error.contains("destination exists");
-            if conflict {
+            if err.code == ErrorCode::Conflict {
                 report.conflicts += 1;
             }
-            report.errors.push(ApplyError {
-                path: err.path,
-                stage: if conflict {
-                    "conflict".into()
-                } else {
-                    err.stage
-                },
-                error: err.error,
-            });
+            report.errors.push(err);
         }
         for item in move_report.items {
             let (kind, size) = meta

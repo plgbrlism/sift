@@ -9,18 +9,12 @@ use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 use crate::catalog::{Catalog, NewFile};
-use crate::error::ErrorCode;
+use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::media::{self, Kind};
 use crate::progress::Progress;
 
-#[derive(Debug, Default, Serialize)]
-pub struct ScanError {
-    pub code: ErrorCode,
-    pub path: String,
-    pub stage: String,
-    pub error: String,
-}
+pub type ScanError = ErrorRecord;
 
 #[derive(Debug, Default, Serialize)]
 pub struct ScanReport {
@@ -59,12 +53,12 @@ fn walk_roots(
             break;
         }
         if !root.is_dir() {
-            errors.push(ScanError {
-                path: root.display().to_string(),
-                stage: "offline_root".into(),
-                error: "scan root unavailable (offline or unmounted); reconnect and rescan".into(),
-                code: ErrorCode::SourceMissing,
-            });
+            errors.push(ScanError::new(
+                ErrorCode::SourceMissing,
+                "offline_root",
+                root.display().to_string(),
+                "scan root unavailable (offline or unmounted); reconnect and rescan",
+            ));
             continue;
         }
         let scan_root = root
@@ -87,15 +81,18 @@ fn walk_roots(
             let entry = match item {
                 Ok(e) => e,
                 Err(e) => {
-                    errors.push(ScanError {
-                        path: e
-                            .path()
+                    let code = e
+                        .io_error()
+                        .map(ErrorCode::from_io)
+                        .unwrap_or(ErrorCode::Io);
+                    errors.push(ScanError::new(
+                        code,
+                        "walk",
+                        e.path()
                             .map(|p| p.display().to_string())
                             .unwrap_or_default(),
-                        stage: "walk".into(),
-                        error: e.to_string(),
-                        code: ErrorCode::classify(&e.to_string()),
-                    });
+                        e.to_string(),
+                    ));
                     continue;
                 }
             };
@@ -110,19 +107,21 @@ fn walk_roots(
             match entry.metadata() {
                 Ok(meta) => match entry_info(path, &meta, ext, kind) {
                     Ok(e) => entries.push(e),
-                    Err(e) => errors.push(ScanError {
-                        path: path.display().to_string(),
-                        stage: "metadata".into(),
-                        error: e.to_string(),
-                        code: ErrorCode::classify(&e.to_string()),
-                    }),
+                    Err(e) => errors.push(ScanError::new(
+                        error_code(&e),
+                        "metadata",
+                        path.display().to_string(),
+                        e.to_string(),
+                    )),
                 },
-                Err(e) => errors.push(ScanError {
-                    path: path.display().to_string(),
-                    stage: "metadata".into(),
-                    error: e.to_string(),
-                    code: ErrorCode::classify(&e.to_string()),
-                }),
+                Err(e) => errors.push(ScanError::new(
+                    e.io_error()
+                        .map(ErrorCode::from_io)
+                        .unwrap_or(ErrorCode::Io),
+                    "metadata",
+                    path.display().to_string(),
+                    e.to_string(),
+                )),
             }
         }
     }
@@ -327,14 +326,14 @@ fn scan_impl(
 
     progress.check_cancel()?;
     progress.set_phase("hash", to_hash.len() as u64, "files");
-    let results: Vec<(usize, Result<String, String>)> = to_hash
+    let results: Vec<(usize, Result<String, anyhow::Error>)> = to_hash
         .par_iter()
         .map(|&i| {
             let e = &entries[i];
             let res = if progress.is_cancelled() {
-                Err("operation cancelled".to_string())
+                Err(coded(ErrorCode::Cancelled, "operation cancelled"))
             } else {
-                hash_file(Path::new(&e.path)).map_err(|err| err.to_string())
+                hash_file(Path::new(&e.path))
             };
             progress.inc(1);
             (i, res)
@@ -351,12 +350,12 @@ fn scan_impl(
                 resolved[i] = Some(h);
                 report.hashed += 1;
             }
-            Err(err) => errors.push(ScanError {
-                path: entries[i].path.clone(),
-                stage: "hash".into(),
-                code: ErrorCode::classify(&err),
-                error: err,
-            }),
+            Err(err) => errors.push(ScanError::new(
+                error_code(&err),
+                "hash",
+                entries[i].path.clone(),
+                format!("{err:#}"),
+            )),
         }
     }
 
@@ -371,12 +370,12 @@ fn scan_impl(
                     resolved[i] = Some(h);
                     report.hashed += 1;
                 }
-                Err(err) => errors.push(ScanError {
-                    path: entries[i].path.clone(),
-                    stage: "hash".into(),
-                    error: err.to_string(),
-                    code: ErrorCode::classify(&err.to_string()),
-                }),
+                Err(err) => errors.push(ScanError::new(
+                    error_code(&err),
+                    "hash",
+                    entries[i].path.clone(),
+                    err.to_string(),
+                )),
             }
         }
     }
