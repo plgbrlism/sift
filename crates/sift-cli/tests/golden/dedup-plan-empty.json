@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "cli_version": "0.2.0",
+  "command": "dedup plan",
+  "operation_id": "<operation_id>",
+  "ok": true,
+  "partial": false,
+  "errors": [],
+  "warnings": [],
+  "data": {
+    "schema_version": 2,
+    "policy_version": 1,
+    "algorithm_version": 1,
+    "kinds": [
+      "exact"
+    ],
+    "roots": [],
+    "thresholds": {
+      "resized_max_bits": 4,
+      "resized_max_mad": 0.5,
+      "aspect_tolerance": 0.01,
+      "similar_max_bits": 12,
+      "video_max_bits": 8,
+      "video_max_mad": 4.0,
+      "video_aspect_tolerance": 0.02,
+      "degenerate_bits": 6
+    },
+    "groups": [],
+    "files_in_groups": 0,
+    "copies": 0,
+    "bytes_reclaimable": 0,
+    "errors": [],
+    "digest": "01c4695098bc3b605d450b223a13d7bb2f68ace1c8b63d6fa00d2659f125711f"
+  }
+}

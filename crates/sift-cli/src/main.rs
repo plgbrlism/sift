@@ -7,9 +7,18 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 use sift_core::catalog::{Catalog, default_catalog_path};
+use sift_core::error::{ErrorCode, ErrorRecord, error_code};
 use sift_core::progress::{CancelToken, Progress, ProgressMode};
-use sift_core::scan::ScanError;
 use sift_core::service::{CoreConfig, Engine};
+
+const ENVELOPE_SCHEMA_VERSION: u32 = 1;
+const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
+const EXIT_OK: i32 = 0;
+const EXIT_ERROR: i32 = 1;
+const EXIT_USAGE: i32 = 2;
+const EXIT_PARTIAL: i32 = 3;
+const EXIT_CONFLICT: i32 = 4;
+const EXIT_CANCELLED: i32 = 130;
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 enum CliProgressMode {
@@ -86,6 +95,10 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
+    /// never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)
+    #[arg(long, global = true)]
+    no_input: bool,
+
     /// worker threads
     #[arg(long, global = true)]
     jobs: Option<usize>,
@@ -100,6 +113,42 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+impl Cli {
+    fn command_name(&self) -> &'static str {
+        match &self.command {
+            Command::Scan { .. } => "scan",
+            Command::Status => "status",
+            Command::Dedup { command } => match command {
+                DedupCommand::Plan { .. } => "dedup plan",
+                DedupCommand::Apply { .. } => "dedup apply",
+            },
+            Command::Review { command } => match command {
+                ReviewCommand::List { .. } => "review list",
+                ReviewCommand::Keep { .. } | ReviewCommand::Remove { .. } => "review update",
+            },
+            Command::Doctor { .. } => "doctor",
+            Command::Dates { .. } => "dates",
+            Command::Audit { .. } => "audit",
+            Command::Run { .. } => "run",
+            Command::Clean { .. } => "clean",
+            Command::Eval { .. } => "eval",
+            #[cfg(feature = "semantic")]
+            Command::Models { .. } => "models fetch",
+            #[cfg(feature = "semantic")]
+            Command::Taxonomy { .. } => "taxonomy init",
+            #[cfg(feature = "semantic")]
+            Command::Classify { .. } => "classify",
+            #[cfg(feature = "semantic")]
+            Command::Organize { .. } => "organize",
+            Command::Undo => "undo",
+            #[cfg(feature = "semantic")]
+            Command::Cluster { .. } => "cluster",
+            #[cfg(feature = "semantic")]
+            Command::Embed { .. } => "embed",
+        }
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -296,24 +345,72 @@ struct StatusData {
     progress: Option<serde_json::Value>,
 }
 
+static OP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn new_cli_op_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = OP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("op-{}-{}-{}", std::process::id(), nanos, seq)
+}
+
 #[derive(Serialize)]
 struct Envelope<T: Serialize> {
+    schema_version: u32,
+    cli_version: &'static str,
     command: String,
-    version: u32,
+    operation_id: String,
     ok: bool,
-    errors: Vec<ScanError>,
+    partial: bool,
+    errors: Vec<ErrorRecord>,
+    warnings: Vec<String>,
     data: T,
 }
 
 impl<T: Serialize> Envelope<T> {
-    fn new(command: &str, data: T, errors: Vec<ScanError>) -> Self {
+    fn new(command: &str, data: T, errors: Vec<ErrorRecord>) -> Self {
+        let partial = !errors.is_empty();
         Self {
+            schema_version: ENVELOPE_SCHEMA_VERSION,
+            cli_version: CLI_VERSION,
             command: command.into(),
-            version: 1,
+            operation_id: new_cli_op_id(),
             ok: errors.is_empty(),
+            partial,
             errors,
+            warnings: Vec::new(),
             data,
         }
+    }
+
+    fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.warnings = warnings;
+        self
+    }
+
+    fn fatal(command: &str, code: ErrorCode, error: String) -> Envelope<serde_json::Value> {
+        Envelope {
+            schema_version: ENVELOPE_SCHEMA_VERSION,
+            cli_version: CLI_VERSION,
+            command: command.into(),
+            operation_id: new_cli_op_id(),
+            ok: false,
+            partial: false,
+            errors: vec![ErrorRecord::new(code, "fatal", "", error)],
+            warnings: Vec::new(),
+            data: serde_json::Value::Null,
+        }
+    }
+}
+
+fn exit_code_for_error(code: ErrorCode) -> i32 {
+    match code {
+        ErrorCode::Cancelled => EXIT_CANCELLED,
+        ErrorCode::Conflict | ErrorCode::SourceChanged => EXIT_CONFLICT,
+        ErrorCode::InvalidInput => EXIT_USAGE,
+        _ => EXIT_ERROR,
     }
 }
 
@@ -341,7 +438,10 @@ fn review_apply(
     let mut changed = 0usize;
     for id in ids {
         let Some(group) = groups.iter_mut().find(|g| &g.id == id) else {
-            anyhow::bail!("unknown review group {id}");
+            return Err(sift_core::error::coded(
+                ErrorCode::InvalidInput,
+                format!("unknown review group {id}"),
+            ));
         };
         if remove {
             group.remove = group.copies.iter().map(|c| c.path.clone()).collect();
@@ -486,10 +586,15 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
     })
 }
 
-fn run(cli: Cli) -> Result<()> {
+fn run(cli: Cli) -> Result<i32> {
+    let _ = cli.no_input;
+    let mut exit_code = EXIT_OK;
     if let Some(jobs) = cli.jobs {
         if jobs == 0 {
-            anyhow::bail!("--jobs must be > 0");
+            return Err(sift_core::error::coded(
+                ErrorCode::InvalidInput,
+                "--jobs must be > 0",
+            ));
         }
         rayon::ThreadPoolBuilder::new()
             .num_threads(jobs)
@@ -514,7 +619,8 @@ fn run(cli: Cli) -> Result<()> {
         signal_cancel.cancel();
     });
     if matches!(cli.command, Command::Status) {
-        return run_status(cli.json, &data_dir, &catalog_path, &out);
+        run_status(cli.json, &data_dir, &catalog_path, &out)?;
+        return Ok(EXIT_OK);
     }
     let config = CoreConfig {
         data_dir: data_dir.clone(),
@@ -543,6 +649,9 @@ fn run(cli: Cli) -> Result<()> {
                 Progress::new_with_cancel("scan", &data_dir, progress_mode, cancel.clone());
             let outcome = engine.scan(&roots, &progress)?;
             progress.finish();
+            if !outcome.errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("scan", outcome.report, outcome.errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -594,6 +703,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.apply_dedup(plan.as_deref(), &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("dedup apply", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -708,6 +820,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.dates(granularity.into(), apply, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -736,7 +851,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Doctor { model } => {
             let report = engine.doctor(model.as_deref())?;
-            let env = Envelope::new("doctor", report, Vec::new());
+            let warnings = report.warnings.clone();
+            let env = Envelope::new("doctor", report, Vec::new()).with_warnings(warnings);
             emit(cli.json, &env, |r| {
                 println!("sift {} ({}/{})", r.version, r.os, r.arch);
                 println!("  output: {}", r.out);
@@ -834,6 +950,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.clean(plan.as_deref(), apply, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("clean", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -889,6 +1008,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.classify(taxonomy, model.as_deref(), &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("classify", report, errors);
             emit(cli.json, &env, |r| {
                 let accepted: usize = r
@@ -920,6 +1042,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.organize(taxonomy, model.as_deref(), apply, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("organize", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -948,6 +1073,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.undo(&progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -971,6 +1099,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.cluster(model.as_deref(), threshold, k, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("cluster", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -998,6 +1129,9 @@ fn run(cli: Cli) -> Result<()> {
             let report = engine.embed(model.as_deref(), limit, batch_size, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
+            if !errors.is_empty() {
+                exit_code = EXIT_PARTIAL;
+            }
             let env = Envelope::new("embed", report, errors);
             emit(cli.json, &env, |r| {
                 println!(
@@ -1017,13 +1151,108 @@ fn run(cli: Cli) -> Result<()> {
             })?;
         }
     }
-    Ok(())
+    Ok(exit_code)
 }
 
 fn main() {
-    let cli = Cli::parse();
-    if let Err(e) = run(cli) {
-        eprintln!("error: {e:#}");
-        std::process::exit(1);
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_json = raw_args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--json");
+    let cli = match Cli::try_parse_from(
+        std::iter::once("sift".to_string()).chain(raw_args.iter().cloned()),
+    ) {
+        Ok(cli) => cli,
+        Err(e) => {
+            let code = e.exit_code();
+            if raw_json && code != 0 {
+                let env = Envelope::<serde_json::Value>::fatal(
+                    "sift",
+                    ErrorCode::InvalidInput,
+                    e.render().to_string(),
+                );
+                if let Ok(text) = serde_json::to_string_pretty(&env) {
+                    println!("{text}");
+                }
+                eprintln!("error: {e}");
+                std::process::exit(EXIT_USAGE);
+            }
+            let _ = e.print();
+            std::process::exit(code);
+        }
+    };
+    let json = cli.json;
+    let command = cli.command_name();
+    match run(cli) {
+        Ok(code) => {
+            if code != EXIT_OK {
+                std::process::exit(code);
+            }
+        }
+        Err(e) => {
+            let code = error_code(&e);
+            if json {
+                let env = Envelope::<serde_json::Value>::fatal(command, code, format!("{e:#}"));
+                if let Ok(text) = serde_json::to_string_pretty(&env) {
+                    println!("{text}");
+                }
+            }
+            eprintln!("error: {e:#}");
+            std::process::exit(exit_code_for_error(code));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_code_mapping_is_stable() {
+        assert_eq!(exit_code_for_error(ErrorCode::Cancelled), 130);
+        assert_eq!(exit_code_for_error(ErrorCode::Conflict), 4);
+        assert_eq!(exit_code_for_error(ErrorCode::SourceChanged), 4);
+        assert_eq!(exit_code_for_error(ErrorCode::InvalidInput), 2);
+        assert_eq!(exit_code_for_error(ErrorCode::Internal), 1);
+        assert_eq!(exit_code_for_error(ErrorCode::DiskFull), 1);
+        assert_eq!(exit_code_for_error(ErrorCode::SourceMissing), 1);
+        assert_eq!(exit_code_for_error(ErrorCode::CatalogBusy), 1);
+    }
+
+    #[test]
+    fn envelope_fields_are_stable_and_partial_tracks_errors() {
+        let env = Envelope::new("scan", serde_json::json!({"ok": true}), Vec::new());
+        let v = serde_json::to_value(&env).unwrap();
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        for key in [
+            "schema_version",
+            "cli_version",
+            "command",
+            "operation_id",
+            "ok",
+            "partial",
+            "errors",
+            "warnings",
+            "data",
+        ] {
+            assert!(
+                keys.contains(&key),
+                "missing envelope field {key}: {keys:?}"
+            );
+        }
+        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["partial"], false);
+        assert!(!v["operation_id"].as_str().unwrap().is_empty());
+
+        let err = ErrorRecord::new(ErrorCode::SourceChanged, "hash", "/a.jpg", "changed");
+        let env = Envelope::new("dedup apply", serde_json::json!({}), vec![err]);
+        let v = serde_json::to_value(&env).unwrap();
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["partial"], true);
+        assert_eq!(v["errors"][0]["code"], "source_changed");
+        assert_eq!(v["errors"][0]["retryable"], false);
+        assert!(v["errors"][0]["hint"].as_str().unwrap().contains("rescan"));
     }
 }

@@ -104,6 +104,11 @@ must never authorize mutation.
 - Typed errors with `code`, `path`, `stage`, `error`, `retryable`, and `hint`
   originate at failure sites; IO maps by `ErrorKind`, no English substring
   classification. CLI emits report errors directly.
+- JSON envelope v1 with `schema_version`, `cli_version`, `command`,
+  `operation_id`, `ok`, `partial`, `errors`, `warnings`, and `data`; per-command
+  schemas in `docs/schemas/v1/`; fatal JSON errors; golden fixtures; documented
+  exit codes 0/1/2/3/4/130; stdout-purity tests; `--no-input` never authorizes
+  mutation.
 
 ### Product-readiness gaps
 
@@ -125,8 +130,11 @@ must never authorize mutation.
 - **Error stability (resolved 2026-12-26):** `ErrorCode::classify()` is removed.
   Codes originate as typed errors at operation sites, IO uses `ErrorKind` mapping,
   anyhow chains carry typed codes, and report errors expose `retryable`/`hint`.
-- **Machine contract:** JSON envelope has a version but no per-command JSON
-  Schemas, compatibility policy, or complete golden tests.
+- **Machine contract (partially resolved 2026-12-26):** envelope v1 fields,
+  per-command schemas, fatal JSON errors, exit mapping (0/1/2/3/4/130),
+  compatibility rules, golden fixtures, stdout-purity tests, and `--no-input`
+  are in place. Remaining: quiet mode and broader per-command data golden
+  coverage.
 - **Plan freshness (resolved 2026-12-26):** plans are schema v2 with policy v1,
   algorithm v1, roots, thresholds, per-file hashes, and a BLAKE3 digest. Apply
   and clean validate versions, digest, roots, catalog identity, and policy;
@@ -143,7 +151,7 @@ must never authorize mutation.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (103 tests: 91 core + 12 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (113 tests: 91 core + 22 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -405,10 +413,11 @@ Publish schemas, exit codes, stdout rules and compatibility; fail-closed
 noninteractive behavior. Typed errors with retryability/remediation, exact-only
 automatic staging, per-copy approval for every non-exact kind, and plan
 digest/staleness are enforced in core.
-**Gate (partially met):** stale/edited plans refused, review decisions
-digest-bound, typed error codes and hints tested; heuristic matches cannot
-stage/trash without approval; apply explicit. JSON schemas, compatibility, and
-exit/stdout golden tests remain open.
+**Gate (met 2026-12-26 for contract scope):** per-command schemas, golden
+fixtures, stdout-purity tests, exit-code tests, compatibility policy, and
+fail-closed `--no-input` in place; stale/edited plans refused; review decisions
+digest-bound; heuristic matches cannot stage/trash without approval; apply
+explicit. Quiet mode/deprecation timeline remain follow-ups.
 
 ### C — Accuracy evidence
 
@@ -453,7 +462,9 @@ whether it means recall, review precision or automatic-action precision.
 2. Preserve exact-only default, per-copy approval for all non-exact kinds, and
    plan digest/version freshness (enforced in core 2026-12-26; plan schema v2,
    review decisions schema v3).
-3. Specify JSON schemas, exit mapping, stdout purity and noninteractive behavior.
+3. JSON schemas, exit mapping, stdout purity, noninteractive behavior (done
+   2026-12-26; envelope v1, docs/schemas/v1, exit 0/1/2/3/4/130, golden and
+   stdout-purity tests, `--no-input`).
 4. Typed operation errors with retryability/remediation metadata (done
    2026-12-26; no message-substring classification).
 5. Version evaluation data and add private-data-safe real-media/hard-negative

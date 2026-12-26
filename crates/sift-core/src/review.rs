@@ -1,10 +1,11 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use crate::dedup::{FileRef, Group, Plan};
+use crate::error::{ErrorCode, coded};
 use crate::fsutil;
 
 pub fn group_id(group: &Group) -> String {
@@ -70,39 +71,54 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
     let decisions: DecisionsFile = serde_json::from_str(&text)
         .with_context(|| format!("parse decisions {}", path.display()))?;
     if decisions.version != DECISIONS_VERSION {
-        bail!(
-            "unsupported decisions version {} in {}; expected {}; regenerate review decisions",
-            decisions.version,
-            path.display(),
-            DECISIONS_VERSION
-        );
+        return Err(coded(
+            ErrorCode::SourceChanged,
+            format!(
+                "unsupported decisions version {} in {}; expected {}; regenerate review decisions",
+                decisions.version,
+                path.display(),
+                DECISIONS_VERSION
+            ),
+        ));
     }
     plan.validate_static()?;
     if decisions.plan_digest.is_empty() || decisions.plan_digest != plan.digest {
-        bail!(
-            "decisions in {} do not match the current dedup plan digest; regenerate review decisions",
-            path.display()
-        );
+        return Err(coded(
+            ErrorCode::SourceChanged,
+            format!(
+                "decisions in {} do not match the current dedup plan digest; regenerate review decisions",
+                path.display()
+            ),
+        ));
     }
     let by_id: HashMap<String, &Group> = plan.groups.iter().map(|g| (group_id(g), g)).collect();
     let mut approved = HashSet::new();
     for d in &decisions.groups {
         let Some(current) = by_id.get(&d.id) else {
-            bail!(
-                "decision group {} is not in the current dedup plan; regenerate review decisions",
-                d.id
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "decision group {} is not in the current dedup plan; regenerate review decisions",
+                    d.id
+                ),
+            ));
         };
         let current_copies: Vec<String> = current.copies.iter().map(|c| c.path.clone()).collect();
         if current.kind != d.kind || current.keeper.path != d.keeper || current_copies != d.copies {
-            bail!(
-                "decision group {} does not match the current dedup plan; regenerate review decisions",
-                d.id
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "decision group {} does not match the current dedup plan; regenerate review decisions",
+                    d.id
+                ),
+            ));
         }
         for copy in &d.remove {
             if copy == &d.keeper || !current_copies.contains(copy) {
-                bail!("decision group {} has invalid remove path", d.id);
+                return Err(coded(
+                    ErrorCode::InvalidInput,
+                    format!("decision group {} has invalid remove path", d.id),
+                ));
             }
             approved.insert(copy.clone());
         }
@@ -111,10 +127,15 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
             "approve" => {
                 approved.extend(current_copies.iter().cloned());
             }
-            other => bail!(
-                "unknown decision {other:?} for group {} (expected approve or reject)",
-                d.id
-            ),
+            other => {
+                return Err(coded(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "unknown decision {other:?} for group {} (expected approve or reject)",
+                        d.id
+                    ),
+                ));
+            }
         }
     }
     Ok(Decisions {

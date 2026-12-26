@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-26 — JSON envelope v1, exit contract, schemas, and golden tests
+
+- Envelope v1 fields: `schema_version`, `cli_version`, `command`, `operation_id`, `ok`, `partial`, `errors`, `warnings`, `data`.
+- Fatal JSON errors emit one envelope on stdout with `ok:false`, `partial:false`, `data:null`, and one `fatal` error; usage/parse errors exit 2 and emit JSON when `--json` was requested.
+- Exit codes: 0 success, 1 fatal operation error, 2 usage/invalid input, 3 per-item report errors (`partial:true`), 4 conflict/stale refusal (`conflict`/`source_changed`), 130 cancelled. Report commands set exit 3 when `report.errors` is non-empty.
+- Added `--no-input` global flag; never prompts and never authorizes mutation.
+- Added per-command JSON Schemas under `docs/schemas/v1/` (19 commands + shared envelope) and golden fixtures under `crates/sift-cli/tests/golden/`.
+- Added `crates/sift-cli/tests/contract.rs`: schema validation, golden output comparisons, single-JSON stdout purity with `--progress always`, fatal/partial/usage exit tests, `--no-input` dry-run test, representative schemas.
+- Docs updated (`README`, `07`, `roadmap`); 113 default tests (91 core + 22 CLI), semantic feature tests, MSRV tests pass.
+
 ## 2026-12-26 — Typed error codes and remediation metadata
 
 - Removed `ErrorCode::classify()` and `service::classify_error`; no public code is derived from message text.

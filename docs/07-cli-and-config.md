@@ -4,14 +4,16 @@
 
 ```text
 sift [--out DIR] [--data-dir DIR] [--cache-dir DIR] [--catalog FILE]
-     [--json] [--jobs N] [--model-dir DIR] [--progress auto|always|never] <command> ...
+     [--json] [--no-input] [--jobs N] [--model-dir DIR]
+     [--progress auto|always|never] <command> ...
 ```
 
 - `--out`: media output root. Default platform Pictures `Sift`. Env `SIFT_OUT`.
 - `--data-dir`: catalog, manifests, journal, doctor state. Default platform data dir `sift`. Env `SIFT_DATA_DIR`.
 - `--cache-dir`: frames, indexes, models. Default platform cache dir `sift`. Env `SIFT_CACHE_DIR`.
 - `--catalog`: catalog SQLite path. Default `<data-dir>/catalog.sqlite`.
-- `--json`: machine-readable JSON on stdout; logs/progress on stderr.
+- `--json`: exactly one JSON envelope document on stdout per invocation; human prose and progress stay off stdout.
+- `--no-input`: never prompt or read stdin. This never authorizes mutation; mutating operations still require explicit `--apply` or an explicit mutating subcommand.
 - `--jobs`: worker threads. Default logical CPUs.
 - `--model-dir`: local model directory. Default `<cache-dir>/models`. Env `SIFT_MODEL_DIR`.
 - `--progress`: progress on stderr. `auto` default; `never` disables progress/file.
@@ -77,15 +79,21 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - Startup reconcile settles crash-left intents and repairs `journal.jsonl`.
 - `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v3) with `plan_digest`. Stale decisions, changed plan digests, changed kinds/keepers/copies, and old decision schema versions fail validation; rerun `sift review` after replanning.
 - `dedup apply` and `clean` validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans.
-- Every command exits non-zero on fatal errors; JSON reports partial errors.
+- JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.
+- Noninteractive runs never prompt; `--no-input` is accepted and cannot bypass `--apply`/subcommand authorization.
 
 ## JSON envelope
 
+Schema version 1 (`docs/schemas/v1/<command>.schema.json`):
+
 ```json
 {
-  "command": "dedup plan",
-  "version": 1,
+  "schema_version": 1,
+  "cli_version": "0.2.0",
+  "command": "dedup apply",
+  "operation_id": "op-1234-...",
   "ok": true,
+  "partial": false,
   "errors": [{
     "code": "conflict",
     "path": "...",
@@ -94,9 +102,26 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
     "retryable": false,
     "hint": "resolve the destination conflict before retrying"
   }],
+  "warnings": [],
   "data": {}
 }
 ```
+
+- Required fields: `schema_version`, `cli_version`, `command`, `operation_id`, `ok`, `partial`, `errors`, `warnings`, `data`. `data` is `null` on fatal JSON errors.
+- `ok` is true when `errors` is empty. `partial` is true when a command completed with per-item errors; inspect report counters in `data` for committed/placed/moved/skipped/failed states. Fatal errors have `partial: false` and one `fatal` error.
+- Per-command schemas live in `docs/schemas/v1/`; `envelope.schema.json` documents the shared envelope. Golden fixtures live in `crates/sift-cli/tests/golden/`.
+- Compatibility: additions to `data`, `warnings`, or other object fields are allowed within `schema_version: 1`; breaking envelope/error-field changes require a new schema version. Error codes are stable identifiers; message text may change without changing code.
+
+### Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | success |
+| 1 | fatal operation error (`internal`, `io`, `not_found`, `source_missing`, `disk_full`, `permission`, `catalog_busy`) |
+| 2 | usage or invalid input (including clap argument errors) |
+| 3 | command completed with per-item errors (`ok: false`, `partial: true`) |
+| 4 | conflict or stale/edited plan/decision refusal (`conflict`, `source_changed`) |
+| 130 | cancelled |
 
 Stable error codes: `invalid_input`, `not_found`, `conflict`, `source_changed`, `source_missing`, `disk_full`, `permission`, `catalog_busy`, `cancelled`, `io`, `internal`.
 

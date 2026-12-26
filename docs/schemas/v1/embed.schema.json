@@ -1,0 +1,116 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "cli_version",
+    "command",
+    "operation_id",
+    "ok",
+    "partial",
+    "errors",
+    "warnings",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "cli_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "const": "embed"
+    },
+    "operation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "partial": {
+      "type": "boolean"
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "path",
+          "stage",
+          "error",
+          "retryable",
+          "hint"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_input",
+              "not_found",
+              "conflict",
+              "source_changed",
+              "source_missing",
+              "disk_full",
+              "permission",
+              "catalog_busy",
+              "cancelled",
+              "io",
+              "internal"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "hint": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "data": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "model",
+        "total_media",
+        "already_embedded",
+        "pending",
+        "attempted",
+        "embedded",
+        "images_embedded",
+        "videos_embedded",
+        "frames_embedded",
+        "failed",
+        "skipped_missing",
+        "batches",
+        "elapsed_ms",
+        "errors"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sift JSON envelope v1 \u2014 embed"
+}

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog::{Catalog, VideoFrameSig};
-use crate::error::{ErrorRecord, error_code};
+use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::progress::Progress;
 use crate::signature::{Signature, compute};
 use std::path::Path;
@@ -180,59 +180,77 @@ impl Plan {
     pub fn validate_static(&self) -> Result<()> {
         const KNOWN: [&str; 5] = ["exact", "creation", "resized", "similar", "video"];
         if self.schema_version != PLAN_SCHEMA_VERSION {
-            anyhow::bail!(
-                "unsupported dedup plan schema version {} (expected {}); rerun `sift dedup plan`",
-                self.schema_version,
-                PLAN_SCHEMA_VERSION
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "unsupported dedup plan schema version {} (expected {}); rerun `sift dedup plan`",
+                    self.schema_version, PLAN_SCHEMA_VERSION
+                ),
+            ));
         }
         if self.policy_version != POLICY_VERSION {
-            anyhow::bail!(
-                "dedup plan policy version {} differs from current {}; rerun `sift dedup plan`",
-                self.policy_version,
-                POLICY_VERSION
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "dedup plan policy version {} differs from current {}; rerun `sift dedup plan`",
+                    self.policy_version, POLICY_VERSION
+                ),
+            ));
         }
         if self.algorithm_version != ALGORITHM_VERSION {
-            anyhow::bail!(
-                "dedup plan algorithm version {} differs from current {}; rerun `sift dedup plan`",
-                self.algorithm_version,
-                ALGORITHM_VERSION
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                format!(
+                    "dedup plan algorithm version {} differs from current {}; rerun `sift dedup plan`",
+                    self.algorithm_version, ALGORITHM_VERSION
+                ),
+            ));
         }
         if self.thresholds != MatchThresholds::default() {
-            anyhow::bail!(
-                "dedup plan thresholds differ from the current matcher; rerun `sift dedup plan`"
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                "dedup plan thresholds differ from the current matcher; rerun `sift dedup plan`",
+            ));
         }
         if self.digest.is_empty() || self.compute_digest() != self.digest {
-            anyhow::bail!(
-                "dedup plan digest mismatch; plan is stale or was edited; rerun `sift dedup plan`"
-            );
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                "dedup plan digest mismatch; plan is stale or was edited; rerun `sift dedup plan`",
+            ));
         }
         if self.kinds.is_empty() || self.kinds.iter().any(|k| !KNOWN.contains(&k.as_str())) {
-            anyhow::bail!("dedup plan has invalid kinds; rerun `sift dedup plan`");
+            return Err(coded(
+                ErrorCode::SourceChanged,
+                "dedup plan has invalid kinds; rerun `sift dedup plan`",
+            ));
         }
         for g in &self.groups {
             if !KNOWN.contains(&g.kind.as_str()) || !self.kinds.contains(&g.kind) {
-                anyhow::bail!(
-                    "dedup plan group for {} has invalid kind {:?}; rerun `sift dedup plan`",
-                    g.keeper.path,
-                    g.kind
-                );
+                return Err(coded(
+                    ErrorCode::SourceChanged,
+                    format!(
+                        "dedup plan group for {} has invalid kind {:?}; rerun `sift dedup plan`",
+                        g.keeper.path, g.kind
+                    ),
+                ));
             }
             if g.review_only != !can_auto_act(&g.kind) {
-                anyhow::bail!(
-                    "dedup plan group for {} has review_only inconsistent with kind {}; rerun `sift dedup plan`",
-                    g.keeper.path,
-                    g.kind
-                );
+                return Err(coded(
+                    ErrorCode::SourceChanged,
+                    format!(
+                        "dedup plan group for {} has review_only inconsistent with kind {}; rerun `sift dedup plan`",
+                        g.keeper.path, g.kind
+                    ),
+                ));
             }
             if g.keeper.hash.is_empty() || g.copies.iter().any(|c| c.hash.is_empty()) {
-                anyhow::bail!(
-                    "dedup plan group for {} is missing content hashes; rerun `sift dedup plan`",
-                    g.keeper.path
-                );
+                return Err(coded(
+                    ErrorCode::SourceChanged,
+                    format!(
+                        "dedup plan group for {} is missing content hashes; rerun `sift dedup plan`",
+                        g.keeper.path
+                    ),
+                ));
             }
         }
         Ok(())
@@ -245,7 +263,10 @@ pub fn validate_plan(plan: &Plan, cat: &Catalog) -> Result<()> {
     let mut roots: Vec<String> = cat.roots()?.into_iter().map(|(_, p)| p).collect();
     roots.sort();
     if plan.roots != roots {
-        anyhow::bail!("dedup plan scan roots differ from the catalog; rerun `sift dedup plan`");
+        return Err(coded(
+            ErrorCode::SourceChanged,
+            "dedup plan scan roots differ from the catalog; rerun `sift dedup plan`",
+        ));
     }
     let rows: HashMap<String, (String, i64, i64)> = cat
         .dedup_rows()?
@@ -260,10 +281,13 @@ pub fn validate_plan(plan: &Plan, cat: &Catalog) -> Result<()> {
                 continue;
             };
             if hash != &f.hash || *size != f.size || *mtime != f.mtime_ns {
-                anyhow::bail!(
-                    "dedup plan is stale for {}; rescan and rerun `sift dedup plan`",
-                    f.path
-                );
+                return Err(coded(
+                    ErrorCode::SourceChanged,
+                    format!(
+                        "dedup plan is stale for {}; rescan and rerun `sift dedup plan`",
+                        f.path
+                    ),
+                ));
             }
         }
     }

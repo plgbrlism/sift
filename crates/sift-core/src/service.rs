@@ -1,7 +1,7 @@
 //! Stable service layer for desktop, GUI, and future FFI consumers.
 //! Owns the data-dir lock and SQLite catalog for one engine session.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use crate::catalog::{Catalog, HistoryEntry, Stats};
 use crate::clean::{self, CleanOptions, CleanReport};
 use crate::dedup::{self, Plan};
 use crate::doctor::{self, DoctorReport};
+use crate::error::{ErrorCode, coded};
 use crate::eval::{self, EvalReport};
 use crate::fsutil;
 use crate::lock::DataDirLock;
@@ -200,7 +201,10 @@ impl Engine {
             roots
         };
         if roots.is_empty() {
-            bail!("scan needs at least one scan root");
+            return Err(coded(
+                ErrorCode::InvalidInput,
+                "scan needs at least one scan root",
+            ));
         }
         fsutil::ensure_out_not_covering_roots(&self.config.out_dir, roots)?;
         let (report, errors) = scan::scan_with_out(
@@ -348,7 +352,10 @@ impl Engine {
             roots.to_vec()
         };
         if roots.is_empty() {
-            bail!("run needs at least one scan root");
+            return Err(coded(
+                ErrorCode::InvalidInput,
+                "run needs at least one scan root",
+            ));
         }
         fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
         run::run(
@@ -588,7 +595,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::{ErrorCode, error_code};
+    use crate::error::error_code;
     use crate::progress::{CancelToken, Progress, ProgressEvent};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};

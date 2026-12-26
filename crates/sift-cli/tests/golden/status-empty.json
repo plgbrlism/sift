@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "cli_version": "0.2.0",
+  "command": "status",
+  "operation_id": "<operation_id>",
+  "ok": true,
+  "partial": false,
+  "errors": [],
+  "warnings": [],
+  "data": {
+    "files": 0,
+    "images": 0,
+    "videos": 0,
+    "unique_hashes": 0,
+    "media_hashes": 0,
+    "roots": 0,
+    "models": [],
+    "classifications": [],
+    "progress": null
+  }
+}
