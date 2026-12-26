@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-26 — Plan identity, digest freshness, and review binding
+
+- Dedup plan schema v2: `schema_version=2`, `policy_version=1`, `algorithm_version=1`, sorted `roots`, `thresholds`, per-file content `hash` (`FileRef`), and BLAKE3 `digest`.
+- `Plan::seal` stamps metadata, recomputes deterministic counts, and hashes all plan fields excluding digest.
+- `dedup apply` and `clean` validate plan schema/policy/algorithm/thresholds, digest, roots, group policy consistency, and catalog file hashes/size/mtime before mutation; edited, wrong-root, mismatched, or stale plans fail closed.
+- Review decisions schema v3: `plan_digest` required, old v1/v2 rejected, decision validation checks group kind/keeper/copies against current plan and digest.
+- `sift review` writes decisions bound to the chosen plan's digest; replanning invalidates prior decisions.
+- Tests: plan metadata/digest mismatches, edited plan, stale catalog, changed roots, decisions digest mismatch/old schema, and apply/clean refusal.
+
 ## 2026-12-26 — Exact-only action policy and Windows CI fixes
 
 - `dedup plan` marks every non-exact kind (`creation`, `resized`, `similar`, `video`) `review_only=true`; only `exact` groups are auto-actionable.

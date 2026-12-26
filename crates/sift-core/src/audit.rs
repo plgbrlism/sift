@@ -463,11 +463,13 @@ mod tests {
                     path: "/p/a.jpg".into(),
                     size: 3,
                     mtime_ns: 0,
+                    hash: "h1".into(),
                 },
                 copies: vec![FileRef {
                     path: "/p/b.jpg".into(),
                     size: 3,
                     mtime_ns: 0,
+                    hash: "h1".into(),
                 }],
                 review_only: false,
             }],

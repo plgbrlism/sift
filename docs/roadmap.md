@@ -98,6 +98,9 @@ must never authorize mutation.
 - Exact-only automatic staging/trash: `dedup plan` marks all non-exact kinds
   (`creation`, `resized`, `similar`, `video`) review-only; apply/clean enforce
   per-copy approval by kind in core.
+- Plan identity/freshness: schema/policy/algorithm versions, roots, thresholds,
+  per-file hashes, and BLAKE3 digest; apply/clean refuse edited/stale/wrong-root
+  plans; review decisions are schema v3 bound to the plan digest.
 
 ### Product-readiness gaps
 
@@ -120,9 +123,11 @@ must never authorize mutation.
   substrings; codes must originate as typed errors at the operation site.
 - **Machine contract:** JSON envelope has a version but no per-command JSON
   Schemas, compatibility policy, or complete golden tests.
-- **Plan freshness:** apply rechecks hashes, but define a plan digest bound to
-  inputs, roots, config, schema, and algorithm/policy version; stale/edited plans
-  must fail closed.
+- **Plan freshness (resolved 2026-12-26):** plans are schema v2 with policy v1,
+  algorithm v1, roots, thresholds, per-file hashes, and a BLAKE3 digest. Apply
+  and clean validate versions, digest, roots, catalog identity, and policy;
+  review decisions are schema v3 bound to the plan digest. Edited, mismatched,
+  or stale plans fail closed and require replanning/review.
 - **Scan memory:** scan collects entries before catalog work; profile at 1M
   before claiming bounded memory; stream/chunk only if measurements justify it.
 - **Release parity:** macOS arm64 is not in CI (CI uses macOS x86_64 runner);
@@ -134,7 +139,7 @@ must never authorize mutation.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (98 tests: 86 core + 12 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (101 tests: 89 core + 12 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -393,10 +398,11 @@ Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the
 ### B — Agent contract and safe policy
 
 Publish schemas, exit codes, stdout rules and compatibility; typed errors,
-plan digest/staleness, fail-closed noninteractive behavior. Exact-only automatic
-staging and per-copy approval for every non-exact kind are enforced in core.
+fail-closed noninteractive behavior. Exact-only automatic staging, per-copy
+approval for every non-exact kind, and plan digest/staleness are enforced in core.
 **Gate (partially met):** golden/schema, stdout and exit tests pass; stale/edited
-plan refused; heuristic matches cannot stage/trash without approval; apply explicit.
+plans refused and review decisions digest-bound; heuristic matches cannot
+stage/trash without approval; apply explicit.
 
 ### C — Accuracy evidence
 
@@ -438,10 +444,9 @@ whether it means recall, review precision or automatic-action precision.
 ## 14. Immediate Work Order
 
 1. Audit remaining docs/history after the CLI-only workspace and README change.
-2. Preserve exact-only default and per-copy approval for all non-exact kinds
-   (`creation`, `resized`, `similar`, `video`) before `dedup apply` or `clean`
-   (enforced in core 2026-12-26); still encode policy/version in plans and test
-   mismatches.
+2. Preserve exact-only default, per-copy approval for all non-exact kinds, and
+   plan digest/version freshness (enforced in core 2026-12-26; plan schema v2,
+   review decisions schema v3).
 3. Specify JSON schemas, exit mapping, stdout purity and noninteractive behavior.
 4. Replace message-substring error classification with typed operation errors.
 5. Version evaluation data and add private-data-safe real-media/hard-negative

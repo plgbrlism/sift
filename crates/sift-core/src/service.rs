@@ -386,13 +386,22 @@ impl Engine {
         crate::review::load_review_groups(&plan, &decisions)
     }
 
-    pub fn save_review_decisions(&self, groups: &[crate::review::DecisionGroup]) -> Result<()> {
+    pub fn save_review_decisions(
+        &self,
+        plan: Option<&Path>,
+        groups: &[crate::review::DecisionGroup],
+    ) -> Result<()> {
+        let plan_path = self.config.plan_path(plan);
+        let text = fs::read_to_string(&plan_path)
+            .with_context(|| format!("read plan {}", plan_path.display()))?;
+        let plan: Plan = serde_json::from_str(&text)
+            .with_context(|| format!("parse plan {}", plan_path.display()))?;
         let decisions = self
             .config
             .data_dir
             .join("manifests")
             .join("review.decisions.json");
-        crate::review::save_review_decisions(&decisions, groups)
+        crate::review::save_review_decisions(&decisions, groups, &plan)
     }
 
     pub fn undo_operation(&mut self, op_id: &str, progress: &Progress) -> Result<UndoReport> {

@@ -48,11 +48,11 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 
 ## Review decisions
 
-- `dedup.plan.json` groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
-- `review list` prints groups with stable ids. `review keep|remove` writes schema v2 per-copy `remove` decisions.
-- `apply` and `clean` enforce exact-only automatic action in core: non-exact copies require their path in the approved decisions; stale/hand-edited `review_only=false` cannot bypass.
-- `clean` honors v2 decisions as an allowlist for every group; legacy v1 approvals apply to review-only groups plus exact auto action; absent decisions allow exact only.
-- Stale decisions (including changed kind, keeper, or copies) fail validation against the current plan.
+- `dedup.plan.json` carries schema v2, policy v1, algorithm v1, sorted scan roots, match thresholds, per-file content hashes, and a BLAKE3 `digest`. Groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
+- `apply` and `clean` validate plan versions, thresholds, digest, roots, catalog file hashes/size/mtime, and policy consistency before mutation; edited or stale plans fail closed.
+- `review list` prints groups with stable ids. `review keep|remove` writes schema v3 per-copy `remove` decisions with `plan_digest`; old versions, digest mismatches, stale groups, or changed kind/keeper/copies fail validation.
+- `apply` and `clean` enforce exact-only automatic action in core: non-exact copies require their path in approved decisions.
+- `clean` honors v3 decisions as an allowlist for every group; absent decisions allow exact only.
 
 ## Service layer
 

@@ -18,11 +18,45 @@ pub const video_max_mad: f32 = 4.0;
 pub const video_aspect_tolerance: f32 = 0.02;
 const degenerate_bits: u32 = 6;
 
+pub const PLAN_SCHEMA_VERSION: u32 = 2;
+pub const POLICY_VERSION: u32 = 1;
+pub const ALGORITHM_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatchThresholds {
+    pub resized_max_bits: u32,
+    pub resized_max_mad: f32,
+    pub aspect_tolerance: f32,
+    pub similar_max_bits: u32,
+    pub video_max_bits: u32,
+    pub video_max_mad: f32,
+    pub video_aspect_tolerance: f32,
+    pub degenerate_bits: u32,
+}
+
+impl Default for MatchThresholds {
+    fn default() -> Self {
+        Self {
+            resized_max_bits,
+            resized_max_mad,
+            aspect_tolerance,
+            similar_max_bits,
+            video_max_bits,
+            video_max_mad,
+            video_aspect_tolerance,
+            degenerate_bits,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRef {
     pub path: String,
     pub size: i64,
     pub mtime_ns: i64,
+    #[serde(default)]
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,22 +69,209 @@ pub struct Group {
     pub review_only: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanError {
     pub path: String,
     pub stage: String,
     pub error: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
+    pub schema_version: u32,
+    pub policy_version: u32,
+    pub algorithm_version: u32,
     pub kinds: Vec<String>,
+    pub roots: Vec<String>,
+    pub thresholds: MatchThresholds,
     pub groups: Vec<Group>,
     pub files_in_groups: usize,
     pub copies: usize,
     pub bytes_reclaimable: i64,
     pub errors: Vec<PlanError>,
+    pub digest: String,
+}
+
+impl Plan {
+    /// Stamp current schema/policy/algorithm/threshold metadata and compute the digest.
+    pub fn seal(&mut self, roots: Vec<String>) {
+        self.schema_version = PLAN_SCHEMA_VERSION;
+        self.policy_version = POLICY_VERSION;
+        self.algorithm_version = ALGORITHM_VERSION;
+        self.thresholds = MatchThresholds::default();
+        self.roots = roots;
+        self.roots.sort();
+        for group in &mut self.groups {
+            group.review_only = !can_auto_act(&group.kind);
+        }
+        self.files_in_groups = self.groups.iter().map(|g| 1 + g.copies.len()).sum();
+        self.copies = self
+            .groups
+            .iter()
+            .filter(|g| !g.review_only)
+            .map(|g| g.copies.len())
+            .sum();
+        self.bytes_reclaimable = self
+            .groups
+            .iter()
+            .filter(|g| !g.review_only)
+            .flat_map(|g| g.copies.iter())
+            .map(|c| c.size)
+            .sum();
+        self.digest = self.compute_digest();
+    }
+
+    pub fn compute_digest(&self) -> String {
+        fn bytes(h: &mut blake3::Hasher, b: &[u8]) {
+            h.update(&(b.len() as u64).to_le_bytes());
+            h.update(b);
+        }
+        fn text(h: &mut blake3::Hasher, s: &str) {
+            bytes(h, s.as_bytes());
+        }
+        fn file_ref(h: &mut blake3::Hasher, f: &FileRef) {
+            text(h, &f.path);
+            h.update(&f.size.to_le_bytes());
+            h.update(&f.mtime_ns.to_le_bytes());
+            text(h, &f.hash);
+        }
+        let mut h = blake3::Hasher::new();
+        h.update(b"sift-dedup-plan-digest-v1\0");
+        h.update(&self.schema_version.to_le_bytes());
+        h.update(&self.policy_version.to_le_bytes());
+        h.update(&self.algorithm_version.to_le_bytes());
+        let t = &self.thresholds;
+        h.update(&t.resized_max_bits.to_le_bytes());
+        h.update(&t.resized_max_mad.to_bits().to_le_bytes());
+        h.update(&t.aspect_tolerance.to_bits().to_le_bytes());
+        h.update(&t.similar_max_bits.to_le_bytes());
+        h.update(&t.video_max_bits.to_le_bytes());
+        h.update(&t.video_max_mad.to_bits().to_le_bytes());
+        h.update(&t.video_aspect_tolerance.to_bits().to_le_bytes());
+        h.update(&t.degenerate_bits.to_le_bytes());
+        h.update(&(self.kinds.len() as u64).to_le_bytes());
+        for k in &self.kinds {
+            text(&mut h, k);
+        }
+        h.update(&(self.roots.len() as u64).to_le_bytes());
+        for r in &self.roots {
+            text(&mut h, r);
+        }
+        h.update(&(self.groups.len() as u64).to_le_bytes());
+        for g in &self.groups {
+            text(&mut h, &g.kind);
+            text(&mut h, &g.hash);
+            h.update(&[u8::from(g.review_only)]);
+            file_ref(&mut h, &g.keeper);
+            h.update(&(g.copies.len() as u64).to_le_bytes());
+            for c in &g.copies {
+                file_ref(&mut h, c);
+            }
+        }
+        h.update(&(self.files_in_groups as u64).to_le_bytes());
+        h.update(&(self.copies as u64).to_le_bytes());
+        h.update(&self.bytes_reclaimable.to_le_bytes());
+        h.update(&(self.errors.len() as u64).to_le_bytes());
+        for e in &self.errors {
+            text(&mut h, &e.path);
+            text(&mut h, &e.stage);
+            text(&mut h, &e.error);
+        }
+        h.finalize().to_hex().to_string()
+    }
+
+    pub fn validate_static(&self) -> Result<()> {
+        const KNOWN: [&str; 5] = ["exact", "creation", "resized", "similar", "video"];
+        if self.schema_version != PLAN_SCHEMA_VERSION {
+            anyhow::bail!(
+                "unsupported dedup plan schema version {} (expected {}); rerun `sift dedup plan`",
+                self.schema_version,
+                PLAN_SCHEMA_VERSION
+            );
+        }
+        if self.policy_version != POLICY_VERSION {
+            anyhow::bail!(
+                "dedup plan policy version {} differs from current {}; rerun `sift dedup plan`",
+                self.policy_version,
+                POLICY_VERSION
+            );
+        }
+        if self.algorithm_version != ALGORITHM_VERSION {
+            anyhow::bail!(
+                "dedup plan algorithm version {} differs from current {}; rerun `sift dedup plan`",
+                self.algorithm_version,
+                ALGORITHM_VERSION
+            );
+        }
+        if self.thresholds != MatchThresholds::default() {
+            anyhow::bail!(
+                "dedup plan thresholds differ from the current matcher; rerun `sift dedup plan`"
+            );
+        }
+        if self.digest.is_empty() || self.compute_digest() != self.digest {
+            anyhow::bail!(
+                "dedup plan digest mismatch; plan is stale or was edited; rerun `sift dedup plan`"
+            );
+        }
+        if self.kinds.is_empty() || self.kinds.iter().any(|k| !KNOWN.contains(&k.as_str())) {
+            anyhow::bail!("dedup plan has invalid kinds; rerun `sift dedup plan`");
+        }
+        for g in &self.groups {
+            if !KNOWN.contains(&g.kind.as_str()) || !self.kinds.contains(&g.kind) {
+                anyhow::bail!(
+                    "dedup plan group for {} has invalid kind {:?}; rerun `sift dedup plan`",
+                    g.keeper.path,
+                    g.kind
+                );
+            }
+            if g.review_only != !can_auto_act(&g.kind) {
+                anyhow::bail!(
+                    "dedup plan group for {} has review_only inconsistent with kind {}; rerun `sift dedup plan`",
+                    g.keeper.path,
+                    g.kind
+                );
+            }
+            if g.keeper.hash.is_empty() || g.copies.iter().any(|c| c.hash.is_empty()) {
+                anyhow::bail!(
+                    "dedup plan group for {} is missing content hashes; rerun `sift dedup plan`",
+                    g.keeper.path
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Validate plan integrity, digest, roots, policy, and catalog hashes before mutation.
+pub fn validate_plan(plan: &Plan, cat: &Catalog) -> Result<()> {
+    plan.validate_static()?;
+    let mut roots: Vec<String> = cat.roots()?.into_iter().map(|(_, p)| p).collect();
+    roots.sort();
+    if plan.roots != roots {
+        anyhow::bail!("dedup plan scan roots differ from the catalog; rerun `sift dedup plan`");
+    }
+    let rows: HashMap<String, (String, i64, i64)> = cat
+        .dedup_rows()?
+        .into_iter()
+        .map(|r| (r.path, (r.hash, r.size, r.mtime_ns)))
+        .collect();
+    for g in &plan.groups {
+        for f in std::iter::once(&g.keeper).chain(g.copies.iter()) {
+            // A previously applied copy may have moved out of its plan path; apply/clean
+            // handle missing sources from here. Compare identity only when cataloged.
+            let Some((hash, size, mtime)) = rows.get(&f.path) else {
+                continue;
+            };
+            if hash != &f.hash || *size != f.size || *mtime != f.mtime_ns {
+                anyhow::bail!(
+                    "dedup plan is stale for {}; rescan and rerun `sift dedup plan`",
+                    f.path
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Only full-hash exact copies may be staged or trashed without per-copy review.
@@ -75,6 +296,7 @@ fn file_ref(r: &Row) -> FileRef {
         path: r.path.clone(),
         size: r.size,
         mtime_ns: r.mtime_ns,
+        hash: r.hash.clone(),
     }
 }
 
@@ -760,27 +982,15 @@ pub fn plan(
             .then(a.keeper.path.cmp(&b.keeper.path))
     });
 
-    let files_in_groups = groups.iter().map(|g| 1 + g.copies.len()).sum();
-    let copies = groups
-        .iter()
-        .filter(|g| !g.review_only)
-        .map(|g| g.copies.len())
-        .sum();
-    let bytes_reclaimable = groups
-        .iter()
-        .filter(|g| !g.review_only)
-        .flat_map(|g| g.copies.iter())
-        .map(|c| c.size)
-        .sum();
-
-    Ok(Plan {
+    let roots = cat.roots()?.into_iter().map(|(_, p)| p).collect();
+    let mut plan = Plan {
         kinds: wanted,
         groups,
-        files_in_groups,
-        copies,
-        bytes_reclaimable,
         errors,
-    })
+        ..Default::default()
+    };
+    plan.seal(roots);
+    Ok(plan)
 }
 
 #[cfg(test)]

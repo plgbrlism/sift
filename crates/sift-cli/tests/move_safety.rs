@@ -4,6 +4,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use sift_core::catalog::Catalog;
+use sift_core::dedup::{FileRef, Group, Plan};
+use sift_core::review;
 use walkdir::WalkDir;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -433,47 +436,64 @@ fn dedup_dup_moves_to_duplicates_and_undo_restores() {
 #[test]
 fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     let s = Sandbox::new("review");
-    let a_path = write_dated(&s.root, "IMG_20240808_170000.jpg", b"keeper-data");
-    let b_path = write_dated(&s.root, "IMG_20240809_170000.jpg", b"copy-data");
+    write_dated(&s.root, "IMG_20240808_170000.jpg", b"keeper-data");
+    write_dated(&s.root, "IMG_20240809_170000.jpg", b"copy-data");
     s.ok(&["scan", &s.root_arg()]);
     fs::create_dir_all(s.data.join("manifests")).unwrap();
-    // canonicalize to match scan catalog paths on macOS / Windows temp dirs.
-    let a = fs::canonicalize(&a_path).unwrap();
-    let b = fs::canonicalize(&b_path).unwrap();
-    // Compute review group id with the same formula as review::group_id.
-    let mut h = blake3::Hasher::new();
-    h.update(b"similar\n");
-    h.update(a.to_string_lossy().as_bytes());
-    h.update(b"\n");
-    h.update(b.to_string_lossy().as_bytes());
-    h.update(b"\n");
-    let id = format!("g-{}", &h.finalize().to_hex()[..12]);
-    let plan = serde_json::json!({
-        "groups": [{
-            "kind": "similar",
-            "hash": "x",
-            "keeper": {"path": a.to_string_lossy(), "size": 11, "mtime_ns": 0},
-            "copies": [{"path": b.to_string_lossy(), "size": 9, "mtime_ns": 0}],
-            "review_only": true
+    let cat = Catalog::open(&s.data.join("catalog.sqlite")).unwrap();
+    let rows = cat.dedup_rows().unwrap();
+    let row_a = rows
+        .iter()
+        .find(|r| r.path.ends_with("IMG_20240808_170000.jpg"))
+        .unwrap();
+    let row_b = rows
+        .iter()
+        .find(|r| r.path.ends_with("IMG_20240809_170000.jpg"))
+        .unwrap();
+    let mut roots: Vec<String> = cat.roots().unwrap().into_iter().map(|(_, p)| p).collect();
+    roots.sort();
+    let mut plan = Plan {
+        kinds: vec!["similar".into()],
+        groups: vec![Group {
+            kind: "similar".into(),
+            hash: "x".into(),
+            keeper: FileRef {
+                path: row_a.path.clone(),
+                size: row_a.size,
+                mtime_ns: row_a.mtime_ns,
+                hash: row_a.hash.clone(),
+            },
+            copies: vec![FileRef {
+                path: row_b.path.clone(),
+                size: row_b.size,
+                mtime_ns: row_b.mtime_ns,
+                hash: row_b.hash.clone(),
+            }],
+            review_only: true,
         }],
-        "files_in_groups": 2,
-        "copies": 1,
-        "bytes_reclaimable": 0,
-        "errors": []
-    });
+        ..Default::default()
+    };
+    plan.seal(roots);
+    let id = review::group_id(&plan.groups[0]);
+    let keeper = plan.groups[0].keeper.path.clone();
+    let copy = plan.groups[0].copies[0].path.clone();
+    let plan_digest = plan.digest.clone();
+    drop(cat);
     fs::write(
         s.data.join("manifests").join("dedup.plan.json"),
         serde_json::to_string(&plan).unwrap(),
     )
     .unwrap();
     let decisions = serde_json::json!({
-        "version": 1,
+        "version": 3,
+        "plan_digest": plan_digest,
         "groups": [{
             "id": id,
             "kind": "similar",
-            "keeper": a.to_string_lossy(),
-            "copies": [b.to_string_lossy()],
-            "decision": "approve"
+            "keeper": keeper,
+            "copies": [copy],
+            "decision": "",
+            "remove": [copy]
         }]
     });
     fs::write(
@@ -483,6 +503,8 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     .unwrap();
 
     s.ok(&["dates", "--apply"]);
+    let a = Path::new(&keeper);
+    let b = Path::new(&copy);
     assert!(!a.exists(), "keeper should move to dates");
     assert!(b.exists(), "approved duplicate should be skipped by dates");
     assert_eq!(files(&s.out).len(), 1);
@@ -496,5 +518,5 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     assert_eq!(staged.len(), 1);
     assert_eq!(fs::read(&staged[0]).unwrap(), b"copy-data");
     s.ok(&["undo"]);
-    assert_eq!(fs::read(&b).unwrap(), b"copy-data");
+    assert_eq!(fs::read(b).unwrap(), b"copy-data");
 }

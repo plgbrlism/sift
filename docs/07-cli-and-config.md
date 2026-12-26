@@ -50,6 +50,8 @@ sift organize --taxonomy FILE [--model ID] [--apply]
 
 `dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Only `exact` groups auto-stage/trash; `creation`, `resized`, `similar`, and `video` are review-only until `review remove` approves each copy before `dedup apply` or `clean --apply`.
 
+`manifests/dedup.plan.json` is schema version 2 with policy version 1, algorithm version 1, scan roots, match thresholds, per-file hashes, and a BLAKE3 `digest`. `dedup apply` and `clean` refuse edited, stale, wrong-root, or mismatched plans; regenerate with `sift dedup plan`.
+
 ## Output layout
 
 ```text
@@ -73,7 +75,8 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - `--out` may sit inside a scan root; scan excludes the output tree.
 - One writer at a time via `<data-dir>/.sift.lock`; `status` is read-only.
 - Startup reconcile settles crash-left intents and repairs `journal.jsonl`.
-- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v2). Stale decisions fail validation against the current plan.
+- `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v3) with `plan_digest`. Stale decisions, changed plan digests, changed kinds/keepers/copies, and old decision schema versions fail validation; rerun `sift review` after replanning.
+- `dedup apply` and `clean` validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans.
 - Every command exits non-zero on fatal errors; JSON reports partial errors.
 
 ## JSON envelope

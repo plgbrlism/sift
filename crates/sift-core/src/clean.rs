@@ -89,6 +89,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
         .with_context(|| format!("read plan {}", opts.plan.display()))?;
     let plan: Plan = serde_json::from_str(&text)
         .with_context(|| format!("parse plan {}", opts.plan.display()))?;
+    dedup::validate_plan(&plan, cat)?;
 
     let decisions_path = opts.state.join("manifests").join("review.decisions.json");
     let decisions = if decisions_path.is_file() {
@@ -397,7 +398,8 @@ mod tests {
         let group = &plan.groups[0];
         let id = crate::review::group_id(group);
         let decisions = serde_json::json!({
-            "version": 2,
+            "version": 3,
+            "plan_digest": plan.digest,
             "groups": [{
                 "id": id,
                 "kind": group.kind,
@@ -436,8 +438,10 @@ mod tests {
             let mut plan: crate::dedup::Plan =
                 serde_json::from_str(&fs::read_to_string(&plan_path).unwrap()).unwrap();
             plan.groups[0].kind = kind.into();
-            // Simulate a stale or hand-edited plan claiming a non-exact group is auto-applicable.
-            plan.groups[0].review_only = false;
+            plan.kinds = vec![kind.into()];
+            let mut roots: Vec<String> = cat.roots().unwrap().into_iter().map(|(_, p)| p).collect();
+            roots.sort();
+            plan.seal(roots);
             fsutil::atomic_write(
                 &plan_path,
                 serde_json::to_string_pretty(&plan).unwrap().as_bytes(),
@@ -460,7 +464,8 @@ mod tests {
             assert!(Path::new(&copy).exists());
 
             let decisions = serde_json::json!({
-                "version": 2,
+                "version": 3,
+                "plan_digest": plan.digest,
                 "groups": [{
                     "id": crate::review::group_id(group),
                     "kind": kind,
@@ -490,6 +495,33 @@ mod tests {
             drop(cat);
             fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn clean_rejects_edited_plan() {
+        let (dir, _root, out, mut cat, plan_path) = setup("edited");
+        let mut plan: crate::dedup::Plan =
+            serde_json::from_str(&fs::read_to_string(&plan_path).unwrap()).unwrap();
+        plan.groups[0].review_only = true;
+        fsutil::atomic_write(
+            &plan_path.clone(),
+            serde_json::to_string_pretty(&plan).unwrap().as_bytes(),
+        )
+        .unwrap();
+        let pg = Progress::noop();
+        let err = clean(
+            &mut cat,
+            &CleanOptions {
+                plan: plan_path,
+                state: out,
+                apply: false,
+            },
+            &pg,
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("digest mismatch"), "{err:#}");
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -510,6 +510,7 @@ pub fn apply(
     progress: &Progress,
 ) -> Result<ApplyReport> {
     progress.check_cancel()?;
+    dedup::validate_plan(plan, cat)?;
     let roots = cat.roots()?;
     let manifest_dir = state.join("manifests");
     fs::create_dir_all(&manifest_dir)?;
@@ -929,47 +930,53 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn catalog_ref(cat: &Catalog, path: &Path) -> dedup::FileRef {
+        let p = path.to_string_lossy().into_owned();
+        let row = cat
+            .dedup_rows()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.path == p)
+            .unwrap_or_else(|| panic!("missing catalog row for {p}"));
+        dedup::FileRef {
+            path: row.path,
+            size: row.size,
+            mtime_ns: row.mtime_ns,
+            hash: row.hash,
+        }
+    }
+
+    fn catalog_roots(cat: &Catalog) -> Vec<String> {
+        let mut roots: Vec<String> = cat.roots().unwrap().into_iter().map(|(_, p)| p).collect();
+        roots.sort();
+        roots
+    }
+
     #[test]
     fn similar_groups_are_not_applied() {
         let dir = tmpdir("review");
         let root = dir.join("root");
         let out = dir.join("out");
         fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
         fs::write(root.join("a.jpg"), b"a").unwrap();
+        fs::write(root.join("b.jpg"), b"b").unwrap();
         let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
-        scan(
-            &mut cat,
-            std::slice::from_ref(&root),
-            None,
-            &crate::progress::Progress::noop(),
-        )
-        .unwrap();
-        let plan = Plan {
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let mut plan = Plan {
+            kinds: vec!["similar".into()],
             groups: vec![dedup::Group {
                 kind: "similar".into(),
                 hash: "x".into(),
-                keeper: crate::dedup::FileRef {
-                    path: root.join("a.jpg").to_string_lossy().into_owned(),
-                    size: 1,
-                    mtime_ns: 0,
-                },
-                copies: vec![crate::dedup::FileRef {
-                    path: root.join("b.jpg").to_string_lossy().into_owned(),
-                    size: 1,
-                    mtime_ns: 0,
-                }],
+                keeper: catalog_ref(&cat, &root.join("a.jpg")),
+                copies: vec![catalog_ref(&cat, &root.join("b.jpg"))],
                 review_only: true,
             }],
             ..Default::default()
         };
-        let r = apply(
-            &mut cat,
-            &plan,
-            &out,
-            &out,
-            &crate::progress::Progress::noop(),
-        )
-        .unwrap();
+        plan.seal(catalog_roots(&cat));
+        let r = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
         assert_eq!(r.groups, 0);
         assert_eq!(r.placed, 0);
         assert!(!out.join("_quarantine").exists());
@@ -995,39 +1002,32 @@ mod tests {
             let group = dedup::Group {
                 kind: kind.into(),
                 hash: "x".into(),
-                keeper: dedup::FileRef {
-                    path: a.to_string_lossy().into_owned(),
-                    size: 6,
-                    mtime_ns: 0,
-                },
-                copies: vec![dedup::FileRef {
-                    path: b.to_string_lossy().into_owned(),
-                    size: 4,
-                    mtime_ns: 0,
-                }],
+                keeper: catalog_ref(&cat, &a),
+                copies: vec![catalog_ref(&cat, &b)],
                 review_only: false,
             };
-            let plan = Plan {
-                groups: vec![group.clone()],
-                copies: 1,
-                bytes_reclaimable: 4,
+            let mut plan = Plan {
+                kinds: vec![kind.into()],
+                groups: vec![group],
                 ..Default::default()
             };
+            plan.seal(catalog_roots(&cat));
             let blocked = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
             assert_eq!(blocked.groups, 0, "{kind} must require review");
             assert_eq!(blocked.placed, 0, "{kind} must not stage without approval");
             assert!(b.exists());
 
-            let id = crate::review::group_id(&group);
+            let id = crate::review::group_id(&plan.groups[0]);
             let decisions = serde_json::json!({
-                "version": 2,
+                "version": 3,
+                "plan_digest": plan.digest,
                 "groups": [{
                     "id": id,
                     "kind": kind,
-                    "keeper": group.keeper.path,
-                    "copies": [group.copies[0].path],
+                    "keeper": plan.groups[0].keeper.path,
+                    "copies": [plan.groups[0].copies[0].path],
                     "decision": "",
-                    "remove": [group.copies[0].path]
+                    "remove": [plan.groups[0].copies[0].path]
                 }]
             });
             fs::create_dir_all(out.join("manifests")).unwrap();
@@ -1042,5 +1042,83 @@ mod tests {
             drop(cat);
             fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn edited_or_stale_plan_fails_closed_before_apply() {
+        let dir = tmpdir("stale-plan");
+        let root = dir.join("root");
+        let out = dir.join("out");
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        fs::write(root.join("a.jpg"), b"same-bytes").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(root.join("b.jpg"), b"same-bytes").unwrap();
+        let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+        let pg = crate::progress::Progress::noop();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
+
+        let mut edited = plan;
+        edited.bytes_reclaimable += 1;
+        let err = apply(&mut cat, &edited, &out, &out, &pg).unwrap_err();
+        assert!(format!("{err:#}").contains("digest mismatch"), "{err:#}");
+
+        // Recompute the digest after forcing an invalid policy flag: still refused by policy check.
+        edited.groups[0].review_only = true;
+        edited.digest = edited.compute_digest();
+        let err = apply(&mut cat, &edited, &out, &out, &pg).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("review_only inconsistent"),
+            "{err:#}"
+        );
+
+        // File changed and rescanned after plan generation: catalog identity mismatch.
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
+        fs::write(root.join("b.jpg"), b"changed-bytes").unwrap();
+        scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+        let err = apply(&mut cat, &plan, &out, &out, &pg).unwrap_err();
+        assert!(format!("{err:#}").contains("stale"), "{err:#}");
+
+        // Adding another scan root changes plan roots.
+        let plan = dedup::plan(&mut cat, &["exact".to_string()], &dir.join("frames"), &pg).unwrap();
+        let root2 = dir.join("root2");
+        fs::create_dir_all(&root2).unwrap();
+        fs::write(root2.join("c.jpg"), b"other").unwrap();
+        scan(&mut cat, std::slice::from_ref(&root2), None, &pg).unwrap();
+        let err = apply(&mut cat, &plan, &out, &out, &pg).unwrap_err();
+        assert!(format!("{err:#}").contains("roots differ"), "{err:#}");
+
+        drop(cat);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plan_metadata_mismatches_fail_validation() {
+        let mut plan = Plan {
+            kinds: vec!["exact".into()],
+            ..Default::default()
+        };
+        plan.seal(Vec::new());
+        plan.validate_static().unwrap();
+
+        let mut p = plan.clone();
+        p.schema_version = 1;
+        assert!(format!("{:#}", p.validate_static().unwrap_err()).contains("schema version"));
+
+        let mut p = plan.clone();
+        p.policy_version += 1;
+        p.digest = p.compute_digest();
+        assert!(format!("{:#}", p.validate_static().unwrap_err()).contains("policy version"));
+
+        let mut p = plan.clone();
+        p.algorithm_version += 1;
+        p.digest = p.compute_digest();
+        assert!(format!("{:#}", p.validate_static().unwrap_err()).contains("algorithm version"));
+
+        let mut p = plan.clone();
+        p.thresholds.similar_max_bits += 1;
+        p.digest = p.compute_digest();
+        assert!(format!("{:#}", p.validate_static().unwrap_err()).contains("thresholds"));
     }
 }

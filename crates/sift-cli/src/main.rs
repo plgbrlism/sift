@@ -362,7 +362,7 @@ fn review_apply(
             remove: g.remove.clone(),
         })
         .collect();
-    engine.save_review_decisions(&decisions)?;
+    engine.save_review_decisions(plan, &decisions)?;
     let data = serde_json::json!({
         "updated": changed,
         "decisions": data_dir.join("manifests").join("review.decisions.json").display().to_string(),

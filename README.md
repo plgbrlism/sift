@@ -140,6 +140,8 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 - sift never overwrites a file.
 - sift checks content before a move or restore.
 - Every mutation writes a journal intent first.
+- Dedup plans carry schema/policy/algorithm versions, roots, thresholds, file hashes, and a BLAKE3 digest. `dedup apply` and `clean` refuse edited or stale plans; rerun `sift dedup plan`.
+- Review decisions are schema v3 and bound to the plan digest; replanning requires new review decisions.
 - `clean --apply` moves verified duplicates to OS trash only.
 - Undo restores only unchanged journaled files.
 

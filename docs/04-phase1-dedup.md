@@ -65,16 +65,17 @@ Deterministic priority:
 Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` only orders by oldest mtime then path for review; nothing removed.
 
 ## 5. Reversible Output
-- Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `exact` is `review_only=false`; all non-exact groups are `review_only=true` and excluded from removable counts.
-- Apply command (`sift dedup apply [--plan FILE]`) reads the plan, auto-stages only `exact` copies, and places approved copies at:
+- Plan command writes JSON only, no file changes. Plan includes schema/policy/algorithm versions, sorted scan roots, match thresholds, per-file content hashes, `digest`, `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `exact` is `review_only=false`; all non-exact groups are `review_only=true` and excluded from removable counts.
+- Apply command (`sift dedup apply [--plan FILE]`) validates plan schema, policy/algorithm versions, thresholds, digest, catalog roots, per-file catalog hashes/size/mtime, and policy consistency before any mutation. It auto-stages only `exact` copies and places approved copies at:
   `Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
-- Non-exact copies require an approved copy path in `manifests/review.decisions.json`. Apply/clean enforce this by group `kind` in core, so stale or hand-edited `review_only=false` does not bypass review.
+- Non-exact copies require an approved copy path in `manifests/review.decisions.json` (schema v3 bound to `plan_digest`). Apply/clean enforce this by group `kind` in core, so stale or hand-edited `review_only=false` does not bypass review.
+- Edited, wrong-root, policy-mismatched, or stale plans fail closed before apply/clean; a catalog identity change (hash/size/mtime) requires rescan and replan.
 - Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
 - Writes `<data-dir>/manifests/dedup.apply.json` and appends to both `<data-dir>/manifests/journal.jsonl` and the catalog `journal` table.
 - Never deletes or moves originals by default.
-- `sift clean [--plan FILE] [--apply]`: dry-run lists eligible duplicate copies that pass catalog + content hash verification and keeper checks; `--apply` moves them to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS), journals intent before the move, and records trash location/meta. Without review decisions only `exact` copies are eligible; non-exact copies require per-copy approval. A schema v2 decisions file acts as an allowlist for every group. `sift undo` restores them to their original paths without overwriting.
+- `sift clean [--plan FILE] [--apply]`: dry-run lists eligible duplicate copies that pass catalog + content hash verification and keeper checks; `--apply` moves them to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS), journals intent before the move, and records trash location/meta. The plan must pass the same freshness/digest validation as apply. Without review decisions only `exact` copies are eligible; non-exact copies require per-copy approval. A schema v3 decisions file acts as an allowlist for every group. `sift undo` restores them to their original paths without overwriting.
 
 ## CLI Sketch
 ```bash
@@ -84,5 +85,4 @@ sift --out ~/Pictures/Sift dedup apply --plan plan.json --json
 ```
 
 ## Open Items
-- Exact JSON schema fields finalized in Batch 2.
 - HEIC decoding: dynamic `libheif` if system library present; otherwise record decode error and continue.
