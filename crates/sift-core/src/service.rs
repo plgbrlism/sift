@@ -18,7 +18,6 @@ use crate::fsutil;
 use crate::lock::DataDirLock;
 use crate::models;
 use crate::progress::Progress;
-use crate::review::{self, ReviewOptions, ReviewReport};
 use crate::run::{self, RunOptions, RunReport};
 use crate::scan::{self, ScanError, ScanReport};
 use crate::taxonomy;
@@ -299,18 +298,6 @@ impl Engine {
         self.dates(granularity, true, progress)
     }
 
-    pub fn review(&mut self, plan: Option<&Path>, progress: &Progress) -> Result<ReviewReport> {
-        progress.check_cancel()?;
-        let plan = self.config.plan_path(plan);
-        review::review(
-            &ReviewOptions {
-                plan,
-                state: self.config.data_dir.clone(),
-            },
-            progress,
-        )
-    }
-
     pub fn clean(
         &mut self,
         plan: Option<&Path>,
@@ -383,7 +370,14 @@ impl Engine {
     }
 
     pub fn review_groups(&self) -> Result<Vec<crate::review::ReviewGroup>> {
-        let plan = self.config.plan_path(None);
+        self.review_groups_for(None)
+    }
+
+    pub fn review_groups_for(
+        &self,
+        plan: Option<&Path>,
+    ) -> Result<Vec<crate::review::ReviewGroup>> {
+        let plan = self.config.plan_path(plan);
         let decisions = self
             .config
             .data_dir

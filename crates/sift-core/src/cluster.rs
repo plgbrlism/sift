@@ -337,7 +337,7 @@ pub fn cluster(
             .cloned()
             .unwrap_or_default();
 
-        let dir = opts.out.join("_review").join("clusters").join(&id);
+        let dir = opts.out.join("Groups").join(&id);
         let run_op_id = new_op_id();
         for m in &member_objs {
             for src_path in &m.paths {

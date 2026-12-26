@@ -54,7 +54,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - `usearch` 2.26 HNSW cosine/F16 built from catalog f16 embeddings; saved to `<out>/.sift/hnsw-<model>.usearch`.
 - kNN (`--k 10`) filtered by cosine threshold (`--threshold 0.80`), mutual edges only, connected components; singletons counted.
 - Deterministic `cluster-<12hex>` ids, representative by highest average cosine, mean pairwise cosine, member hash+paths.
-- Copy/hardlink member files into `_review/clusters/<id>/<root-id>/<rel>`; idempotent skip existing; manifest `manifests/cluster.json`.
+- Copy/hardlink member files into `Groups/<id>/<root-id>/<rel>`; idempotent skip existing; manifest `manifests/cluster.json`.
 - **Gate:** passed: 100 S2 embeddings -> 8 clusters / 40 clustered / 60 singletons in 496 ms, 40 copied, 0 errors, index 115 KB; rerun skipped 40, copied 0; 21/21 tests green, clippy clean.
 
 ## Batch 8 — Taxonomy and Classification (done)
@@ -64,7 +64,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - **Gate:** passed: starter taxonomy (6 categories, 12 prompts) classified 100 S2 images in 1.34 s, 0 errors, 2 unknown; rerun 0.007 s, pending 0, already 100, counts/items preserved. Examples+blended taxonomy (2 example images, 3 categories) classified 100 in 0.49 s, prototype cache reused across categories. Video frame-max path covered by unit test. 27/27 tests green, clippy clean.
 
 ## Batch 9 — Organize, Journal, Undo, and Reports (done)
-- `sift organize --taxonomy FILE [--model ID] [--apply]`: dry-run default writes `organize.json` with planned items; `--apply` copy/hardlinks into `sorted/<output>/<root-id>/<rel>` and `_review/unknown/<root-id>/<rel>`, skips existing, journals `organize:<category>`.
+- `sift organize --taxonomy FILE [--model ID] [--apply]`: dry-run default writes `organize.json` with planned items; `--apply` copy/hardlinks into `Tags/<output>/<root-id>/<rel>` and `Tags/Unknown/<root-id>/<rel>`, skips existing, journals `organize:<category>`.
 - Shared `record_journal` in `apply.rs`; cluster copies now journaled (`cluster:<id>`); `undo` removes only journaled sift-created files inside `--out`, never sources, prunes empty dirs, appends `undo` entries.
 - Manifests added for `embed` (`embed.json`) and `scan` (`scan.json`); cluster/classify/organize already write manifests.
 - `ACKNOWLEDGEMENTS.md` present with `videre` and `img-fp` attribution.
@@ -76,7 +76,7 @@ Each batch ends with: code compiles, tests pass, docs updated, `docs/WORKLOG.md`
 - Embed: 41m40s wall (2h50m user CPU), 634 batches, 10,136 embedded, 2,921 video frames, 0 failed; peak RSS 8.69 GB, live RSS 2.45 GB.
 - Cluster: greedy mutual BFS tightened after first run produced a 2,831-member chained cluster; final run 4.6s, 1,166 clusters, 5,727 clustered, 4,409 singletons, max cluster 180 (mean similarity 0.84), 5,727 hardlinked, 0 errors.
 - Taxonomy: starter taxonomy written to archive root. Classify: 1.7s, 10,136 classified, 277 unknown, 0 errors.
-- Organize: dry-run 10,131 planned / 5 dedup copies skipped; apply 1.37s, 10,131 hardlinked (9,854 `sorted/`, 277 `_review/unknown/`), 0 errors; 10,131 source sha256 checksums unchanged after apply.
+- Organize: dry-run 10,131 planned / 5 dedup copies skipped; apply 1.37s, 10,131 hardlinked (9,854 `Tags/`, 277 `Tags/Unknown/`), 0 errors; 10,131 source sha256 checksums unchanged after apply.
 - Docs/README finalized, manifests verified, `WORKLOG.md` updated.
 - **Gate:** output tree complete; user verification/sign-off pending.
 - Known follow-ups: live progress reporting (stderr progress + `status` details) done in Batch 11; bounded memory/spike fixes for large runs (frame batch cap, decode concurrency, pre-resize, ORT memory tuning) still open.
@@ -204,8 +204,8 @@ and are done.
 
 ## Batch 24 — Hardlink Date Sort, Split State/Cache Dirs (done)
 
-- `--out` is media root only. State moved to platform data dir via `ProjectDirs` (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows): `catalog.sqlite`, `progress.json`, `manifests/*`, `journal.jsonl`, `review/`, `doctor/`. Frames, HNSW indices, models moved to platform cache dir (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS). New global flags `--data-dir`/`SIFT_DATA_DIR`, `--cache-dir`/`SIFT_CACHE_DIR`; default media output renamed `Pictures/sift-sorted`.
-- `sift dates [--granularity month|year|week] [--apply]` and `sift run <roots> [--apply]`: dry-run default writes `<data-dir>/manifests/dates.json`; `--apply` hardlinks/copies into `<out>/<key>/<root-id>/<relative-path>` (`YYYY-MM` default, `YYYY`, `YYYY-Www`, `undated`), skipping removable dedup copies. Journaled as `dates:<key>`, undoable; existing skipped; no date HTML generated.
+- `--out` is media root only. State moved to platform data dir via `ProjectDirs` (`~/.local/share/sift` Linux, `~/Library/Application Support/sift` macOS, `%APPDATA%\sift` Windows): `catalog.sqlite`, `progress.json`, `manifests/*`, `journal.jsonl`, `review/`, `doctor/`. Frames, HNSW indices, models moved to platform cache dir (`~/.cache/sift` Linux, `~/Library/Caches/sift` macOS). New global flags `--data-dir`/`SIFT_DATA_DIR`, `--cache-dir`/`SIFT_CACHE_DIR`; default media output renamed `Pictures/Sift`.
+- `sift dates [--granularity month|year|week] [--apply]` and `sift run <roots> [--apply]`: dry-run default writes `<data-dir>/manifests/dates.json`; `--apply` hardlinks/copies into `<out>/Dates/<key>/<folder-name>/<relative-path>` (`YYYY-MM` default, `YYYY`, `YYYY-Www`, `undated`), skipping removable dedup copies. Journaled as `dates:<key>`, undoable; existing skipped; no date HTML generated.
 - Date HTML removed (`dates/index.html` deleted from outputs). Review HTML/thumbs now under `<data-dir>/review/`; audit/doctor/eval outputs in data dir.
 - Real archive validation on catalog copy: `dates --apply` placed 11,195 hardlinks in 85 month folders, 0 copies, 0 skipped, 0 errors; output root contained only date directories; state held catalog + manifests/journal.
 - Docs updated: README, `01`, `02`, `03`, `04`, `05`, `07`, `08`, `09`, `10`, roadmap, WORKLOG.

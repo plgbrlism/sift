@@ -127,7 +127,7 @@ fn collision_never_overwrites_existing_destination() {
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dates", "--apply"]);
     assert!(!src.exists(), "move should remove source");
-    let dst = only_file(&s.out.join("2024-01"));
+    let dst = only_file(&s.out.join("Dates").join("2024-01"));
     assert_eq!(fs::read(&dst).unwrap(), b"first");
 
     fs::write(&src, b"second").unwrap();
@@ -411,7 +411,7 @@ fn partial_undo_batches_resume_and_second_undo_is_noop() {
 }
 
 #[test]
-fn dedup_dup_moves_to_staging_and_undo_restores() {
+fn dedup_dup_moves_to_duplicates_and_undo_restores() {
     let s = Sandbox::new("staging");
     let a = write_dated(&s.root, "a.jpg", b"same");
     std::thread::sleep(std::time::Duration::from_millis(10));
@@ -421,13 +421,13 @@ fn dedup_dup_moves_to_staging_and_undo_restores() {
     s.ok(&["dedup", "apply", "--json"]);
     assert!(a.exists(), "keeper must stay");
     assert!(!b.exists(), "duplicate should move to staging");
-    let staged = files(&s.out.join("_staging"));
+    let staged = files(&s.out.join("Duplicates/Staged"));
     assert_eq!(staged.len(), 1);
     assert_eq!(fs::read(&staged[0]).unwrap(), b"same");
     s.ok(&["undo"]);
     assert!(a.exists());
     assert_eq!(fs::read(&b).unwrap(), b"same");
-    assert!(files(&s.out.join("_staging")).is_empty());
+    assert!(files(&s.out.join("Duplicates/Staged")).is_empty());
 }
 
 #[test]
@@ -492,7 +492,7 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     s.ok(&["dedup", "apply"]);
     assert!(a.exists());
     assert!(!b.exists(), "approved duplicate should move to staging");
-    let staged = files(&s.out.join("_staging"));
+    let staged = files(&s.out.join("Duplicates/Staged"));
     assert_eq!(staged.len(), 1);
     assert_eq!(fs::read(&staged[0]).unwrap(), b"copy-data");
     s.ok(&["undo"]);

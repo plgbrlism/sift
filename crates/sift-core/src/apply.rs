@@ -61,19 +61,52 @@ struct JournalLine<'a> {
     status: &'a str,
 }
 
-pub(crate) fn locate<'a>(roots: &'a [(String, String)], src: &str) -> Option<(&'a str, PathBuf)> {
+fn root_label(roots: &[(String, String)], root_path: &str, id: &str) -> String {
+    let name = Path::new(root_path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "root".into());
+    let sanitized: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let same: usize = roots
+        .iter()
+        .filter(|(_, path)| {
+            Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy() == name.as_str())
+                .unwrap_or(false)
+        })
+        .count();
+    if same > 1 {
+        let suffix: String = id.chars().take(6).collect();
+        format!("{sanitized}-{suffix}")
+    } else {
+        sanitized
+    }
+}
+
+pub(crate) fn locate(roots: &[(String, String)], src: &str) -> Option<(String, PathBuf)> {
     let p = Path::new(src);
-    let mut best: Option<(usize, &'a str, PathBuf)> = None;
+    let mut best: Option<(usize, &str, &str, PathBuf)> = None;
     for (id, root) in roots {
         let rp = Path::new(root);
         if let Ok(rel) = p.strip_prefix(rp) {
             let len = rp.as_os_str().len();
-            if best.as_ref().is_none_or(|(l, _, _)| len > *l) {
-                best = Some((len, id.as_str(), rel.to_path_buf()));
+            if best.as_ref().is_none_or(|(l, _, _, _)| len > *l) {
+                best = Some((len, id.as_str(), root.as_str(), rel.to_path_buf()));
             }
         }
     }
-    best.map(|(_, id, rel)| (id, rel))
+    best.map(|(_, id, root, rel)| (root_label(roots, root, id), rel))
 }
 
 /// Place copy/hardlink without ever replacing an existing destination.
@@ -506,9 +539,7 @@ pub fn apply(
         hasher.update(b"\n");
     }
     let op_hash = hasher.finalize().to_hex();
-    let stage_base = out
-        .join("_staging")
-        .join(format!("stage-{}", &op_hash[..12]));
+    let stage_base = out.join("Duplicates").join("Staged").join(&op_hash[..12]);
 
     let total: u64 = plan
         .groups
@@ -710,7 +741,7 @@ mod tests {
         );
         let placed = &r1.items[0];
         assert!(Path::new(&placed.dst).exists(), "staged copy exists");
-        assert!(placed.dst.contains("_staging"));
+        assert!(placed.dst.contains("Duplicates/Staged"));
         let journal = out.join("manifests").join("journal.jsonl");
         let text = fs::read_to_string(&journal).unwrap();
         assert_eq!(text.lines().count(), 1);

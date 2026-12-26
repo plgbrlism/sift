@@ -134,10 +134,7 @@ pub fn organize(
         let is_unknown = category == "unknown";
         let (output, dest_base) = if is_unknown {
             report.unknown_hashes += 1;
-            (
-                "unknown".to_string(),
-                opts.out.join("_review").join("unknown"),
-            )
+            ("unknown".to_string(), opts.out.join("Tags").join("Unknown"))
         } else {
             let Some(cat_cfg) = tax.categories.iter().find(|c| &c.name == category) else {
                 report.errors.push(OrganizeError {
@@ -149,7 +146,7 @@ pub fn organize(
             };
             (
                 cat_cfg.output.clone(),
-                opts.out.join("sorted").join(&cat_cfg.output),
+                opts.out.join("Tags").join(&cat_cfg.output),
             )
         };
         let Some(hash_paths) = paths.get(hash) else {

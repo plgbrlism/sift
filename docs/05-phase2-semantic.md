@@ -1,6 +1,6 @@
 # Phase 2: Local Semantic Grouping (Experimental, Opt-in)
 
-> **Status:** Experimental and opt-in behind Cargo feature `semantic` (default off). Not part of `sift run`, not compiled into Android/default builds.
+> **Status:** Experimental and opt-in behind Cargo feature `semantic` (default off). Not part of `sift run`; default builds exclude it.
 > Real-archive run (11,195 media, MobileCLIP2-S2) took ~32.5 min to embed pending
 > files and produced broad buckets: people 5,193 (51%), memes 3,209 (32%),
 > screenshots 1,989 (20%), unknown 293, documents 240, food 161, scenery 110.
@@ -52,7 +52,7 @@ Group and categorize deduplicated photos and videos using local CPU vision embed
 - Singletons are counted, not emitted as clusters.
 - Cluster id: `cluster-` + first 12 hex chars of blake3 over sorted member hashes.
 - Output fields per cluster: `id`, `size`, `representative_hash`, `representative` (path with highest average cosine to other members; ties by first sorted order), `mean_similarity` (mean pairwise cosine), `members` (`{hash, paths}`).
-- Copy/hardlink all member paths into `_review/clusters/<cluster-id>/<root-id>/<relative-path>`; existing destinations skipped (`skipped`), originals untouched. Errors (missing file, unmatched root) recorded in `cluster.json` `errors`.
+- Copy/hardlink all member paths into `Groups/<cluster-id>/<folder-name>/<relative-path>`; existing destinations skipped (`skipped`), originals untouched. Errors (missing file, unmatched root) recorded in `cluster.json` `errors`.
 - Writes `manifests/cluster.json`; report counts `vectors`, `clusters`, `clustered_vectors`, `singletons`, `copied`, `hardlinked`, `skipped`, `index_path`, `elapsed_ms`.
 
 ## 6. Taxonomy Classification
@@ -86,8 +86,8 @@ Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`
 - `sift organize --taxonomy <FILE> [--model ID] [--apply]`:
   - Default is dry-run: computes items and writes `manifests/organize.json` (`applied: false`), creates no files, no journal entries.
   - `--apply` copies/hardlinks classified media into:
-    - `sorted/<output>/<root-id>/<relative path>` for accepted categories (`output` from taxonomy, default category name).
-    - `_review/unknown/<root-id>/<relative path>` for `unknown`.
+    - `Tags/<output>/<folder-name>/<relative path>` for accepted categories (`output` from taxonomy, default category name).
+    - `Tags/Unknown/<folder-name>/<relative path>` for `unknown`.
   - Existing destinations are skipped (`skipped_exists`); originals stay untouched; hardlink first, atomic copy fallback.
   - If `manifests/dedup.plan.json` exists, removable dedup copies (`exact`/`creation`/`resized`) are skipped (`skipped_dedup`) so only unique media is sorted.
   - Every placed file is journaled (`organize:<category>`) in catalog `journal` and `manifests/journal.jsonl`.
@@ -101,7 +101,7 @@ sift models fetch
 sift embed --json
 sift cluster --json
 sift classify --taxonomy taxonomy.toml --json
-sift --out ~/Pictures/sift-sorted organize --json
+sift --out ~/Pictures/Sift organize --json
 ```
 
 ## Open Items
