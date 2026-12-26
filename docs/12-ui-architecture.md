@@ -40,6 +40,15 @@ updating journal statuses/paths in one transaction. Reconcile handles `undo:move
 
 ## 3. GPUI Desktop
 
+### One-window Material 3 expressive redesign (2026-12-26)
+
+- Removed the sidebar and side details panel. One window now has a custom title bar: app mark, centered floating pill tabs, hamburger, minimize, maximize, close. Active media expansion replaces tabs with back, filename, and window controls.
+- Tabs are Library, Sort, Dedup, History, plus AI only when built with `--features semantic`. Settings, Audit, and Doctor live under the hamburger menu. Settings is an overlay.
+- Dynamic color generates Material 3 light/dark tonal roles from a seed color selected in Settings. Theme can follow system or force light/dark. Layout uses tonal surfaces, rounded cards, and pill controls. Grid expansion keeps short ease-out transitions only, with no spring or overshoot.
+- New launches do not scan the current directory and do not show the first random image. Library shows `Choose pictures folder`. Choosing a folder starts catalog scan and asks for an output folder. Apply sheets show the destination and allow changing it before confirmation.
+- Output folders no longer default to `sift-archive` in the GUI. `fsutil::place_no_replace` copies through a synced temp and no-replace rename; organize and cluster no longer create hardlinks.
+- Backend reachability: Library scan, Sort year/month/week preview/apply, Dedup kind toggles/preview/stage/clean/review, AI model download/index/cluster/label/plan/apply (semantic feature), History undo, menu audit/doctor. Video files appear in the bento grid with ffmpeg frame thumbnails.
+
 ### Linux Material Design 2 desktop MVP (2026-12-25)
 
 - `crates/sift-gpui` is now the Linux Wayland GPUI desktop MVP using pinned `gpui-kit = 1.1.0`
@@ -91,14 +100,14 @@ interrupted WorkManager, undo conflicts, multi-volume. Gate: 1k+ media full flow
 
 - Phase 8 (completed): undo batching + safety tests; 11k undo 127 s.
 - Phase 9 (completed): core service API (`service::{CoreConfig, Engine}`), progress events, cancellation, history, typed errors, clap removed from core; CLI migrated to thin consumer.
-- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux Material Design 2 desktop MVP done (2026-12-25) on Engine API; Windows/macOS/release packaging remain.
+- Phase 10: GPUI desktop MVP (state model, screens, workers, tests, release builds). Linux SVG/Bento MVP done (2026-12-25); one-window Material 3 expressive shell with dynamic color and optional AI tab done (2026-12-26). Windows/macOS/release packaging remain.
 - Phase 11: Android MediaStore/SAF storage adapter + FFI bridge + instrumentation.
 - Phase 12: Compose MVP + signed APK/AAB + device gate.
 - Phase 13: release industrialization (CI Linux/macOS/Windows/Android, signed desktop/Android, 1M benchmark, pilots).
 
 ## 6. Open Questions for Review
 
-1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland Material Design 2 spike first; core service API completed; wire real mutating UI next.
+1. GPUI OS priority and Windows GPUI maturity; start GPUI before or after core service API? Linux Wayland one-window Material 3 shell done (2026-12-26); fill pilot usability findings and platform packaging next.
 2. UniFFI vs JNI; Kotlin-owned MediaStore moves vs Rust trait callbacks.
 3. Android v1 scope: MediaStore-only or SAF trees; min SDK 29 vs 30; exact hash only or image dHash.
 4. Confirm semantic UI excluded from GPUI v1 too? Yes, GPUI desktop MVP has no semantic screens; CLI semantic commands remain opt-in.

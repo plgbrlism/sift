@@ -7,6 +7,10 @@ repository.workspace = true
 description = "sift desktop app for Linux using GPUI"
 license = "Apache-2.0"
 
+[features]
+default = []
+semantic = ["sift-core/semantic"]
+
 [lib]
 name = "sift_gpui"
 path = "src/lib.rs"

@@ -4,6 +4,7 @@ pub const DEFAULT_LIMIT: usize = 10_000;
 const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif",
 ];
+const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi", "3gp"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaItem {
@@ -25,7 +26,7 @@ pub enum MediaFilter {
     All,
     Jpg,
     Png,
-    Webp,
+    Video,
 }
 
 impl MediaFilter {
@@ -33,15 +34,15 @@ impl MediaFilter {
         MediaFilter::All,
         MediaFilter::Jpg,
         MediaFilter::Png,
-        MediaFilter::Webp,
+        MediaFilter::Video,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            MediaFilter::All => "ALL",
+            MediaFilter::All => "All",
             MediaFilter::Jpg => "JPG",
             MediaFilter::Png => "PNG",
-            MediaFilter::Webp => "WEBP",
+            MediaFilter::Video => "Video",
         }
     }
 
@@ -50,14 +51,14 @@ impl MediaFilter {
             MediaFilter::All => true,
             MediaFilter::Jpg => ext == "jpg" || ext == "jpeg",
             MediaFilter::Png => ext == "png",
-            MediaFilter::Webp => ext == "webp",
+            MediaFilter::Video => is_video_ext(ext),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
-    pub root: PathBuf,
+    pub root: Option<PathBuf>,
     pub limit: usize,
 }
 
@@ -90,8 +91,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String
             }
         }
     }
-    let root = root.unwrap_or_else(|| PathBuf::from("."));
-    let root = root.canonicalize().unwrap_or(root);
+    let root = root.map(|path| path.canonicalize().unwrap_or(path));
     Ok(Args { root, limit })
 }
 
@@ -105,7 +105,7 @@ pub fn scan_media(root: &Path, limit: usize) -> Result<Library, String> {
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .map(|entry| entry.into_path())
-        .filter(|path| is_supported_image(path))
+        .filter(|path| is_supported_media(path))
         .collect();
     paths.sort();
     let total_found = paths.len();
@@ -135,6 +135,18 @@ pub fn is_supported_image(path: &Path) -> bool {
     path.extension()
         .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
+}
+
+pub fn is_video_ext(ext: &str) -> bool {
+    VIDEO_EXTENSIONS.contains(&ext)
+}
+
+pub fn is_supported_media(path: &Path) -> bool {
+    path.extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|ext| {
+            IMAGE_EXTENSIONS.contains(&ext.as_str()) || VIDEO_EXTENSIONS.contains(&ext.as_str())
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -593,7 +605,8 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.limit, 42);
-        assert!(args.root.ends_with("tmp"));
+        assert!(args.root.unwrap().ends_with("tmp"));
+        assert!(parse_args(Vec::<String>::new()).unwrap().root.is_none());
         assert!(parse_args(["--limit".into(), "0".into()]).is_err());
         assert!(parse_args(["--bogus".into()]).is_err());
     }

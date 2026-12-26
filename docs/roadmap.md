@@ -592,7 +592,7 @@ Status: 2026-12-25.
 - Core service layer that the command line and desktop app share.
 - Progress events, cancel token, typed errors, and action history.
 - Bento-style photo grid with background thumbnail cache.
-- Search, filters, tile size, details panel, and resizable sidebar.
+- Search, filters, tile size, floating details card, and one-window pill tabs (sidebar removed 2026-12-26).
 - Light, dark, and system themes. Saved UI settings.
 - Keyboard shortcuts and focus states.
 - Linux, macOS, and Windows CI for the default build.
@@ -644,6 +644,16 @@ Status: 2026-12-25.
 - Anchor the expanded tile around the clicked tile center. Pack neighbors into free strips beside the expanded tile, then continue normal bands below. Bands before the clicked band keep their normal layout.
 - Animate each layout change with a 220 ms ease-out transition. The expanded tile grows from the clicked tile rect. Visible neighbors slide from old rects to new rects. Entering and leaving tiles fade. Scroll eases to center the expanded band.
 - Click another photo to retarget the expansion. Click the expanded tile or press `Esc` to collapse it with the reverse animation. Filter, search, navigation, resize, and density changes cancel the transition.
+
+## Update 2026-12-26: one-window Material 3 expressive shell
+
+- Remove the sidebar and fixed right details panel. Add a custom title bar with app mark, centered floating pill tabs, hamburger, and working minimize, maximize, and close controls. Media expansion replaces tabs with back, filename, and window controls.
+- Tabs: Library, Sort, Dedup, History, plus AI when built with the optional `semantic` feature. Settings, Audit, and Doctor are in the hamburger menu. Settings opens as an overlay.
+- Dynamic color settings generate Material 3 light and dark tonal roles from a selected seed color. Remove MD2 hardcoded palette. Keep short ease-out grid transitions; no spring or overshoot.
+- Fresh launches never scan the current directory or show the first arbitrary photo. Empty Library says `Choose pictures folder`. Choosing a library folder starts scan and asks for an output folder. Every apply confirmation shows the destination and offers Change.
+- Remove GUI output default. `fsutil::place_no_replace` copies to a synced temp and renames without overwrite; organize and cluster no longer create output hardlinks. UI hides internal move-link counts.
+- Video files join the bento grid with ffmpeg thumbnails. Labels stay under three words. Backend reachability: scan, Sort granularity preview/apply, Dedup kind toggles/preview/stage/clean/review, AI download/index/cluster/label/plan/apply, History undo, Audit, Doctor.
+- UI settings migrate to seed color and folder choices; old sidebar fields are ignored. Output folder is required before Sort, Dedup Stage, and AI label apply.
 
 ## Update 2026-12-25: dimension-aware bento expansion
 

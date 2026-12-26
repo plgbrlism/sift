@@ -51,34 +51,30 @@ Every command accepts `--json`. Add `--progress never` to hide progress output.
 ## Desktop app
 
 ```sh
-cargo run -p sift-gpui -- /path/to/photos
+cargo run -p sift-gpui --
 ```
 
-The app has five screens:
+The app opens one window. It shows no folder picker path by default and does not scan the current directory. The empty Library says `Choose pictures folder`. After you choose a pictures folder, the app asks for an output folder. Apply sheets show the output folder and let you change it.
 
-- **Library:** asymmetric bento photo grid with mixed tile sizes, search, filters, tile size, and a details panel.
-- **Overview:** show file counts, duplicate plan, date plan, and folders.
-- **Plan:** make a date plan, a duplicate plan, or a review page. Apply actions ask for confirmation.
-- **History:** show file actions. Undo asks for confirmation.
-- **Settings:** choose theme, tile size, date group, and folders.
+The top bar has a floating pill tab bar, a menu button, and window controls. There is no sidebar.
 
-The app remembers the theme, sidebar open state, tile size, details panel, and last screen. Thumbnails load in the background and stay in the cache folder.
+- **Library:** asymmetric bento grid for photos and videos, search, filters, tile size, and in-grid expansion. Details open as a small floating card.
+- **Sort:** date sorting by Year, Month, or Week. `Preview` is dry-run; `Apply` asks for confirmation.
+- **Dedup:** choose Exact, Creation, Resized, Similar, or Video matches. `Preview` plans, `Stage` moves copies to reversible staging, `Clean` moves copies to OS trash, and `Review` writes the local review page.
+- **AI:** optional build with `cargo run -p sift-gpui --features semantic --`. Download the model, index media, cluster media, label media, and sort by labels into the chosen output folder.
+- **History:** file actions and `Undo`. Undo asks for confirmation.
 
-Use the sidebar button or `Ctrl+B` to show or hide the sidebar. The open sidebar shows icons and labels. The closed sidebar shows icons only. Use the theme button in the header to switch between light and dark theme.
+The menu has Settings, Audit, and Doctor. Settings changes the theme, dynamic color seed, tile size, and folders. Dynamic color generates the Material 3 light and dark tonal roles from the selected seed color.
 
-Select a photo to expand its tile inside the grid. The expanded shape follows the photo: landscape photos grow wide, portrait photos grow tall, and square photos stay near square. The app chooses the largest fitting tile and keeps the photo near the clicked position. The tile grows with a short animation. Neighbors fill the space around it and move into place. The grid scrolls to keep the photo visible. Select another photo to move the expansion. Select the expanded tile again or press `Esc` to collapse it.
-
-The details panel shows the path, format, dimensions, orientation, size, and modified time.
+Photo expansion uses a short ease-out layout transition with no spring or overshoot. Thumbnails and video frames load in the background and stay in the cache folder.
 
 Keys:
 
-- `Ctrl+B`: show or hide the sidebar.
 - `Ctrl+F`: focus search.
-- `Ctrl+I`: show or hide the details panel.
 - `Ctrl+R`: rescan the folder.
 - `Ctrl+-`, `Ctrl+=`, `Ctrl+0`: change tile size.
 - `Ctrl+Shift+S`: open Settings.
-- `Esc`: collapse the expanded photo, close a dialog, or clear the selection.
+- `Esc`: collapse the expanded photo or close an overlay.
 
 The desktop app holds the data folder lock while it is open. A command-line command cannot write to the same data folder at the same time.
 

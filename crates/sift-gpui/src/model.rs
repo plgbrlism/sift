@@ -7,47 +7,42 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum Screen {
     Library,
-    Overview,
-    Plan,
+    Sort,
+    Dedup,
+    Ai,
     History,
-    Settings,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 5] = [
-        Screen::Library,
-        Screen::Overview,
-        Screen::Plan,
-        Screen::History,
-        Screen::Settings,
-    ];
+    pub fn available() -> &'static [Screen] {
+        #[cfg(feature = "semantic")]
+        {
+            &[
+                Screen::Library,
+                Screen::Sort,
+                Screen::Dedup,
+                Screen::Ai,
+                Screen::History,
+            ]
+        }
+        #[cfg(not(feature = "semantic"))]
+        {
+            &[
+                Screen::Library,
+                Screen::Sort,
+                Screen::Dedup,
+                Screen::History,
+            ]
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Screen::Library => "Library",
-            Screen::Overview => "Overview",
-            Screen::Plan => "Plan",
+            Screen::Sort => "Sort",
+            Screen::Dedup => "Dedup",
+            Screen::Ai => "AI",
             Screen::History => "History",
-            Screen::Settings => "Settings",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlanTab {
-    Dates,
-    Duplicates,
-    Review,
-}
-
-impl PlanTab {
-    pub const ALL: [PlanTab; 3] = [PlanTab::Dates, PlanTab::Duplicates, PlanTab::Review];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PlanTab::Dates => "Dates",
-            PlanTab::Duplicates => "Duplicates",
-            PlanTab::Review => "Review",
         }
     }
 }
@@ -82,20 +77,38 @@ pub enum OpKind {
     ApplyDates,
     PlanDedup,
     ApplyDedup,
+    Clean,
     Review,
     Undo,
+    Audit,
+    Doctor,
+    ModelsFetch,
+    Embed,
+    Cluster,
+    Classify,
+    OrganizePlan,
+    OrganizeApply,
 }
 
 impl OpKind {
     pub fn label(self) -> &'static str {
         match self {
-            OpKind::Scan => "Scan root",
-            OpKind::PlanDates => "Plan date sort",
-            OpKind::ApplyDates => "Apply date sort",
-            OpKind::PlanDedup => "Plan duplicates",
-            OpKind::ApplyDedup => "Apply duplicate staging",
-            OpKind::Review => "Generate review page",
-            OpKind::Undo => "Undo journaled moves",
+            OpKind::Scan => "Scan",
+            OpKind::PlanDates => "Sort plan",
+            OpKind::ApplyDates => "Sort files",
+            OpKind::PlanDedup => "Dedup plan",
+            OpKind::ApplyDedup => "Stage copies",
+            OpKind::Clean => "Clean files",
+            OpKind::Review => "Make review",
+            OpKind::Undo => "Undo",
+            OpKind::Audit => "Make audit",
+            OpKind::Doctor => "Run doctor",
+            OpKind::ModelsFetch => "Fetch model",
+            OpKind::Embed => "Index media",
+            OpKind::Cluster => "Cluster media",
+            OpKind::Classify => "Label media",
+            OpKind::OrganizePlan => "Label plan",
+            OpKind::OrganizeApply => "Sort labels",
         }
     }
 }
@@ -104,29 +117,29 @@ impl OpKind {
 pub enum ConfirmAction {
     ApplyDates,
     ApplyDedup,
+    CleanDedup,
+    Organize,
     Undo,
 }
 
 impl ConfirmAction {
     pub fn title(self) -> &'static str {
         match self {
-            ConfirmAction::ApplyDates => "Apply date sort?",
-            ConfirmAction::ApplyDedup => "Stage duplicate copies?",
-            ConfirmAction::Undo => "Undo journaled moves?",
+            ConfirmAction::ApplyDates => "Sort files?",
+            ConfirmAction::ApplyDedup => "Stage copies?",
+            ConfirmAction::CleanDedup => "Clean duplicates?",
+            ConfirmAction::Organize => "Copy labels?",
+            ConfirmAction::Undo => "Undo actions?",
         }
     }
 
-    pub fn detail(self) -> &'static str {
+    pub fn action(self) -> &'static str {
         match self {
-            ConfirmAction::ApplyDates => {
-                "Moves verified media into dated output folders. Reversible from History."
-            }
-            ConfirmAction::ApplyDedup => {
-                "Moves duplicate copies into reversible staging. Keepers stay in place."
-            }
-            ConfirmAction::Undo => {
-                "Restores staged moves and removes sift-created files after hash checks."
-            }
+            ConfirmAction::ApplyDates => "Sort files",
+            ConfirmAction::ApplyDedup => "Stage copies",
+            ConfirmAction::CleanDedup => "Clean files",
+            ConfirmAction::Organize => "Copy labels",
+            ConfirmAction::Undo => "Undo",
         }
     }
 }
@@ -224,6 +237,23 @@ pub struct UndoSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanSummary {
+    pub applied: bool,
+    pub groups: usize,
+    pub planned: usize,
+    pub moved: usize,
+    pub skipped: usize,
+    pub bytes_moved: i64,
+    pub errors: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiSummary {
+    pub step: String,
+    pub lines: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistorySummary {
     pub id: i64,
     pub ts: String,
@@ -261,12 +291,14 @@ pub enum UiPayload {
     DedupApplied(ApplySummary),
     Reviewed(ReviewSummary),
     Undone(UndoSummary),
+    Cleaned(CleanSummary),
+    Ai(AiSummary),
+    Notice(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppModel {
     pub screen: Screen,
-    pub plan_tab: PlanTab,
     pub granularity: GranularityChoice,
     pub root: PathBuf,
     pub out_dir: PathBuf,
@@ -284,6 +316,8 @@ pub struct AppModel {
     pub apply: Option<ApplySummary>,
     pub review: Option<ReviewSummary>,
     pub undo: Option<UndoSummary>,
+    pub clean: Option<CleanSummary>,
+    pub ai: Option<AiSummary>,
     pub overview: Option<OverviewSummary>,
     pub history: Vec<HistorySummary>,
 }
@@ -292,7 +326,6 @@ impl AppModel {
     pub fn new(root: PathBuf, out_dir: PathBuf, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
         Self {
             screen: Screen::Library,
-            plan_tab: PlanTab::Dates,
             granularity: GranularityChoice::Month,
             root,
             out_dir,
@@ -310,6 +343,8 @@ impl AppModel {
             apply: None,
             review: None,
             undo: None,
+            clean: None,
+            ai: None,
             overview: None,
             history: Vec::new(),
         }
@@ -317,11 +352,6 @@ impl AppModel {
 
     pub fn navigate(&mut self, screen: Screen) {
         self.screen = screen;
-        self.confirm = None;
-    }
-
-    pub fn set_plan_tab(&mut self, tab: PlanTab) {
-        self.plan_tab = tab;
         self.confirm = None;
     }
 
@@ -337,6 +367,8 @@ impl AppModel {
         self.apply = None;
         self.review = None;
         self.undo = None;
+        self.clean = None;
+        self.ai = None;
         self.error = None;
         self.confirm = None;
     }
@@ -404,89 +436,72 @@ impl AppModel {
         match payload {
             UiPayload::Scanned(scan) => {
                 let message = format!(
-                    "scan: {} media ({} images, {} videos), {} hashed, {} reused, {} errors",
-                    scan.files_found,
-                    scan.images,
-                    scan.videos,
-                    scan.hashed,
-                    scan.reused,
-                    scan.errors
+                    "Scanned {} files · {} errors",
+                    scan.files_found, scan.errors
                 );
                 self.scan = Some(scan);
                 message
             }
             UiPayload::Dates(timeline) => {
-                let action = if timeline.applied { "moved" } else { "planned" };
                 let message = if timeline.applied {
                     format!(
-                        "dates applied: {} files, {} dated, {} undated, {} groups, {} moved, {} errors",
-                        timeline.total_files,
-                        timeline.dated,
-                        timeline.undated,
-                        timeline.groups,
-                        timeline.placed,
-                        timeline.errors
+                        "Moved {} files · {} errors",
+                        timeline.placed, timeline.errors
                     )
                 } else {
                     format!(
-                        "dates plan: {} files, {} dated, {} undated, {} groups, {} ready to move, {} errors",
-                        timeline.total_files,
-                        timeline.dated,
-                        timeline.undated,
-                        timeline.groups,
-                        timeline.groups,
-                        timeline.errors
+                        "Plan: {} files · {} groups · {} errors",
+                        timeline.total_files, timeline.groups, timeline.errors
                     )
                 };
-                let message = format!("{message} ({action})");
                 self.dates = Some(timeline);
                 message
             }
             UiPayload::DedupPlanned(dedup) => {
                 let message = format!(
-                    "dedup plan: {} groups ({} review-only), {} removable copies, {} bytes, {} errors",
+                    "{} groups · {} copies · {}",
                     dedup.groups,
-                    dedup.review_groups,
                     dedup.copies,
-                    dedup.bytes_reclaimable,
-                    dedup.errors
+                    human_bytes_ui(dedup.bytes_reclaimable)
                 );
                 self.dedup = Some(dedup);
                 message
             }
             UiPayload::DedupApplied(apply) => {
                 let message = format!(
-                    "dedup apply: {} placed ({} linked, {} copied), {} skipped, {} conflicts, {} errors",
-                    apply.placed,
-                    apply.hardlinked,
-                    apply.copied,
-                    apply.skipped,
-                    apply.conflicts,
-                    apply.errors
+                    "{} moved · {} skipped · {} conflicts",
+                    apply.placed, apply.skipped, apply.conflicts
                 );
                 self.apply = Some(apply);
                 message
             }
             UiPayload::Reviewed(review) => {
-                let message = format!(
-                    "review: {} groups, {} copies, {} previews ({} unavailable) -> {}",
-                    review.groups,
-                    review.copies,
-                    review.thumbs_ok,
-                    review.thumbs_missing,
-                    review.html
-                );
+                let message = format!("{} groups · {} previews", review.groups, review.thumbs_ok);
                 self.review = Some(review);
                 message
             }
             UiPayload::Undone(undo) => {
                 let message = format!(
-                    "undo: restored {}, removed {}, skipped {}, {} errors in {} ms",
-                    undo.restored, undo.removed, undo.skipped, undo.errors, undo.elapsed_ms
+                    "Restored {} · removed {} · {} errors",
+                    undo.restored, undo.removed, undo.errors
                 );
                 self.undo = Some(undo);
                 message
             }
+            UiPayload::Cleaned(clean) => {
+                let message = format!(
+                    "{} moved · {} skipped · {} errors",
+                    clean.moved, clean.skipped, clean.errors
+                );
+                self.clean = Some(clean);
+                message
+            }
+            UiPayload::Ai(ai) => {
+                let message = format!("{} · {} items", ai.step, ai.lines.len());
+                self.ai = Some(ai);
+                message
+            }
+            UiPayload::Notice(notice) => notice,
         }
     }
 
@@ -510,6 +525,19 @@ impl AppModel {
     }
 }
 
+fn human_bytes_ui(bytes: i64) -> String {
+    let bytes = bytes.max(0) as f64;
+    if bytes >= 1_073_741_824.0 {
+        format!("{:.1} GB", bytes / 1_073_741_824.0)
+    } else if bytes >= 1_048_576.0 {
+        format!("{:.1} MB", bytes / 1_048_576.0)
+    } else if bytes >= 1024.0 {
+        format!("{:.1} KB", bytes / 1024.0)
+    } else {
+        format!("{} B", bytes as i64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,8 +555,7 @@ mod tests {
     fn screen_navigation_and_confirmation_reset() {
         let mut m = model();
         m.engine_opened(None);
-        m.navigate(Screen::Plan);
-        m.set_plan_tab(PlanTab::Duplicates);
+        m.navigate(Screen::Dedup);
         m.request_confirm(ConfirmAction::ApplyDedup);
         assert_eq!(m.confirm, Some(ConfirmAction::ApplyDedup));
         m.navigate(Screen::History);
@@ -568,7 +595,7 @@ mod tests {
             })),
         );
         assert!(m.busy.is_none());
-        assert!(m.last_result.as_deref().unwrap().contains("dates plan"));
+        assert!(m.last_result.as_deref().unwrap().contains("Plan"));
         assert_eq!(m.dates.as_ref().unwrap().groups, 2);
     }
 

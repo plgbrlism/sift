@@ -9,19 +9,21 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
     Focusable, FontWeight, ImageCache, ImageCacheError, ImageCacheItem, IntoElement, KeyBinding,
-    ListAlignment, ListOffset, ListState, ObjectFit, ParentElement, PathPromptOptions, Render,
-    RenderImage, Resource, SharedString, Styled, Subscription, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowOptions, div, hash, img, list, px, relative, rgb, rgba,
-    size,
+    ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, ParentElement, PathPromptOptions,
+    Render, RenderImage, Resource, SharedString, Styled, Subscription, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, hash,
+    img, list, px, relative, rgb, rgba, size,
 };
 use sift_core::error::ErrorCode;
 use sift_core::progress::{CancelToken, Progress, ProgressEvent};
 use sift_core::service::{CoreConfig, Engine, Overview};
 use sift_core::timeline::Granularity;
+#[cfg(feature = "semantic")]
+use sift_gpui::model::AiSummary;
 use sift_gpui::model::{
-    AppModel, ApplySummary, ConfirmAction, DedupSummary, GranularityChoice, HistorySummary, OpKind,
-    OverviewSummary, PlanTab, ProgressUpdate, ReviewSummary, ScanSummary, Screen, TimelineSummary,
-    UiError, UiPayload, UndoSummary,
+    AppModel, ApplySummary, CleanSummary, ConfirmAction, DedupSummary, GranularityChoice,
+    HistorySummary, OpKind, OverviewSummary, ProgressUpdate, ReviewSummary, ScanSummary, Screen,
+    TimelineSummary, UiError, UiPayload, UndoSummary,
 };
 use sift_gpui::settings::{ThemeSetting, TileDensity, UiSettings};
 use sift_gpui::thumbs::ThumbnailStore;
@@ -34,8 +36,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use sift_gpui::design::{
-    GRID_GAP, GRID_PADDING, HEADER_HEIGHT, Palette, RADIUS, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH,
-    TAB_HEIGHT, active, set_active,
+    DEFAULT_SEED, GRID_GAP, GRID_PADDING, Palette, RADIUS, TITLEBAR_HEIGHT, active, set_active,
 };
 use sift_gpui::library::{
     BentoBand, DEFAULT_LIMIT, ExpandedTile, Library, MediaFilter, MediaItem, aspect_orientation,
@@ -46,7 +47,6 @@ use sift_gpui::library::{
 gpui_kit::actions!(
     sift_desktop,
     [
-        ToggleSidebar,
         ToggleTheme,
         FocusSearch,
         OpenSettings,
@@ -54,7 +54,6 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
-        ToggleDetails,
         CloseOverlay
     ]
 );
@@ -65,6 +64,7 @@ const DEDUP_KINDS: [&str; 5] = ["exact", "creation", "resized", "similar", "vide
 enum WorkerCmd {
     Open,
     Refresh,
+    SetOut(PathBuf),
     Scan {
         root: PathBuf,
         cancel: CancelToken,
@@ -75,15 +75,38 @@ enum WorkerCmd {
         cancel: CancelToken,
     },
     PlanDedup {
+        kinds: Vec<String>,
         cancel: CancelToken,
     },
     ApplyDedup {
+        cancel: CancelToken,
+    },
+    Clean {
+        apply: bool,
         cancel: CancelToken,
     },
     Review {
         cancel: CancelToken,
     },
     Undo {
+        cancel: CancelToken,
+    },
+    Audit,
+    Doctor,
+    ModelsFetch {
+        cancel: CancelToken,
+    },
+    Embed {
+        cancel: CancelToken,
+    },
+    Cluster {
+        cancel: CancelToken,
+    },
+    Classify {
+        cancel: CancelToken,
+    },
+    Organize {
+        apply: bool,
         cancel: CancelToken,
     },
 }
@@ -114,7 +137,7 @@ fn recovery_note(recovery: &sift_core::apply::ReconcileReport) -> Option<String>
         return None;
     }
     Some(format!(
-        "startup recovery: {} adopted, {} failed, {} temp files removed",
+        "Recovered {} · failed {} · cleaned {}",
         recovery.adopted, recovery.failed, recovery.tmp_removed
     ))
 }
@@ -186,9 +209,27 @@ where
     let _ = tx.send(WorkerMsg::Finished { op, result });
 }
 
+#[cfg(feature = "semantic")]
+fn taxonomy_path(engine: &Engine) -> PathBuf {
+    engine.config().data_dir.join("taxonomy.toml")
+}
+
+#[cfg(feature = "semantic")]
+fn ensure_taxonomy(engine: &mut Engine) -> Result<PathBuf> {
+    let path = taxonomy_path(engine);
+    if !path.is_file() {
+        engine.taxonomy_init(&path, false)?;
+    }
+    Ok(path)
+}
+
 fn handle_cmd(engine: &mut Engine, tx: &Sender<WorkerMsg>, cmd: WorkerCmd) {
     match cmd {
         WorkerCmd::Open | WorkerCmd::Refresh => send_sync(engine, tx),
+        WorkerCmd::SetOut(out) => {
+            engine.set_out_dir(out);
+            send_sync(engine, tx);
+        }
         WorkerCmd::Scan { root, cancel } => {
             run_op(engine, tx, OpKind::Scan, cancel, |engine, progress| {
                 let outcome = engine.scan(std::slice::from_ref(&root), progress)?;
@@ -234,9 +275,8 @@ fn handle_cmd(engine: &mut Engine, tx: &Sender<WorkerMsg>, cmd: WorkerCmd) {
                 }))
             },
         ),
-        WorkerCmd::PlanDedup { cancel } => {
+        WorkerCmd::PlanDedup { kinds, cancel } => {
             run_op(engine, tx, OpKind::PlanDedup, cancel, |engine, progress| {
-                let kinds: Vec<String> = DEDUP_KINDS.iter().map(|s| s.to_string()).collect();
                 let plan = engine.plan_dedup(&kinds, progress)?;
                 Ok(UiPayload::DedupPlanned(DedupSummary {
                     groups: plan.groups.len(),
@@ -266,6 +306,20 @@ fn handle_cmd(engine: &mut Engine, tx: &Sender<WorkerMsg>, cmd: WorkerCmd) {
                 }))
             },
         ),
+        WorkerCmd::Clean { apply, cancel } => {
+            run_op(engine, tx, OpKind::Clean, cancel, |engine, progress| {
+                let report = engine.clean(None, apply, progress)?;
+                Ok(UiPayload::Cleaned(CleanSummary {
+                    applied: report.applied,
+                    groups: report.groups,
+                    planned: report.planned,
+                    moved: report.moved,
+                    skipped: report.skipped,
+                    bytes_moved: report.bytes_moved,
+                    errors: report.errors.len(),
+                }))
+            })
+        }
         WorkerCmd::Review { cancel } => {
             run_op(engine, tx, OpKind::Review, cancel, |engine, progress| {
                 let report = engine.review(None, progress)?;
@@ -291,12 +345,146 @@ fn handle_cmd(engine: &mut Engine, tx: &Sender<WorkerMsg>, cmd: WorkerCmd) {
                 }))
             })
         }
+        WorkerCmd::Audit => {
+            let cancel = CancelToken::new();
+            run_op(engine, tx, OpKind::Audit, cancel, |engine, _| {
+                let report = engine.audit(sift_core::audit::AuditFormat::Html, None)?;
+                Ok(UiPayload::Notice(format!("Audit · {}", report.path)))
+            })
+        }
+        WorkerCmd::Doctor => {
+            let cancel = CancelToken::new();
+            run_op(engine, tx, OpKind::Doctor, cancel, |engine, _| {
+                let report = engine.doctor(None)?;
+                Ok(UiPayload::Notice(format!("Doctor · {}", report.bundle)))
+            })
+        }
+        WorkerCmd::ModelsFetch { cancel } => run_op(
+            engine,
+            tx,
+            OpKind::ModelsFetch,
+            cancel,
+            |engine, progress| {
+                #[cfg(feature = "semantic")]
+                {
+                    let report = engine.models_fetch(None, progress)?;
+                    Ok(UiPayload::Ai(AiSummary {
+                        step: "Model".into(),
+                        lines: vec![
+                            ("Downloaded".into(), report.fetched.to_string()),
+                            ("Existing".into(), report.existing.to_string()),
+                            ("Bytes".into(), human_bytes(report.bytes as i64)),
+                        ],
+                    }))
+                }
+                #[cfg(not(feature = "semantic"))]
+                {
+                    let _ = (engine, progress);
+                    anyhow::bail!("semantic feature not built")
+                }
+            },
+        ),
+        WorkerCmd::Embed { cancel } => {
+            run_op(engine, tx, OpKind::Embed, cancel, |engine, progress| {
+                #[cfg(feature = "semantic")]
+                {
+                    let report = engine.embed(None, None, 4, progress)?;
+                    Ok(UiPayload::Ai(AiSummary {
+                        step: "Index".into(),
+                        lines: vec![
+                            ("Embedded".into(), report.embedded.to_string()),
+                            ("Failed".into(), report.failed.to_string()),
+                            ("Pending".into(), report.pending.to_string()),
+                        ],
+                    }))
+                }
+                #[cfg(not(feature = "semantic"))]
+                {
+                    let _ = (engine, progress);
+                    anyhow::bail!("semantic feature not built")
+                }
+            })
+        }
+        WorkerCmd::Cluster { cancel } => {
+            run_op(engine, tx, OpKind::Cluster, cancel, |engine, progress| {
+                #[cfg(feature = "semantic")]
+                {
+                    let report = engine.cluster(None, 0.80, 10, progress)?;
+                    Ok(UiPayload::Ai(AiSummary {
+                        step: "Cluster".into(),
+                        lines: vec![
+                            ("Clusters".into(), report.clusters.len().to_string()),
+                            ("Vectors".into(), report.vectors.to_string()),
+                            ("Errors".into(), report.errors.len().to_string()),
+                        ],
+                    }))
+                }
+                #[cfg(not(feature = "semantic"))]
+                {
+                    let _ = (engine, progress);
+                    anyhow::bail!("semantic feature not built")
+                }
+            })
+        }
+        WorkerCmd::Classify { cancel } => {
+            run_op(engine, tx, OpKind::Classify, cancel, |engine, progress| {
+                #[cfg(feature = "semantic")]
+                {
+                    let tax = ensure_taxonomy(engine)?;
+                    let report = engine.classify(tax, None, progress)?;
+                    Ok(UiPayload::Ai(AiSummary {
+                        step: "Label".into(),
+                        lines: vec![
+                            ("Classified".into(), report.classified.to_string()),
+                            ("Unknown".into(), report.unknown.to_string()),
+                            ("Errors".into(), report.errors.len().to_string()),
+                        ],
+                    }))
+                }
+                #[cfg(not(feature = "semantic"))]
+                {
+                    let _ = (engine, progress);
+                    anyhow::bail!("semantic feature not built")
+                }
+            })
+        }
+        WorkerCmd::Organize { apply, cancel } => run_op(
+            engine,
+            tx,
+            if apply {
+                OpKind::OrganizeApply
+            } else {
+                OpKind::OrganizePlan
+            },
+            cancel,
+            |engine, progress| {
+                #[cfg(feature = "semantic")]
+                {
+                    let tax = ensure_taxonomy(engine)?;
+                    let report = engine.organize(tax, None, apply, progress)?;
+                    Ok(UiPayload::Ai(AiSummary {
+                        step: "Labels".into(),
+                        lines: vec![
+                            ("Planned".into(), report.planned_files.to_string()),
+                            ("Placed".into(), report.placed.to_string()),
+                            ("Skipped".into(), report.skipped.to_string()),
+                        ],
+                    }))
+                }
+                #[cfg(not(feature = "semantic"))]
+                {
+                    let _ = (engine, progress);
+                    anyhow::bail!("semantic feature not built")
+                }
+            },
+        ),
     }
 }
 
 fn spawn_worker(config: CoreConfig, tx: Sender<WorkerMsg>) -> Sender<WorkerCmd> {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
     std::thread::spawn(move || {
+        let mut config = config;
         let mut engine: Option<Engine> = None;
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
@@ -312,6 +500,13 @@ fn spawn_worker(config: CoreConfig, tx: Sender<WorkerMsg>) -> Sender<WorkerCmd> 
                         let _ = tx.send(WorkerMsg::OpenFailed(to_ui_error(&format!("{err:#}"))));
                     }
                 },
+                WorkerCmd::SetOut(out) => {
+                    config.out_dir = out.clone();
+                    if let Some(open) = engine.as_mut() {
+                        open.set_out_dir(out);
+                        send_sync(open, &tx);
+                    }
+                }
                 other => match engine.as_mut() {
                     Some(open) => {
                         handle_cmd(open, &tx, other);
@@ -458,7 +653,7 @@ pub fn apply_component_theme(palette: Palette, cx: &mut App) {
 }
 
 pub fn install_theme(cx: &mut App) {
-    apply_component_theme(Palette::light(), cx);
+    apply_component_theme(Palette::from_seed(DEFAULT_SEED, false), cx);
 }
 
 fn effective_dark(setting: ThemeSetting, window: &Window) -> bool {
@@ -483,7 +678,7 @@ enum ButtonKind {
 
 fn action_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     kind: ButtonKind,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
@@ -505,10 +700,8 @@ fn action_button(
         })
         .when(matches!(kind, ButtonKind::Secondary), |button| {
             button
-                .bg(rgb(active().surface_container_lowest))
+                .bg(rgb(active().surface_container_low))
                 .text_color(rgb(active().on_surface))
-                .border_1()
-                .border_color(rgb(active().outline_variant))
                 .hover(|style| style.bg(rgb(active().surface_container_high)))
         })
         .when(matches!(kind, ButtonKind::Ghost), |button| {
@@ -531,7 +724,7 @@ fn action_button(
                 .border_color(rgb(active().error))
                 .hover(|style| style.bg(rgb(active().error_container)))
         })
-        .child(label)
+        .child(label.into())
 }
 
 fn icon_button(
@@ -556,11 +749,8 @@ fn icon_button(
 fn section_card() -> gpui_kit::Div {
     div()
         .w_full()
-        .bg(rgb(active().surface_container_lowest))
-        .border_1()
-        .border_color(rgb(active().outline_variant))
+        .bg(rgb(active().surface_container_low))
         .rounded(px(RADIUS))
-        .shadow_sm()
         .p(px(20.))
 }
 
@@ -873,6 +1063,9 @@ pub struct GalleryApp {
     bento_cache: Option<BentoCache>,
     transition: Option<GridTransition>,
     image_dims: HashMap<(PathBuf, u128), Option<(u32, u32)>>,
+    menu_open: bool,
+    settings_open: bool,
+    dedup_kinds: HashSet<String>,
 }
 
 struct BentoCache {
@@ -894,11 +1087,7 @@ impl GalleryApp {
         let settings_path = config.data_dir.join("ui.settings.json");
         let settings = UiSettings::load(&settings_path);
         let is_dark = effective_dark(settings.theme, window);
-        let palette = if is_dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        let palette = Palette::from_seed(settings.seed_color, is_dark);
         set_active(palette);
         apply_component_theme(palette, cx);
         let focus_handle = cx.focus_handle();
@@ -927,6 +1116,7 @@ impl GalleryApp {
             }
         });
         let filtered = Rc::new(filtered_indices(&library.items, MediaFilter::All));
+        let dedup_kinds = DEDUP_KINDS.iter().map(|kind| kind.to_string()).collect();
         let cache = cx.new(|cx| LruImageCache::new(IMAGE_CACHE_ITEMS, cx));
         let app = Self {
             model,
@@ -952,6 +1142,9 @@ impl GalleryApp {
             bento_cache: None,
             transition: None,
             image_dims: HashMap::new(),
+            menu_open: false,
+            settings_open: false,
+            dedup_kinds,
         };
         cx.spawn(async move |this, cx| {
             let mut alive = true;
@@ -999,11 +1192,7 @@ impl GalleryApp {
 
     fn refresh_palette(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.is_dark = effective_dark(self.settings.theme, window);
-        self.palette = if self.is_dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        self.palette = Palette::from_seed(self.settings.seed_color, self.is_dark);
         set_active(self.palette);
         apply_component_theme(self.palette, cx);
         cx.refresh_windows();
@@ -1023,12 +1212,6 @@ impl GalleryApp {
         self.transition = None;
         self.model.navigate(screen);
         self.settings.last_screen = screen;
-        self.persist_settings();
-        cx.notify();
-    }
-
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.settings.sidebar_open = !self.settings.sidebar_open;
         self.persist_settings();
         cx.notify();
     }
@@ -1053,14 +1236,14 @@ impl GalleryApp {
         self.set_theme_setting(next, window, cx);
     }
 
-    fn set_tile_density(&mut self, density: TileDensity, cx: &mut Context<Self>) {
-        self.settings.tile_density = density;
+    fn set_seed_color(&mut self, seed: u32, window: &Window, cx: &mut Context<Self>) {
+        self.settings.seed_color = seed & 0xff_ffff;
+        self.refresh_palette(window, cx);
         self.persist_settings();
-        cx.notify();
     }
 
-    fn toggle_details(&mut self, cx: &mut Context<Self>) {
-        self.settings.details_open = !self.settings.details_open;
+    fn set_tile_density(&mut self, density: TileDensity, cx: &mut Context<Self>) {
+        self.settings.tile_density = density;
         self.persist_settings();
         cx.notify();
     }
@@ -1198,15 +1381,6 @@ impl GalleryApp {
         .detach();
     }
 
-    fn on_action_toggle_sidebar(
-        &mut self,
-        _: &ToggleSidebar,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_sidebar(cx);
-    }
-
     fn on_action_toggle_theme(
         &mut self,
         _: &ToggleTheme,
@@ -1235,7 +1409,9 @@ impl GalleryApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate(Screen::Settings, cx);
+        self.settings_open = true;
+        self.menu_open = false;
+        cx.notify();
     }
 
     fn on_action_rescan(&mut self, _: &RescanApp, window: &mut Window, cx: &mut Context<Self>) {
@@ -1256,15 +1432,6 @@ impl GalleryApp {
         self.set_tile_density(TileDensity::Medium, cx);
     }
 
-    fn on_action_toggle_details(
-        &mut self,
-        _: &ToggleDetails,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_details(cx);
-    }
-
     fn on_action_close_overlay(
         &mut self,
         _: &CloseOverlay,
@@ -1276,6 +1443,10 @@ impl GalleryApp {
         }
         if self.model.confirm.is_some() {
             self.model.clear_confirm();
+        } else if self.settings_open {
+            self.settings_open = false;
+        } else if self.menu_open {
+            self.menu_open = false;
         } else if self.model.error.is_some() {
             self.model.clear_error();
         } else if let Some(selected) = self.selected {
@@ -1325,6 +1496,11 @@ impl GalleryApp {
 
     fn scan(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let root = self.model.root.clone();
+        if root.as_os_str().is_empty() {
+            self.model.error = Some(UiError::new("invalid_input", "Choose folder"));
+            cx.notify();
+            return;
+        }
         self.start_op(
             OpKind::Scan,
             move |cancel| WorkerCmd::Scan { root, cancel },
@@ -1346,9 +1522,22 @@ impl GalleryApp {
     }
 
     fn plan_dedup(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let kinds: Vec<String> = DEDUP_KINDS
+            .iter()
+            .filter(|kind| self.dedup_kinds.contains(**kind))
+            .map(|kind| (*kind).to_string())
+            .collect();
+        if kinds.is_empty() {
+            self.model.error = Some(UiError::new("invalid_input", "Choose kinds"));
+            cx.notify();
+            return;
+        }
         self.start_op(
             OpKind::PlanDedup,
-            move |cancel| WorkerCmd::PlanDedup { cancel },
+            move |cancel| WorkerCmd::PlanDedup {
+                kinds: kinds.clone(),
+                cancel,
+            },
             cx,
         );
     }
@@ -1402,6 +1591,22 @@ impl GalleryApp {
                 move |cancel| WorkerCmd::ApplyDedup { cancel },
                 cx,
             ),
+            ConfirmAction::CleanDedup => self.start_op(
+                OpKind::Clean,
+                move |cancel| WorkerCmd::Clean {
+                    apply: true,
+                    cancel,
+                },
+                cx,
+            ),
+            ConfirmAction::Organize => self.start_op(
+                OpKind::OrganizeApply,
+                move |cancel| WorkerCmd::Organize {
+                    apply: true,
+                    cancel,
+                },
+                cx,
+            ),
             ConfirmAction::Undo => {
                 self.start_op(OpKind::Undo, move |cancel| WorkerCmd::Undo { cancel }, cx)
             }
@@ -1417,11 +1622,6 @@ impl GalleryApp {
 
     fn dismiss_error(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.model.clear_error();
-        cx.notify();
-    }
-
-    fn set_plan_tab(&mut self, tab: PlanTab, cx: &mut Context<Self>) {
-        self.model.set_plan_tab(tab);
         cx.notify();
     }
 
@@ -1463,6 +1663,10 @@ impl GalleryApp {
     }
 
     fn reload_library(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.model.root.as_os_str().is_empty() {
+            cx.notify();
+            return;
+        }
         match scan_media(&self.model.root, DEFAULT_LIMIT) {
             Ok(library) => self.apply_library(library, cx),
             Err(err) => self.model.error = Some(to_ui_error(&err)),
@@ -1470,12 +1674,12 @@ impl GalleryApp {
         cx.notify();
     }
 
-    fn open_picker(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn choose_library_dir(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose a photo folder".into()),
+            prompt: Some("Choose pictures folder".into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = receiver.await
@@ -1483,8 +1687,23 @@ impl GalleryApp {
                 && let Ok(library) = scan_media(&root, DEFAULT_LIMIT)
             {
                 let _ = this.update(cx, |app, cx| {
-                    app.model.set_root(root);
+                    app.model.set_root(root.clone());
+                    app.settings.library_root = Some(root.clone());
                     app.apply_library(library, cx);
+                    app.persist_settings();
+                    if app.model.ready {
+                        app.start_op(
+                            OpKind::Scan,
+                            move |cancel| WorkerCmd::Scan {
+                                root: root.clone(),
+                                cancel,
+                            },
+                            cx,
+                        );
+                    }
+                    if app.settings.out_dir.is_none() {
+                        app.choose_output_dir(cx);
+                    }
                     cx.notify();
                 });
             }
@@ -1492,188 +1711,78 @@ impl GalleryApp {
         .detach();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.settings.sidebar_open;
-        let target_width = if open {
-            SIDEBAR_WIDTH
-        } else {
-            SIDEBAR_COLLAPSED_WIDTH
-        };
-        let start_width = if open {
-            SIDEBAR_COLLAPSED_WIDTH
-        } else {
-            SIDEBAR_WIDTH
-        };
-        let content_width = target_width;
-        let palette = active();
-        let nav = Screen::ALL.into_iter().enumerate().map(|(index, screen)| {
-            let selected_nav = self.model.screen == screen;
-            let icon = match screen {
-                Screen::Library => IconName::Images,
-                Screen::Overview => IconName::LayoutGrid,
-                Screen::Plan => IconName::ListChecks,
-                Screen::History => IconName::Clock,
-                Screen::Settings => IconName::Settings,
-            };
-            let text_color = if selected_nav {
-                palette.on_primary_container
-            } else {
-                palette.on_surface_variant
-            };
-            div()
-                .id(("nav", index))
-                .when(open, |item| {
-                    item.h(px(40.))
-                        .px(px(12.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                })
-                .when(!open, |item| {
-                    item.size(px(40.))
-                        .mx(px(8.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                })
-                .rounded(px(RADIUS))
-                .cursor_pointer()
-                .text_color(rgb(text_color))
-                .aria_label(screen.label())
-                .aria_selected(selected_nav)
-                .when(selected_nav, |item| item.bg(rgb(palette.primary_container)))
-                .when(!selected_nav, |item| {
-                    item.hover(|style| style.bg(rgb(palette.surface_container_high)))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.navigate(screen, cx);
-                }))
-                .child(Icon::new(icon).size(px(18.)).text_color(rgb(text_color)))
-                .when(open, |item| {
-                    item.child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(if selected_nav {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(screen.label()),
-                    )
-                })
-        });
-        let inner = div()
-            .w(px(content_width))
-            .h_full()
-            .bg(rgb(palette.surface_container_low))
-            .border_r_1()
-            .border_color(rgb(palette.outline_variant))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(HEADER_HEIGHT))
-                    .when(open, |brand| brand.px(px(20.)))
-                    .when(!open, |brand| brand.justify_center())
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .rounded(px(RADIUS))
-                            .bg(rgb(palette.primary))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(palette.on_primary))
-                            .child("s"),
-                    )
-                    .when(open, |brand| {
-                        brand.child(
-                            div()
-                                .text_size(px(18.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(palette.on_surface))
-                                .child("sift"),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .px(px(if open { 12. } else { 0. }))
-                    .pt(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children(nav),
-            )
-            .child(div().flex_1())
-            .when(open, |sidebar| {
-                sidebar.child(
-                    div()
-                        .px(px(20.))
-                        .pb(px(16.))
-                        .text_size(px(11.))
-                        .text_color(rgb(palette.on_surface_variant))
-                        .child("Ctrl+B hides this bar"),
-                )
-            });
-        div()
-            .h_full()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .with_animation(
-                if open {
-                    "sidebar-width-open"
-                } else {
-                    "sidebar-width-closed"
-                },
-                Animation::new(Duration::from_millis(180)),
-                move |element, t| element.w(px(start_width + (target_width - start_width) * t)),
-            )
-            .child(inner)
+    fn open_picker(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose_library_dir(cx);
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (icon, label) = if self.settings.sidebar_open {
-            (IconName::PanelLeftClose, "Hide sidebar")
-        } else {
-            (IconName::PanelLeftOpen, "Show sidebar")
-        };
-        let theme_icon = if self.is_dark {
-            IconName::Sun
-        } else {
-            IconName::Moon
-        };
-        div()
-            .h(px(HEADER_HEIGHT))
-            .w_full()
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .bg(rgb(active().surface))
-            .border_b_1()
-            .border_color(rgb(active().outline_variant))
-            .child(
-                icon_button("toggle-sidebar", icon, label)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-            )
-            .child(
-                div()
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(active().on_surface))
-                    .child(self.model.screen.label()),
-            )
-            .child(div().flex_1())
-            .child(
-                icon_button("toggle-theme", theme_icon, "Switch light or dark theme")
-                    .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
-            )
+    fn choose_output_dir(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose output folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut paths))) = receiver.await
+                && let Some(out) = paths.pop()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.model.out_dir = out.clone();
+                    app.settings.out_dir = Some(out.clone());
+                    app.persist_settings();
+                    let _ = app.cmd_tx.send(WorkerCmd::SetOut(out));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn choose_output_click(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose_output_dir(cx);
+    }
+
+    fn toggle_dedup_kind(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        if !self.dedup_kinds.remove(kind) {
+            self.dedup_kinds.insert(kind.to_string());
+        }
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = !self.menu_open;
+        self.settings_open = false;
+        cx.notify();
+    }
+
+    fn close_overlays(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.settings_open = false;
+        cx.notify();
+    }
+
+    fn open_settings_sheet(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.settings_open = true;
+        cx.notify();
+    }
+
+    fn run_audit(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.start_op(OpKind::Audit, |_| WorkerCmd::Audit, cx);
+    }
+
+    fn run_doctor(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.start_op(OpKind::Doctor, |_| WorkerCmd::Doctor, cx);
+    }
+
+    fn back_to_grid(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(selected) = self.selected.take() {
+            let _ = selected;
+        }
+        self.transition = None;
+        cx.notify();
     }
 
     fn render_banners(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1783,18 +1892,7 @@ impl GalleryApp {
     }
 
     fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let sidebar_width = if self.settings.sidebar_open {
-            SIDEBAR_WIDTH
-        } else {
-            SIDEBAR_COLLAPSED_WIDTH
-        };
-        let details_width = if self.settings.details_open {
-            264.0
-        } else {
-            0.0
-        };
-        let content_width =
-            (window.viewport_size().width.as_f32() - sidebar_width - details_width).max(320.0);
+        let content_width = window.viewport_size().width.as_f32().max(320.0);
         let density = self.settings.tile_density;
         let columns = grid_columns_for(content_width, density.base_width());
         let usable =
@@ -1802,7 +1900,7 @@ impl GalleryApp {
         let cell = (usable / columns as f32).max(48.0);
         let gap = GRID_GAP;
         let grid_view_height =
-            (window.viewport_size().height.as_f32() - HEADER_HEIGHT - GRID_TOOLBAR_HEIGHT)
+            (window.viewport_size().height.as_f32() - TITLEBAR_HEIGHT - GRID_TOOLBAR_HEIGHT)
                 .max(220.0);
         if self.transition.as_ref().is_some_and(|transition| {
             transition.columns != columns
@@ -1887,7 +1985,7 @@ impl GalleryApp {
                 .map(|(index, filter)| {
                     let active = self.filter == filter;
                     action_button(
-                        ["filter-all", "filter-jpg", "filter-png", "filter-webp"][index],
+                        ["filter-all", "filter-jpg", "filter-png", "filter-video"][index],
                         filter.label(),
                         if active {
                             ButtonKind::Primary
@@ -1898,32 +1996,36 @@ impl GalleryApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
                 }),
         );
-        let details_icon = if self.settings.details_open {
-            IconName::PanelRightClose
-        } else {
-            IconName::PanelRightOpen
-        };
+        let output_label = self
+            .settings
+            .out_dir
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Choose output".into());
         let toolbar = div()
-            .h(px(56.))
+            .h(px(GRID_TOOLBAR_HEIGHT))
             .w_full()
             .px(px(GRID_PADDING))
             .flex()
             .items_center()
             .gap(px(10.))
-            .border_b_1()
-            .border_color(rgb(active().outline_variant))
-            .child(Input::new(&self.search_input).w(px(230.)))
+            .child(Input::new(&self.search_input).w(px(220.)))
             .child(filter_tabs)
             .child(div().flex_1())
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(active().on_surface_variant))
-                    .child(format!(
-                        "{} of {} images",
-                        self.filtered.len(),
-                        self.total_found
-                    )),
+                    .child(format!("{} / {}", self.filtered.len(), self.total_found)),
+            )
+            .child(
+                action_button("scan-library", "Scan", ButtonKind::Primary)
+                    .on_click(cx.listener(Self::scan)),
+            )
+            .child(
+                action_button("choose-output", output_label, ButtonKind::Secondary)
+                    .on_click(cx.listener(Self::choose_output_click)),
             )
             .child(
                 icon_button("zoom-out", IconName::Minus, "Smaller tiles").on_click(cx.listener(
@@ -1934,23 +2036,12 @@ impl GalleryApp {
                 )),
             )
             .child(
-                div()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(active().on_surface_variant))
-                    .child(density.label()),
-            )
-            .child(
                 icon_button("zoom-in", IconName::Plus, "Larger tiles").on_click(cx.listener(
                     |this, _, _, cx| {
                         let next = this.settings.tile_density.next();
                         this.set_tile_density(next, cx);
                     },
                 )),
-            )
-            .child(
-                icon_button("toggle-details", details_icon, "Toggle details panel")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
             )
             .child(
                 icon_button("choose-root", IconName::FolderOpen, "Choose folder")
@@ -1960,7 +2051,13 @@ impl GalleryApp {
                 icon_button("rescan-library", IconName::RefreshCw, "Rescan folder")
                     .on_click(cx.listener(Self::reload_library)),
             );
+        let root_chosen = !self.model.root.as_os_str().is_empty();
         let grid: AnyElement = if bands.is_empty() {
+            let label = if root_chosen {
+                "No media"
+            } else {
+                "Choose pictures folder"
+            };
             div()
                 .flex_1()
                 .w_full()
@@ -1970,27 +2067,30 @@ impl GalleryApp {
                 .p(px(24.))
                 .child(
                     div()
-                        .max_w(px(420.))
                         .flex()
                         .flex_col()
-                        .gap(px(8.))
+                        .gap(px(16.))
                         .items_center()
                         .child(
                             div()
-                                .text_size(px(16.))
+                                .text_size(px(20.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(active().on_surface))
-                                .child("No images to show"),
+                                .child(label),
                         )
-                        .child(helper_text("Choose another folder or clear the search.")),
+                        .child(
+                            action_button("empty-choose", "Choose folder", ButtonKind::Primary)
+                                .on_click(cx.listener(Self::open_picker)),
+                        ),
                 )
                 .into_any_element()
         } else {
+            let bands_for_list = bands.clone();
             let content: AnyElement = if let Some(transition) = self.transition.as_ref() {
                 self.render_transition_grid(transition, &items, &filtered, &cache, &thumbs, &view)
             } else {
                 list(self.grid_list.clone(), move |band_index, _window, _cx| {
-                    let band = &bands[band_index];
+                    let band = &bands_for_list[band_index];
                     let mut children: Vec<AnyElement> = Vec::with_capacity(band.tiles.len());
                     for tile in &band.tiles {
                         let item_index = filtered[tile.item_index];
@@ -2042,8 +2142,14 @@ impl GalleryApp {
                 .child(content)
                 .into_any_element()
         };
-        let details: AnyElement = if self.settings.details_open {
-            self.render_details_panel().into_any_element()
+        let has_bands = !bands.is_empty();
+        let details: AnyElement = if self.selected.is_some() && has_bands {
+            div()
+                .absolute()
+                .left(px(GRID_PADDING))
+                .bottom(px(GRID_PADDING))
+                .child(self.render_details_panel())
+                .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -2056,6 +2162,7 @@ impl GalleryApp {
             .child(toolbar)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h(px(0.))
                     .w_full()
@@ -2180,26 +2287,8 @@ impl GalleryApp {
 
     fn render_details_panel(&self) -> impl IntoElement {
         let palette = active();
-        let content = div()
-            .w(px(264.))
-            .h_full()
-            .flex_shrink_0()
-            .bg(rgb(palette.surface_container_low))
-            .border_l_1()
-            .border_color(rgb(palette.outline_variant))
-            .p(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(palette.on_surface))
-                    .child("Details"),
-            );
         let Some(path) = self.selected.and_then(|index| self.items.get(index)) else {
-            return content.child(helper_text("Select a photo to see its details."));
+            return div();
         };
         let meta = std::fs::metadata(&path.path).ok();
         let mod_time = meta
@@ -2230,304 +2319,252 @@ impl GalleryApp {
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(10.))
                         .text_color(rgb(palette.on_surface_variant))
                         .child(label),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(12.))
                         .text_color(rgb(palette.on_surface))
                         .truncate()
                         .child(value),
                 )
         };
-        content
+        div()
+            .w(px(280.))
+            .bg(rgb(palette.surface_container_high))
+            .rounded(px(RADIUS))
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(palette.on_surface))
                     .truncate()
                     .child(path.name.clone()),
             )
-            .child(row("Path", path.path.display().to_string()))
             .child(row("Format", path.ext.to_ascii_uppercase()))
             .child(row("Dimensions", dimensions))
             .child(row("Size", size))
             .child(row("Modified", mod_time))
     }
 
-    fn render_overview(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let overview = self.model.overview.clone();
-        let mut content = div()
-            .id("overview-scroll")
-            .flex_1()
-            .min_h(px(0.))
+    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewing = self.model.screen == Screen::Library && self.selected.is_some();
+        let mut bar = div()
+            .id("titlebar")
+            .h(px(TITLEBAR_HEIGHT))
             .w_full()
-            .overflow_y_scroll()
-            .px(px(24.))
-            .py(px(20.))
+            .px(px(12.))
             .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(helper_text("Local photo library summary."))
-                    .child(
+            .items_center()
+            .gap(px(10.))
+            .window_control_area(WindowControlArea::Drag);
+        if viewing {
+            let name = self
+                .selected
+                .and_then(|index| self.items.get(index))
+                .map(|item| item.name.clone())
+                .unwrap_or_default();
+            bar = bar
+                .child(
+                    icon_button("viewer-back", IconName::ArrowLeft, "Back")
+                        .on_click(cx.listener(Self::back_to_grid)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(name),
+                );
+        } else {
+            let tabs = Screen::available()
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, screen)| {
+                    let selected = self.model.screen == screen;
+                    div()
+                        .id(("tab", index))
+                        .h(px(36.))
+                        .px(px(16.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .font_weight(if selected {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .bg(if selected {
+                            rgb(active().primary_container)
+                        } else {
+                            rgb(active().surface_container_low)
+                        })
+                        .text_color(if selected {
+                            rgb(active().on_primary_container)
+                        } else {
+                            rgb(active().on_surface_variant)
+                        })
+                        .hover(|style| style.bg(rgb(active().surface_container_high)))
+                        .aria_selected(selected)
+                        .on_click(cx.listener(move |this, _, _, cx| this.navigate(screen, cx)))
+                        .child(screen.label())
+                });
+            bar = bar
+                .child(
+                    div()
+                        .id("brand")
+                        .w(px(110.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Screen::Library, cx)))
+                        .child(
+                            div()
+                                .size(px(26.))
+                                .rounded(px(8.))
+                                .bg(rgb(active().primary))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(active().on_primary))
+                                .child("s"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("sift"),
+                        ),
+                )
+                .child(
+                    div().flex_1().flex().justify_center().child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(
-                                action_button("scan-root", "Scan folder", ButtonKind::Primary)
-                                    .on_click(cx.listener(Self::scan)),
-                            )
-                            .child(
-                                action_button(
-                                    "overview-choose",
-                                    "Choose folder",
-                                    ButtonKind::Secondary,
-                                )
-                                .on_click(cx.listener(Self::open_picker)),
-                            )
-                            .child(
-                                action_button("refresh-overview", "Refresh", ButtonKind::Ghost)
-                                    .on_click(cx.listener(Self::refresh_worker)),
-                            ),
+                            .gap(px(4.))
+                            .p(px(4.))
+                            .rounded_full()
+                            .bg(rgb(active().surface_container_low))
+                            .children(tabs),
                     ),
-            )
-            .child(
-                section_card()
-                    .flex()
-                    .items_center()
-                    .gap(px(40.))
-                    .flex_wrap()
-                    .child(metric(
-                        "Files",
-                        overview
-                            .as_ref()
-                            .map(|o| o.files.to_string())
-                            .unwrap_or_else(|| "0".into()),
-                    ))
-                    .child(metric(
-                        "Images",
-                        overview
-                            .as_ref()
-                            .map(|o| o.images.to_string())
-                            .unwrap_or_else(|| "0".into()),
-                    ))
-                    .child(metric(
-                        "Videos",
-                        overview
-                            .as_ref()
-                            .map(|o| o.videos.to_string())
-                            .unwrap_or_else(|| "0".into()),
-                    ))
-                    .child(metric(
-                        "Unique hashes",
-                        overview
-                            .as_ref()
-                            .map(|o| o.unique_hashes.to_string())
-                            .unwrap_or_else(|| "0".into()),
-                    ))
-                    .child(metric(
-                        "History",
-                        overview
-                            .as_ref()
-                            .map(|o| o.history_entries.to_string())
-                            .unwrap_or_else(|| "0".into()),
-                    )),
-            );
-        if let Some(o) = overview.clone() {
-            content = content.child(
-                div()
-                    .flex()
-                    .gap(px(32.))
-                    .flex_wrap()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(260.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(section_heading("Duplicates"))
-                            .when(o.dedup_groups == 0, |section| {
-                                section.child(helper_text("No duplicate plan yet."))
-                            })
-                            .when(o.dedup_groups > 0, |section| {
-                                section
-                                    .child(helper_text(format!(
-                                        "{} groups · {} copies to stage · {} review only",
-                                        o.dedup_groups, o.dedup_copies, o.dedup_review_groups
-                                    )))
-                                    .child(helper_text(format!(
-                                        "Reclaimable: {}",
-                                        human_bytes(o.dedup_bytes_reclaimable)
-                                    )))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(260.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(section_heading("Date sort"))
-                            .when(o.dates_files == 0, |section| {
-                                section.child(helper_text("No date plan yet."))
-                            })
-                            .when(o.dates_files > 0, |section| {
-                                section.child(helper_text(format!(
-                                    "{} files · {} dated · {} undated",
-                                    o.dates_files, o.dates_dated, o.dates_undated
-                                )))
-                            }),
-                    ),
-            );
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(section_heading("Folders"))
-                    .when(o.roots.is_empty(), |section| {
-                        section.child(helper_text("No folder has been scanned yet."))
-                    })
-                    .children(o.roots.iter().map(|(id, path)| {
-                        div()
-                            .flex()
-                            .gap(px(12.))
-                            .text_size(px(13.))
-                            .child(
-                                div()
-                                    .w(px(140.))
-                                    .truncate()
-                                    .text_color(rgb(active().on_surface_variant))
-                                    .child(id.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_color(rgb(active().on_surface))
-                                    .child(path.clone()),
-                            )
-                            .into_any_element()
-                    })),
-            );
+                );
         }
-        if let Some(scan) = &self.model.scan {
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(section_heading("Last scan"))
-                    .child(helper_text(format!(
-                        "{} media · {} images · {} videos · {} hashed · {} reused · {} errors",
-                        scan.files_found,
-                        scan.images,
-                        scan.videos,
-                        scan.hashed,
-                        scan.reused,
-                        scan.errors
-                    ))),
-            );
-        }
-        content.into_any_element()
-    }
-
-    fn render_plan(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tabs = div()
-            .h(px(TAB_HEIGHT))
-            .w_full()
-            .px(px(24.))
+        let controls = div()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(rgb(active().outline_variant))
-            .children(PlanTab::ALL.into_iter().enumerate().map(|(index, tab)| {
-                let selected_tab = self.model.plan_tab == tab;
-                div()
-                    .id(("plan-tab", index))
-                    .h_full()
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .border_b_2()
-                    .when(selected_tab, |element| {
-                        element.border_color(rgb(active().primary))
-                    })
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if selected_tab {
-                        rgb(active().primary)
-                    } else {
-                        rgb(active().on_surface_variant)
-                    })
-                    .hover(|style| style.text_color(rgb(active().on_surface)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_plan_tab(tab, cx)))
-                    .child(tab.label())
-            }));
-        let body: AnyElement = match self.model.plan_tab {
-            PlanTab::Dates => self.render_dates_tab(cx).into_any_element(),
-            PlanTab::Duplicates => self.render_dedup_tab(cx).into_any_element(),
-            PlanTab::Review => self.render_review_tab(cx).into_any_element(),
-        };
-        div()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(tabs)
-            .child(body)
-            .into_any_element()
+            .gap(px(2.))
+            .child(
+                icon_button("menu", IconName::Menu, "Menu").on_click(cx.listener(Self::open_menu)),
+            )
+            .child(window_button(
+                "window-min",
+                IconName::WindowMinimize,
+                "Minimize",
+                WindowButtonAction::Minimize,
+            ))
+            .child(window_button(
+                "window-max",
+                IconName::WindowMaximize,
+                "Maximize",
+                WindowButtonAction::Maximize,
+            ))
+            .child(window_button(
+                "window-close",
+                IconName::WindowClose,
+                "Close",
+                WindowButtonAction::Close,
+            ));
+        bar.child(controls)
     }
 
-    fn render_dates_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        modal_overlay(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(section_heading("Menu"))
+                .child(
+                    action_button("menu-settings", "Settings", ButtonKind::Ghost)
+                        .on_click(cx.listener(Self::open_settings_sheet)),
+                )
+                .child(
+                    action_button("menu-audit", "Audit", ButtonKind::Ghost)
+                        .on_click(cx.listener(Self::run_audit)),
+                )
+                .child(
+                    action_button("menu-doctor", "Doctor", ButtonKind::Ghost)
+                        .on_click(cx.listener(Self::run_doctor)),
+                )
+                .child(
+                    action_button("menu-close", "Close", ButtonKind::Secondary)
+                        .on_click(cx.listener(Self::close_overlays)),
+                ),
+        )
+        .into_any_element()
+    }
+
+    fn render_sort(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let granularity = self.model.granularity;
         let mut content = div()
-            .id("plan-dates-scroll")
+            .id("sort-scroll")
             .flex_1()
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .px(px(24.))
+            .px(px(GRID_PADDING))
             .py(px(20.))
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(helper_text(
-                "Group files by capture date. Plans do not move files. Apply asks for confirmation.",
-            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .children(GranularityChoice::ALL.into_iter().map(|choice| {
+                        action_button(
+                            match choice {
+                                GranularityChoice::Year => "sort-year",
+                                GranularityChoice::Month => "sort-month",
+                                GranularityChoice::Week => "sort-week",
+                            },
+                            choice.label(),
+                            if granularity == choice {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Secondary
+                            },
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.set_granularity(choice, cx)),
+                        )
+                    }))
+                    .child(div().flex_1())
                     .child(
-                        action_button("plan-dates", "Plan dates", ButtonKind::Primary)
+                        action_button("plan-dates", "Preview", ButtonKind::Primary)
                             .on_click(cx.listener(Self::plan_dates)),
                     )
                     .child(
-                        action_button("apply-dates", "Apply dates...", ButtonKind::Secondary)
-                            .on_click(cx.listener(|this, event, window, cx| {
+                        action_button("apply-dates", "Apply", ButtonKind::Secondary).on_click(
+                            cx.listener(|this, event, window, cx| {
                                 this.ask_confirm(ConfirmAction::ApplyDates, event, window, cx)
-                            })),
-                    )
-                    .child(helper_text(format!(
-                        "Group by {}.",
-                        self.model.granularity.label()
-                    ))),
+                            }),
+                        ),
+                    ),
             );
         if let Some(dates) = &self.model.dates {
             content = content.child(
@@ -2541,52 +2578,79 @@ impl GalleryApp {
                     .child(metric("Undated", dates.undated.to_string()))
                     .child(metric("Groups", dates.groups.to_string()))
                     .child(metric("Moved", dates.placed.to_string()))
-                    .child(metric(
-                        "Status",
-                        if dates.applied {
-                            "Applied".into()
-                        } else {
-                            "Dry-run".into()
-                        },
-                    )),
+                    .child(metric("Errors", dates.errors.to_string())),
             );
-            content = content.child(helper_text(format!(
-                "Copied {} · linked {} · skipped {} · dedup skipped {} · errors {}",
-                dates.copied, dates.hardlinked, dates.skipped, dates.skipped_dedup, dates.errors
-            )));
         }
-        content
+        content.into_any_element()
     }
 
-    fn render_dedup_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_dedup(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let kinds = div().flex().items_center().gap(px(6.)).children(
+            DEDUP_KINDS.into_iter().enumerate().map(|(index, kind)| {
+                let label = match kind {
+                    "exact" => "Exact",
+                    "creation" => "Creation",
+                    "resized" => "Resized",
+                    "similar" => "Similar",
+                    _ => "Video",
+                };
+                let on = self.dedup_kinds.contains(kind);
+                action_button(
+                    [
+                        "kind-exact",
+                        "kind-creation",
+                        "kind-resized",
+                        "kind-similar",
+                        "kind-video",
+                    ][index],
+                    label,
+                    if on {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_dedup_kind(kind, cx)))
+            }),
+        );
         let mut content = div()
-            .id("plan-dedup-scroll")
+            .id("dedup-scroll")
             .flex_1()
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .px(px(24.))
+            .px(px(GRID_PADDING))
             .py(px(20.))
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(helper_text(
-                "Find duplicate copies. Apply moves copies to staging and keeps one keeper.",
-            ))
+            .child(kinds)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        action_button("plan-dedup", "Plan duplicates", ButtonKind::Primary)
+                        action_button("plan-dedup", "Preview", ButtonKind::Primary)
                             .on_click(cx.listener(Self::plan_dedup)),
                     )
                     .child(
-                        action_button("apply-dedup", "Apply duplicates...", ButtonKind::Secondary)
-                            .on_click(cx.listener(|this, event, window, cx| {
+                        action_button("apply-dedup", "Stage", ButtonKind::Secondary).on_click(
+                            cx.listener(|this, event, window, cx| {
                                 this.ask_confirm(ConfirmAction::ApplyDedup, event, window, cx)
-                            })),
+                            }),
+                        ),
+                    )
+                    .child(
+                        action_button("clean-dedup", "Clean", ButtonKind::Secondary).on_click(
+                            cx.listener(|this, event, window, cx| {
+                                this.ask_confirm(ConfirmAction::CleanDedup, event, window, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        action_button("review-dedup", "Review", ButtonKind::Secondary)
+                            .on_click(cx.listener(Self::generate_review)),
                     ),
             );
         if let Some(dedup) = &self.model.dedup {
@@ -2598,8 +2662,8 @@ impl GalleryApp {
                     .flex_wrap()
                     .child(metric("Groups", dedup.groups.to_string()))
                     .child(metric("Copies", dedup.copies.to_string()))
-                    .child(metric("Review only", dedup.review_groups.to_string()))
-                    .child(metric("Reclaimable", human_bytes(dedup.bytes_reclaimable)))
+                    .child(metric("Review", dedup.review_groups.to_string()))
+                    .child(metric("Bytes", human_bytes(dedup.bytes_reclaimable)))
                     .child(metric("Errors", dedup.errors.to_string())),
             );
         }
@@ -2610,37 +2674,25 @@ impl GalleryApp {
                     .items_center()
                     .gap(px(32.))
                     .flex_wrap()
-                    .child(metric("Placed", apply.placed.to_string()))
-                    .child(metric("Linked", apply.hardlinked.to_string()))
-                    .child(metric("Copied", apply.copied.to_string()))
+                    .child(metric("Moved", apply.placed.to_string()))
                     .child(metric("Skipped", apply.skipped.to_string()))
                     .child(metric("Conflicts", apply.conflicts.to_string()))
                     .child(metric("Errors", apply.errors.to_string())),
             );
-            content = content.child(helper_text(format!("Staged: {}", human_bytes(apply.bytes))));
         }
-        content
-    }
-
-    fn render_review_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut content = div()
-            .id("plan-review-scroll")
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .overflow_y_scroll()
-            .px(px(24.))
-            .py(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(helper_text(
-                "Build a local page to approve or reject review-only matches. Run Plan duplicates first.",
-            ))
-            .child(
-                action_button("generate-review", "Generate review page", ButtonKind::Primary)
-                    .on_click(cx.listener(Self::generate_review)),
+        if let Some(clean) = &self.model.clean {
+            content = content.child(
+                section_card()
+                    .flex()
+                    .items_center()
+                    .gap(px(32.))
+                    .flex_wrap()
+                    .child(metric("Moved", clean.moved.to_string()))
+                    .child(metric("Skipped", clean.skipped.to_string()))
+                    .child(metric("Bytes", human_bytes(clean.bytes_moved)))
+                    .child(metric("Errors", clean.errors.to_string())),
             );
+        }
         if let Some(review) = &self.model.review {
             content = content.child(
                 section_card()
@@ -2650,17 +2702,106 @@ impl GalleryApp {
                     .flex_wrap()
                     .child(metric("Groups", review.groups.to_string()))
                     .child(metric("Copies", review.copies.to_string()))
-                    .child(metric("Previews", review.thumbs_ok.to_string()))
-                    .child(metric("Unavailable", review.thumbs_missing.to_string())),
+                    .child(metric("Previews", review.thumbs_ok.to_string())),
             );
-            content = content
-                .child(helper_text(format!("Page: {}", review.html)))
-                .child(helper_text(format!(
-                    "Approved decisions file: {}",
-                    review.decisions_path
-                )));
         }
-        content
+        content.into_any_element()
+    }
+
+    fn render_ai(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut content =
+            div()
+                .id("ai-scroll")
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .overflow_y_scroll()
+                .px(px(GRID_PADDING))
+                .py(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .flex_wrap()
+                        .child(
+                            action_button("ai-fetch", "Download model", ButtonKind::Primary)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_op(
+                                        OpKind::ModelsFetch,
+                                        |cancel| WorkerCmd::ModelsFetch { cancel },
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            action_button("ai-embed", "Index media", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_op(
+                                        OpKind::Embed,
+                                        |cancel| WorkerCmd::Embed { cancel },
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            action_button("ai-cluster", "Cluster media", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_op(
+                                        OpKind::Cluster,
+                                        |cancel| WorkerCmd::Cluster { cancel },
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            action_button("ai-classify", "Label media", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_op(
+                                        OpKind::Classify,
+                                        |cancel| WorkerCmd::Classify { cancel },
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            action_button("ai-plan", "Plan labels", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_op(
+                                        OpKind::OrganizePlan,
+                                        |cancel| WorkerCmd::Organize {
+                                            apply: false,
+                                            cancel,
+                                        },
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            action_button("ai-apply", "Apply labels", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, event, window, cx| {
+                                    this.ask_confirm(ConfirmAction::Organize, event, window, cx)
+                                })),
+                        ),
+                );
+        if let Some(ai) = &self.model.ai {
+            content = content.child(
+                section_card()
+                    .flex()
+                    .items_center()
+                    .gap(px(32.))
+                    .flex_wrap()
+                    .children(
+                        ai.lines
+                            .iter()
+                            .map(|(label, value)| metric_box(label, value.clone())),
+                    ),
+            );
+        }
+        content.into_any_element()
     }
 
     fn render_history(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2681,9 +2822,7 @@ impl GalleryApp {
                     .items_center()
                     .justify_between()
                     .gap(px(16.))
-                    .child(helper_text(
-                        "All file actions. Undo restores moved files after a content check.",
-                    ))
+                    .child(section_heading("History"))
                     .child(
                         div()
                             .flex()
@@ -2703,8 +2842,8 @@ impl GalleryApp {
             );
         if let Some(undo) = &self.model.undo {
             content = content.child(helper_text(format!(
-                "Last undo: restored {}, removed {}, skipped {}, {} errors in {} ms",
-                undo.restored, undo.removed, undo.skipped, undo.errors, undo.elapsed_ms
+                "Restored {} · removed {} · {} errors",
+                undo.restored, undo.removed, undo.errors
             )));
         }
         let table_header = div()
@@ -2797,18 +2936,15 @@ impl GalleryApp {
     }
 
     fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let folder_row = |label: &'static str, value: &Path| {
+        let folder_row = |label: &'static str, value: Option<&Path>| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(16.))
-                .py(px(10.))
-                .border_b_1()
-                .border_color(rgb(active().outline_variant))
+                .gap(px(12.))
                 .child(
                     div()
-                        .w(px(120.))
-                        .text_size(px(13.))
+                        .w(px(92.))
+                        .text_size(px(12.))
                         .text_color(rgb(active().on_surface_variant))
                         .child(label),
                 )
@@ -2816,31 +2952,66 @@ impl GalleryApp {
                     div()
                         .flex_1()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(px(12.))
                         .text_color(rgb(active().on_surface))
-                        .child(value.display().to_string()),
+                        .child(
+                            value
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_else(|| "Not set".into()),
+                        ),
                 )
         };
-        div()
-            .id("settings-scroll")
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .overflow_y_scroll()
-            .px(px(24.))
-            .py(px(20.))
+        let swatches = [
+            0x4A7C59u32,
+            0x2F5FB8,
+            0xB84A6A,
+            0xc27a2b,
+            0x6B4FC2,
+            0x00897B,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, seed)| {
+            let selected = self.settings.seed_color == seed;
+            div()
+                .id(("swatch", index))
+                .size(px(34.))
+                .rounded_full()
+                .cursor_pointer()
+                .when(selected, |swatch| {
+                    swatch.border_2().border_color(rgb(active().primary))
+                })
+                .bg(rgb(seed))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.set_seed_color(seed, window, cx)),
+                )
+        });
+        let card = div()
+            .w(px(540.))
+            .max_w(relative(0.92))
+            .bg(rgb(active().surface_container_low))
+            .rounded(px(RADIUS))
+            .p(px(22.))
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_heading("Settings"))
+                    .child(
+                        action_button("settings-close", "Close", ButtonKind::Secondary)
+                            .on_click(cx.listener(Self::close_overlays)),
+                    ),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(section_heading("Appearance"))
-                    .child(helper_text(
-                        "Choose the theme. System follows your desktop setting.",
-                    ))
+                    .gap(px(8.))
+                    .child(section_heading("Theme"))
                     .child(
                         div().flex().items_center().gap(px(4.)).children(
                             [
@@ -2874,16 +3045,22 @@ impl GalleryApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(section_heading("Library view"))
-                    .child(helper_text("Set the tile size and the details panel."))
+                    .gap(px(8.))
+                    .child(section_heading("Dynamic color"))
+                    .child(div().flex().items_center().gap(px(8.)).children(swatches)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(section_heading("Tiles"))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .children(TileDensity::ALL.into_iter().enumerate().map(
-                                |(index, density)| {
+                        div().flex().items_center().gap(px(4.)).children(
+                            TileDensity::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, density)| {
                                     let selected = self.settings.tile_density == density;
                                     action_button(
                                         ["density-small", "density-medium", "density-large"][index],
@@ -2897,91 +3074,8 @@ impl GalleryApp {
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| this.set_tile_density(density, cx),
                                     ))
-                                },
-                            ))
-                            .child(div().w(px(12.)))
-                            .child(
-                                action_button(
-                                    "settings-details-toggle",
-                                    if self.settings.details_open {
-                                        "Details panel: on"
-                                    } else {
-                                        "Details panel: off"
-                                    },
-                                    if self.settings.details_open {
-                                        ButtonKind::Primary
-                                    } else {
-                                        ButtonKind::Secondary
-                                    },
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(section_heading("Date sorting"))
-                    .child(helper_text("Set the folder group used by the date sort."))
-                    .child(
-                        div().flex().items_center().gap(px(4.)).children(
-                            GranularityChoice::ALL.into_iter().enumerate().map(
-                                |(index, choice)| {
-                                    let active = self.model.granularity == choice;
-                                    action_button(
-                                        [
-                                            "granularity-year",
-                                            "granularity-month",
-                                            "granularity-week",
-                                        ][index],
-                                        choice.label(),
-                                        if active {
-                                            ButtonKind::Primary
-                                        } else {
-                                            ButtonKind::Secondary
-                                        },
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| this.set_granularity(choice, cx),
-                                    ))
-                                },
-                            ),
+                                }),
                         ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(section_heading("Folders"))
-                    .child(folder_row("Library folder", &self.model.root))
-                    .child(folder_row("Output folder", &self.model.out_dir))
-                    .child(folder_row("Data folder", &self.model.data_dir))
-                    .child(folder_row("Cache folder", &self.model.cache_dir))
-                    .child(
-                        div()
-                            .pt(px(10.))
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                action_button(
-                                    "settings-choose",
-                                    "Choose library folder",
-                                    ButtonKind::Secondary,
-                                )
-                                .on_click(cx.listener(Self::open_picker)),
-                            )
-                            .child(
-                                action_button(
-                                    "settings-rescan",
-                                    "Rescan library",
-                                    ButtonKind::Ghost,
-                                )
-                                .on_click(cx.listener(Self::reload_library)),
-                            ),
                     ),
             )
             .child(
@@ -2989,52 +3083,123 @@ impl GalleryApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(section_heading("How sift works"))
-                    .child(helper_text("Plans run first and do not move files."))
-                    .child(helper_text("Apply actions ask for confirmation."))
-                    .child(helper_text(
-                        "Undo checks file content before it restores a file.",
+                    .child(section_heading("Folders"))
+                    .child(folder_row(
+                        "Library",
+                        self.settings.library_root.as_deref().or_else(|| {
+                            (!self.model.root.as_os_str().is_empty())
+                                .then_some(self.model.root.as_path())
+                        }),
                     ))
-                    .child(helper_text("Review decisions stay in the data folder.")),
-            )
+                    .child(folder_row("Output", self.settings.out_dir.as_deref()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                action_button(
+                                    "settings-library",
+                                    "Library folder",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(Self::open_picker)),
+                            )
+                            .child(
+                                action_button(
+                                    "settings-output",
+                                    "Output folder",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(Self::choose_output_click)),
+                            ),
+                    ),
+            );
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x00000055))
+            .child(card)
             .into_any_element()
     }
 
     fn render_confirm_modal(&self, action: ConfirmAction, cx: &mut Context<Self>) -> AnyElement {
+        let needs_output = matches!(
+            action,
+            ConfirmAction::ApplyDates | ConfirmAction::ApplyDedup | ConfirmAction::Organize
+        );
+        let has_output = self.settings.out_dir.is_some();
         let confirm_kind = if action == ConfirmAction::Undo {
             ButtonKind::Danger
         } else {
             ButtonKind::Primary
         };
-        modal_overlay(
+        let mut card = div().flex().flex_col().gap(px(14.)).child(
+            div()
+                .text_size(px(18.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(active().on_surface))
+                .child(action.title()),
+        );
+        if needs_output {
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(rgb(active().on_surface_variant))
+                            .child(
+                                self.settings
+                                    .out_dir
+                                    .as_ref()
+                                    .map(|path| path.display().to_string())
+                                    .unwrap_or_else(|| "Choose output".into()),
+                            ),
+                    )
+                    .child(
+                        action_button("confirm-output", "Change", ButtonKind::Ghost)
+                            .on_click(cx.listener(Self::choose_output_click)),
+                    ),
+            );
+        }
+        let actions = if needs_output && !has_output {
             div()
                 .flex()
-                .flex_col()
-                .gap(px(16.))
+                .justify_end()
+                .gap(px(8.))
                 .child(
-                    div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(active().on_surface))
-                        .child(action.title()),
+                    action_button("confirm-cancel", "Cancel", ButtonKind::Secondary)
+                        .on_click(cx.listener(Self::cancel_confirm)),
                 )
-                .child(helper_text(action.detail()))
                 .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            action_button("confirm-cancel", "Cancel", ButtonKind::Secondary)
-                                .on_click(cx.listener(Self::cancel_confirm)),
-                        )
-                        .child(
-                            action_button("confirm-ok", "Confirm", confirm_kind)
-                                .on_click(cx.listener(Self::confirm_action)),
-                        ),
-                ),
-        )
-        .into_any_element()
+                    action_button("confirm-output-only", "Choose output", ButtonKind::Primary)
+                        .on_click(cx.listener(Self::choose_output_click)),
+                )
+        } else {
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    action_button("confirm-cancel", "Cancel", ButtonKind::Secondary)
+                        .on_click(cx.listener(Self::cancel_confirm)),
+                )
+                .child(
+                    action_button("confirm-ok", action.action(), confirm_kind)
+                        .on_click(cx.listener(Self::confirm_action)),
+                )
+        };
+        modal_overlay(card.child(actions)).into_any_element()
     }
 
     fn render_progress_modal(&self, update: &ProgressUpdate, cx: &mut Context<Self>) -> AnyElement {
@@ -3087,7 +3252,6 @@ impl GalleryApp {
                                 .bg(rgb(active().primary)),
                         ),
                 )
-                .child(helper_text(update.message.clone()))
                 .child(
                     div().flex().justify_end().child(
                         action_button("cancel-progress", "Cancel", ButtonKind::Secondary)
@@ -3111,10 +3275,10 @@ impl GalleryApp {
         }
         let body: AnyElement = match self.model.screen {
             Screen::Library => self.render_library(window, cx),
-            Screen::Overview => self.render_overview(cx),
-            Screen::Plan => self.render_plan(cx),
+            Screen::Sort => self.render_sort(cx),
+            Screen::Dedup => self.render_dedup(cx),
+            Screen::Ai => self.render_ai(cx),
             Screen::History => self.render_history(cx),
-            Screen::Settings => self.render_settings(cx),
         };
         div()
             .flex_1()
@@ -3149,6 +3313,63 @@ fn format_unix_time(secs: u64) -> String {
         rem / 3600,
         (rem % 3600) / 60
     )
+}
+
+#[derive(Clone, Copy)]
+enum WindowButtonAction {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+fn window_button(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    action: WindowButtonAction,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .size(px(32.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(rgb(active().on_surface_variant))
+        .hover(|style| style.bg(rgb(active().surface_container_high)))
+        .aria_label(label)
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, _cx| match action {
+            WindowButtonAction::Minimize => window.minimize_window(),
+            WindowButtonAction::Maximize => window.zoom_window(),
+            WindowButtonAction::Close => window.remove_window(),
+        })
+        .child(Icon::new(icon).size(px(15.)))
+}
+
+fn metric_box(label: &str, value: String) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .min_w(px(110.))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(active().on_surface_variant))
+                .child(label.to_string()),
+        )
+        .child(
+            div()
+                .text_size(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(active().on_surface))
+                .child(value),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3205,16 +3426,15 @@ fn render_tile(
         .relative()
         .w(px(width))
         .h(px(height))
-        .bg(rgb(active().surface_container_lowest))
-        .rounded(px(RADIUS))
-        .border_1()
-        .border_color(if selected {
-            rgb(active().primary)
+        .bg(if selected {
+            rgb(active().primary_container)
         } else {
-            rgb(active().outline_variant)
+            rgb(active().surface_container_low)
         })
-        .when(selected, |tile| tile.border_2())
-        .shadow_sm()
+        .rounded(px(RADIUS))
+        .when(selected, |tile| {
+            tile.border_2().border_color(rgb(active().primary))
+        })
         .overflow_hidden()
         .when(clickable, |tile| {
             tile.cursor_pointer().hover(|style| style.shadow_md())
@@ -3237,10 +3457,10 @@ impl Render for GalleryApp {
             .relative()
             .size_full()
             .flex()
+            .flex_col()
             .font_family(ui_font())
             .bg(rgb(active().surface))
             .text_color(rgb(active().on_surface))
-            .on_action(cx.listener(Self::on_action_toggle_sidebar))
             .on_action(cx.listener(Self::on_action_toggle_theme))
             .on_action(cx.listener(Self::on_action_focus_search))
             .on_action(cx.listener(Self::on_action_open_settings))
@@ -3248,19 +3468,15 @@ impl Render for GalleryApp {
             .on_action(cx.listener(Self::on_action_zoom_in))
             .on_action(cx.listener(Self::on_action_zoom_out))
             .on_action(cx.listener(Self::on_action_zoom_reset))
-            .on_action(cx.listener(Self::on_action_toggle_details))
             .on_action(cx.listener(Self::on_action_close_overlay))
-            .child(self.render_sidebar(cx));
-        root = root.child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(self.render_header(cx))
-                .child(self.render_body(window, cx)),
-        );
+            .child(self.render_titlebar(cx))
+            .child(self.render_body(window, cx));
+        if self.menu_open && !self.settings_open && self.model.busy.is_none() {
+            root = root.child(self.render_menu(cx));
+        }
+        if self.settings_open {
+            root = root.child(self.render_settings(cx));
+        }
         if let Some(action) = self.model.confirm
             && self.model.busy.is_none()
         {
@@ -3286,35 +3502,43 @@ fn default_dirs() -> (PathBuf, PathBuf, PathBuf) {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             if let Some(dirs) = UserDirs::new() {
-                if let Some(pictures) = dirs.picture_dir() {
-                    return pictures.join("sift-sorted");
-                }
-                return dirs.home_dir().join("Pictures").join("sift-sorted");
+                dirs.home_dir().join("Pictures").join("sift-sorted")
+            } else {
+                PathBuf::from("sift-sorted")
             }
-            PathBuf::from("sift-sorted")
         });
     (data_dir, cache_dir, out_dir)
 }
 
-pub fn run(root: PathBuf, limit: usize) -> Result<(), String> {
-    let library = scan_media(&root, limit).map_err(|err| err.to_string())?;
-    let (data_dir, cache_dir, out_dir) = default_dirs();
+pub fn run(root: Option<PathBuf>, limit: usize) -> Result<(), String> {
+    let (data_dir, cache_dir, default_out) = default_dirs();
+    let settings = UiSettings::load(&data_dir.join("ui.settings.json"));
+    let root = root.or(settings.library_root.clone());
+    let out_dir = settings.out_dir.clone().unwrap_or(default_out);
+    let library = match root {
+        Some(root) => scan_media(&root, limit).map_err(|err| err.to_string())?,
+        None => Library {
+            root: PathBuf::new(),
+            items: Vec::new(),
+            total_found: 0,
+        },
+    };
     let config = CoreConfig::new(data_dir, cache_dir, out_dir);
-    eprintln!(
-        "sift-gpui: loaded {} of {} images from {}",
-        library.items.len(),
-        library.total_found,
-        library.root.display()
-    );
+    if !library.root.as_os_str().is_empty() {
+        eprintln!(
+            "sift-gpui: loaded {} of {} media from {}",
+            library.items.len(),
+            library.total_found,
+            library.root.display()
+        );
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             install_theme(cx);
             cx.bind_keys([
-                KeyBinding::new("ctrl-b", ToggleSidebar, None),
                 KeyBinding::new("ctrl-f", FocusSearch, None),
-                KeyBinding::new("ctrl-i", ToggleDetails, None),
                 KeyBinding::new("ctrl-r", RescanApp, None),
                 KeyBinding::new("ctrl-minus", ZoomOut, None),
                 KeyBinding::new("ctrl-equal", ZoomIn, None),
@@ -3327,9 +3551,12 @@ pub fn run(root: PathBuf, limit: usize) -> Result<(), String> {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("sift".into()),
+                    appears_transparent: true,
                     ..Default::default()
                 }),
                 app_id: Some("sift-gpui".into()),
+                window_decorations: Some(WindowDecorations::Client),
+                app_owns_titlebar_drag: true,
                 window_min_size: Some(size(px(720.), px(540.))),
                 ..Default::default()
             };

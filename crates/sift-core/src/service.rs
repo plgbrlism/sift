@@ -128,6 +128,10 @@ impl Engine {
         &self.config
     }
 
+    pub fn set_out_dir(&mut self, out_dir: PathBuf) {
+        self.config.out_dir = out_dir;
+    }
+
     pub fn recovery(&self) -> &ReconcileReport {
         &self.recovery
     }

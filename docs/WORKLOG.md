@@ -1296,3 +1296,22 @@ All clones are shallow (`--depth 1`) and excluded from git by `.gitignore` (`sou
 - `cargo test --locked`: 80 core + 12 CLI integration + 17 GPUI lib + 2 GPUI app/worker tests pass. `cargo test --locked --features semantic -p sift-core`: 91 tests pass.
 - Wayland smoke with temp folders and real images: temporary auto-click hook exercised aspect-aware expand and retarget transitions without panic, then was removed.
 - Open check: manual visual review for landscape and portrait shapes, full-photo fit, and animation feel.
+---
+
+## 2026-12-26 - One-window Material 3 expressive desktop redesign
+
+### Achieved
+- Replaced sidebar/header with one-window custom title bar: app mark, centered floating pill tabs, hamburger, minimize, maximize, close. Removed sidebar actions, Overview/Plan/Settings screens, side details panel, and `Ctrl+B`/`Ctrl+I`.
+- Tabs: Library, Sort, Dedup, History, plus AI when `sift-gpui` is built with `--features semantic`. Settings, Audit, Doctor live in hamburger menu. Settings is an overlay.
+- `design.rs`: removed hardcoded MD2 palette; added seed-based Material 3 light/dark role generation, rounded tonal cards, pill controls, 56 px titlebar, flat surfaces. Shared app palette updates from dynamic color swatches in Settings; persisted seed color in `ui.settings.json` with old-field compatibility.
+- Library no longer scans `.` on launch. Empty state says `Choose pictures folder`; picker scans selected folder (auto catalog scan), persists library root, and prompts for output folder. Output path has no GUI default; every apply confirmation shows destination and Change.
+- Exposed backend actions in compact tabs: Library scan/rescan, Sort Year/Month/Week preview/apply, Dedup kind toggles/preview/stage/clean/review, optional AI model download/index/cluster/label/plan/apply, History undo, menu Audit/Doctor. Video files are indexed into the gallery and get ffmpeg frame thumbnails.
+- Core: `Engine::set_out_dir` lets worker update destination without restart; `fsutil::place_no_replace` now always copies through synced temp + no-replace rename and never hardlinks; organize/cluster stop creating hardlink outputs. Added `place_never_creates_hardlinks` test.
+- Docs: README desktop section, 02 architecture write path/UI, 03 constraints, 12 UI architecture, roadmap update, this entry.
+
+### Verification
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` pass.
+- `cargo test --locked` pass: core 81, CLI integration 12, GPUI lib 17 + bin 2.
+- `cargo build -p sift-gpui` and `cargo check -p sift-gpui --features semantic` pass.
+- Wayland smoke with empty data/cache dirs: app opened, worker created catalog and lock, no stderr; screen capture showed custom titlebar/pill tabs/empty Library/menu overlay. Output folder selection and real-folder pilot remain manual checks.
+

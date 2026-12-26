@@ -1,3 +1,4 @@
+use crate::design::DEFAULT_SEED;
 use crate::model::Screen;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -79,26 +80,29 @@ impl TileDensity {
 #[serde(default)]
 pub struct UiSettings {
     pub theme: ThemeSetting,
-    pub sidebar_open: bool,
+    pub seed_color: u32,
     pub tile_density: TileDensity,
-    pub details_open: bool,
     pub last_screen: Screen,
+    pub library_root: Option<PathBuf>,
+    pub out_dir: Option<PathBuf>,
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
             theme: ThemeSetting::System,
-            sidebar_open: true,
+            seed_color: DEFAULT_SEED,
             tile_density: TileDensity::Medium,
-            details_open: true,
             last_screen: Screen::Library,
+            library_root: None,
+            out_dir: None,
         }
     }
 }
 
 impl UiSettings {
-    pub fn sanitize(self) -> Self {
+    pub fn sanitize(mut self) -> Self {
+        self.seed_color &= 0xff_ffff;
         self
     }
 
@@ -139,16 +143,22 @@ mod tests {
     }
 
     #[test]
-    fn defaults_and_unknown_old_fields() {
+    fn defaults_and_old_fields() {
         let s = UiSettings::default();
         assert_eq!(s.theme, ThemeSetting::System);
-        assert!(s.sidebar_open);
-        assert!(s.details_open);
+        assert_eq!(s.seed_color, DEFAULT_SEED);
+        assert!(s.library_root.is_none());
+        assert!(s.out_dir.is_none());
         let old = r#"{"sidebar_width":280.0,"theme":"dark","details_open":false}"#;
         let loaded: UiSettings = serde_json::from_str(old).unwrap();
         assert_eq!(loaded.theme, ThemeSetting::Dark);
-        assert!(!loaded.details_open);
         assert_eq!(loaded.last_screen, Screen::Library);
+        let bad = UiSettings {
+            seed_color: 0xff12_3456,
+            ..Default::default()
+        }
+        .sanitize();
+        assert_eq!(bad.seed_color, 0x12_3456);
     }
 
     #[test]
@@ -156,10 +166,11 @@ mod tests {
         let path = temp_path("roundtrip");
         let settings = UiSettings {
             theme: ThemeSetting::Dark,
-            sidebar_open: false,
+            seed_color: 0x2F5FB8,
             tile_density: TileDensity::Large,
-            details_open: false,
             last_screen: Screen::History,
+            library_root: Some(PathBuf::from("/photos")),
+            out_dir: Some(PathBuf::from("/out")),
         };
         settings.save(&path).unwrap();
         let loaded = UiSettings::load(&path);

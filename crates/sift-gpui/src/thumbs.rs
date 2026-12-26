@@ -4,6 +4,7 @@ use image::codecs::jpeg::JpegEncoder;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -149,7 +150,33 @@ impl ThumbnailStore {
 }
 
 fn make_thumbnail(src: &Path, dst: &Path, size: u32) -> Option<(u32, u32)> {
-    let image = sift_core::signature::load_image(src).ok()?;
+    let video_frame = if src
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|ext| crate::library::is_video_ext(&ext))
+    {
+        let frame = dst.with_extension(format!("src-{}.jpg", std::process::id()));
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "0.5", "-i"])
+            .arg(src)
+            .args(["-frames:v", "1", "-y"])
+            .arg(&frame)
+            .status()
+            .is_ok_and(|status| status.success());
+        if !ok {
+            let _ = fs::remove_file(&frame);
+            return None;
+        }
+        Some(frame)
+    } else {
+        None
+    };
+    let source = video_frame.as_deref().unwrap_or(src);
+    let image = sift_core::signature::load_image(source).ok();
+    if let Some(frame) = video_frame {
+        let _ = fs::remove_file(frame);
+    }
+    let image = image?;
     let dims = (image.width(), image.height());
     let thumb = image.thumbnail(size, size);
     let tmp = dst.with_extension(format!("tmp-{}", std::process::id()));

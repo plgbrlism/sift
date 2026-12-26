@@ -97,11 +97,10 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 - Dedup apply moves duplicate copies into `<out>/_staging/<op-id>/<root-id>/<relative-path>` (`move:staging:<kind>`), deterministic op id per plan for idempotency, undo restores originals. Old `quarantine:` journals remain undoable as copy removal.
 
 ## Safety Rules
-- No permanent deletion. Default dry-run; moves are journaled and reversible. Experimental organize/cluster may still copy/hardlink.
+- No permanent deletion. Default dry-run; moves are journaled and reversible. Experimental organize/cluster copy files; they do not create output hardlinks.
 - `--out` must not overlap a scan root (either direction); scan also filters the
   output tree if it sits under a root.
-- Place never replaces an existing destination: copy/hardlink placement uses hardlink first; copy fallback
-  writes a synced temp, fsyncs, then links into place without overwrite.
+- Place never replaces an existing destination: placement copies to a synced temp, fsyncs, then renames into place without overwrite. It never creates a hardlink.
 - Durable intent journal: intent row committed (`synchronous=FULL`) before any
   file is placed, status set to `ok`/`failed` after. Startup reconciler adopts
   completed intents and marks failed ones; orphan temp files are removed.
@@ -132,7 +131,7 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 | Path | Writer | Guarantee |
 |---|---|---|
 | `<out>/<date-key>/...`, `<out>/_staging/...` | `mover::execute_moves` via dates / dedup apply | Batched intent rows before move; hash revalidation; no-replace; same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink; dirs synced before status commit; reconcile adopts/fails; catalog paths updated |
-| legacy `<out>/_quarantine/...`, experimental `sorted/...`, `_review/...` | `fsutil::place_no_replace` via cluster / organize | Intent journal row before place; hardlink or synced temp + no-replace link; existing destination never overwritten; orphan temp cleaned by reconciler |
+| legacy `<out>/_quarantine/...`, experimental `sorted/...`, `_review/...` | `fsutil::place_no_replace` via cluster / organize | Intent journal row before place; synced temp copy + no-replace rename; never hardlinks; existing destination never overwritten; orphan temp cleaned by reconciler |
 | `<catalog>` SQLite | `Catalog` (scan, embeddings, signatures, classifications, journal) | WAL, `synchronous=FULL`, transactional batches; busy timeout 10s |
 | `<data-dir>/manifests/*.json` | `fsutil::atomic_write` | Temp + fsync + rename + parent fsync; old manifest intact on failure |
 | `<data-dir>/manifests/journal.jsonl` | `apply::append_journal_line` + `apply::repair_journal_jsonl` | Audit line appended after committed journal status; SQLite journal is the source of truth; startup reconciles/rewrites the file atomically when missing, stale, or partially written |
@@ -153,7 +152,7 @@ Media output (`--out`, default platform pictures `sift-sorted`; `SIFT_OUT`) hold
 ## Workspace Layout
 - `crates/sift-core`: library engine (`catalog`, `scan`, `dates`, `dedup`, `mover`, `timeline`, `apply`, `clean`, `review`, `audit`, `undo`, `doctor`, `run`, `service::Engine`, typed `error`, `progress` events/cancel). Default features: none; no clap/stdout/env configuration reads in service path.
 - `crates/sift-cli`: thin clap CLI binary `sift`; depends on `sift-core`, owns flags, env, formatting, JSON envelopes, progress display.
-- `crates/sift-gpui`: Linux Wayland desktop MVP using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`) and Material Design 2; worker thread owns `service::Engine`, progress events/cancel, screens Library/Overview/Plan/History/Settings, virtualized 10k thumbnail grid and bounded image cache. Other targets compile a stub.
+- `crates/sift-gpui`: Linux Wayland desktop MVP using pinned `gpui-kit = 1.1.0` (`gpui = 0.3.0`, `gpui-component = 1.1.0`) and Material 3 expressive tokens generated from a seed color; worker thread owns `service::Engine`, progress events/cancel, one window with floating pill tabs Library/Sort/Dedup/AI (optional semantic feature)/History, hamburger menu, explicit destination confirmation, virtualized 10k photo/video bento grid, and bounded image cache. Other targets compile a stub.
 - Cargo feature `semantic` (default off): adds `models`, `taxonomy`, `embed`, `cluster`, `classify`, `organize` and optional `hf-hub`/`open_clip_inference`/`usearch` dependencies. Android target builds without it.
 - Typed errors: `sift_core::error::{ErrorCode, ErrorInfo}`; CLI JSON envelope errors include `code` alongside path/stage/message; move/timeline errors serialize `code`; cancelled operations classify as `cancelled`, lock contention as `catalog_busy`.
 - Service layer (`sift_core::service`): `CoreConfig` (data/cache/out dirs, roots, optional catalog/model dir, jobs) and `Engine` (owns data-dir lock plus opened catalog, runs startup reconcile and JSONL repair in `open`). Methods: `scan`, `plan_dedup`, `plan_dates`, `apply_dedup`, `dates`/`apply_dates`, `review`, `clean`, `undo`, `run`, `audit`, `eval`, `doctor`, `history`, `taxonomy_init`, and semantic wrappers (`models_fetch`, `embed`, `cluster`, `classify`, `organize`). CLI commands are thin consumers of `Engine`; `status` remains a read-only path that may run while a job is active. Service progress uses `Progress::events` (no stderr, no progress file) with `ProgressEvent { op_id, phase, done, total, unit, message }` and `CancelToken`; no clap derives remain in core (CLI owns `ValueEnum` wrappers).
