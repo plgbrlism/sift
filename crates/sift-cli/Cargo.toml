@@ -18,6 +18,8 @@ semantic = ["sift-core/semantic"]
 
 [dependencies]
 sift-core = { path = "../sift-core", version = "0.2.0" }
+anstream.workspace = true
+anstyle.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 ctrlc.workspace = true

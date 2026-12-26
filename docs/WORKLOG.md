@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — CLI color and readable human output
+
+- Added global `--color auto|always|never` (default `auto`), respecting TTY, `NO_COLOR`, and `TERM=dumb`; `--json` always strips color. Added direct `anstream`/`anstyle` dependencies already present transitively via clap.
+- Standardized human output: command header/rule, cyan labels, green `ok`, yellow `warning`/`dry-run`, red `error`, cyan IDs/`next`/`hint`, dim paths, aligned doctor/status/review fields, and error-record hints. Dry-run commands show `next:` hints.
+- Regenerated CLI docs and added contract test for color always/never/piped/JSON and colored error hints. Docs updated for color behavior and test count (`154` default tests: `106` core + `48` CLI).
+
+
 ## 2026-12-26 — Readable date folders, flat layout default, and collision names
 
 - Date folders now use `YYYY-MM-month` (for example `2024-01-january`) and weekly output nests as `YYYY-MM-month/week-WW`. Week month comes from the ISO week's Thursday so a week never splits across months.

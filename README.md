@@ -143,7 +143,7 @@ sift organize --taxonomy <FILE> [--model ID] [--apply]
 
 `sift organize --apply` copies accepted tags into `Tags/<tag>/<folder-name>/<relative-path>` and unmatched into `Tags/Unknown/`.
 
-All commands support `--json` for automation: one versioned JSON envelope on stdout, schemas in `docs/schemas/v1/`, progress and logs on stderr. Exit codes: `0` success, `1` fatal error, `2` usage, `3` partial item errors, `4` conflict/stale plan, `130` cancelled. `--no-input` never prompts and never authorizes mutation. `Ctrl+C` cancels cleanly and rerunning resumes from the catalog. See `docs/07-cli-and-config.md`.
+All commands support `--json` for automation: one versioned JSON envelope on stdout, schemas in `docs/schemas/v1/`, progress and logs on stderr. Human output is colorized on a TTY; use `--color auto|always|never`, `NO_COLOR=1`, or `TERM=dumb`. JSON output is never colored. Exit codes: `0` success, `1` fatal error, `2` usage, `3` partial item errors, `4` conflict/stale plan, `130` cancelled. `--no-input` never prompts and never authorizes mutation. `Ctrl+C` cancels cleanly and rerunning resumes from the catalog. See `docs/07-cli-and-config.md`.
 
 ## Output layout
 

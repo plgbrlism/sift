@@ -5,7 +5,7 @@
 ```text
 sift [--out DIR] [--data-dir DIR] [--cache-dir DIR] [--catalog FILE]
      [--json] [--no-input] [--jobs N] [--model-dir DIR]
-     [--progress auto|always|never] <command> ...
+     [--progress auto|always|never] [--color auto|always|never] <command> ...
 ```
 
 - `--out`: media output root. Default platform Pictures `Sift`. Env `SIFT_OUT`.
@@ -17,6 +17,7 @@ sift [--out DIR] [--data-dir DIR] [--cache-dir DIR] [--catalog FILE]
 - `--jobs`: worker threads. Default logical CPUs.
 - `--model-dir`: local model directory. Default `<cache-dir>/models`. Env `SIFT_MODEL_DIR`.
 - `--progress`: progress on stderr. `auto` default; `never` disables progress/file.
+- `--color`: human output colors on TTY. `auto` default; `always` forces ANSI; `never` disables. `NO_COLOR` and `TERM=dumb` disable `auto`. `--json` never emits ANSI.
 
 No interactive prompts. Dry-run is default for plan commands. Ctrl+C cancels long work; rerun resumes.
 
@@ -114,7 +115,7 @@ Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for un
 - `undo` defaults to reverting all undoable journal history. `--op <ID>` limits to one operation id; `--dry-run` previews planned restores/removals and writes nothing. Operation ids appear in the `op_id` column of `sift audit --format csv` (and `journal.jsonl`). Unknown ids fail with `not_found` and the audit hint. `undo` report includes `applied`, `planned_restore`, `planned_remove`, `restored`, `removed`, `skipped`, `errors`, `elapsed_ms`.
 - `review keep/remove` writes `<data-dir>/manifests/review.decisions.json` (schema v4) with `plan_digest` and per-copy `states`. `review list` includes `keeper_resolution`, and per copy `resolution` plus `match_distance { kind, dhash_bits, luma_mad }`. Stale decisions, changed plan digests, changed kinds/keepers/copies, invalid state paths, and old decision schema versions (v3 and earlier) fail validation with clear regeneration guidance; rerun `sift review` after replanning.
 - `dedup apply` and `clean` are dry-run unless `--apply`. They validate plan versions, thresholds, digest, roots, and catalog hashes before any mutation and refuse stale or edited plans. `dedup.apply.json` includes `applied`.
-- JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.
+- Human output uses headers, aligned fields, status labels (`ok`, `dry-run`, `warning`, `error`), and `next`/`hint` lines; color reinforces text and never carries meaning alone. JSON mode prints one envelope on stdout; fatal errors also produce one JSON envelope with `data: null`, `partial: false`, and a single `fatal` error. Progress and diagnostics go to stderr.
 - Noninteractive runs never prompt; `--no-input` is accepted and cannot bypass `--apply`/subcommand authorization.
 
 ## JSON envelope

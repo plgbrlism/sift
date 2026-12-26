@@ -295,6 +295,48 @@ fn report_errors_exit_partial_and_fatal_errors_exit_by_code() {
 }
 
 #[test]
+fn color_control_colors_human_output_and_never_json() {
+    let s = Sandbox::new("color");
+    let colored = s.run(&["--color", "always", "status"]);
+    assert!(colored.status.success());
+    let text = String::from_utf8_lossy(&colored.stdout);
+    assert!(text.contains("\x1b["), "expected ANSI colors: {text:?}");
+    assert!(text.contains("sift status"), "{text}");
+
+    let never = s.run(&["--color", "never", "status"]);
+    assert!(never.status.success());
+    assert!(
+        !String::from_utf8_lossy(&never.stdout).contains("\x1b["),
+        "--color never emitted ANSI"
+    );
+
+    let piped = s.run(&["status"]);
+    assert!(piped.status.success());
+    assert!(
+        !String::from_utf8_lossy(&piped.stdout).contains("\x1b["),
+        "piped auto output emitted ANSI"
+    );
+
+    let json = s.run(&["--color", "always", "status", "--json"]);
+    assert!(json.status.success());
+    assert!(
+        !String::from_utf8_lossy(&json.stdout).contains("\x1b["),
+        "--json emitted ANSI"
+    );
+    let value = parse_one_json(&json.stdout);
+    assert_schema("status", &value);
+
+    let error = s.run(&["--color", "always", "undo", "--op", "missing-op"]);
+    assert!(!error.status.success());
+    let stderr = String::from_utf8_lossy(&error.stderr);
+    assert!(
+        stderr.contains("\x1b["),
+        "expected colored error: {stderr:?}"
+    );
+    assert!(stderr.contains("hint:"), "missing error hint: {stderr:?}");
+}
+
+#[test]
 fn no_input_never_authorizes_apply() {
     let s = Sandbox::new("noinput");
     let a = s.root.join("a.jpg");

@@ -10,6 +10,8 @@ authors = ["sift contributors"]
 repository = "https://github.com/plgbrlism/sift"
 
 [workspace.dependencies]
+anstream = "1"
+anstyle = "1"
 anyhow = "1"
 blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }

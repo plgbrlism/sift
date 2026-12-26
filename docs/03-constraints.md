@@ -41,4 +41,4 @@
 - No-replace placement under races has one winner. Copy fallback verifies the temporary copy hash before unlinking the source. Source revalidation hashes content, so same-size/same-mtime mutations are caught before mutation.
 
 ## Interface
-- Human-readable logs go to stderr; JSON payloads go to stdout when `--json` is passed.
+- Human-readable logs go to stderr; JSON payloads go to stdout when `--json` is passed. Human stdout/stderr color follows `--color auto|always|never` (`NO_COLOR`/`TERM=dumb` respected in `auto`); JSON is never colored.

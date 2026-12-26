@@ -9,6 +9,13 @@ pub enum CliProgressMode {
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum CliColor {
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum CliGranularity {
     Year,
     Month,
@@ -71,6 +78,10 @@ pub struct Cli {
     /// progress display on stderr (stdout json stays clean)
     #[arg(long, global = true, value_enum, default_value = "auto")]
     pub progress: CliProgressMode,
+
+    /// colorize human output (never affects --json)
+    #[arg(long, global = true, value_enum, default_value = "auto")]
+    pub color: CliColor,
 
     #[command(subcommand)]
     pub command: Command,

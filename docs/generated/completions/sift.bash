@@ -152,7 +152,7 @@ _sift() {
 
     case "${cmd}" in
         sift)
-            opts="-h -V --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help --version scan status dedup review doctor dates audit run clean eval undo help"
+            opts="-h -V --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help --version scan status dedup review doctor dates audit run clean eval undo help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -186,6 +186,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -194,7 +198,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__audit)
-            opts="-h --format --file --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --format --file --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -236,6 +240,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -244,7 +252,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__clean)
-            opts="-h --plan --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -282,6 +290,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -290,7 +302,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dates)
-            opts="-h --granularity --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --granularity --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -332,6 +344,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -340,7 +356,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dedup)
-            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help plan apply help"
+            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help plan apply help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -374,6 +390,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -382,7 +402,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dedup__subcmd__apply)
-            opts="-h --plan --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -417,6 +437,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -484,7 +508,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dedup__subcmd__plan)
-            opts="-h --kinds --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --kinds --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -522,6 +546,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -530,7 +558,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__doctor)
-            opts="-h --model --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --model --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -568,6 +596,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -576,7 +608,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__eval)
-            opts="-h --set --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --set --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -611,6 +643,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -874,7 +910,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__review)
-            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help list keep remove help"
+            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help list keep remove help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -905,6 +941,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -986,7 +1026,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__review__subcmd__keep)
-            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1021,6 +1061,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -1032,7 +1076,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__review__subcmd__list)
-            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1067,6 +1111,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -1078,7 +1126,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__review__subcmd__remove)
-            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1116,6 +1164,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -1124,7 +1176,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__run)
-            opts="-h --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --layout --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1162,6 +1214,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -1170,7 +1226,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__scan)
-            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1201,6 +1257,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
@@ -1212,7 +1272,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__status)
-            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1246,6 +1306,10 @@ _sift() {
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;
+                --color)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -1254,7 +1318,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__undo)
-            opts="-h --op --dry-run --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --op --dry-run --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --color --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1289,6 +1353,10 @@ _sift() {
                     return 0
                     ;;
                 --progress)
+                    COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
+                    return 0
+                    ;;
+                --color)
                     COMPREPLY=($(compgen -W "auto always never" -- "${cur}"))
                     return 0
                     ;;

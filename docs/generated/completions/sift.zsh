@@ -22,6 +22,7 @@ _sift() {
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -46,6 +47,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -62,6 +64,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -77,6 +80,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -101,6 +105,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -117,6 +122,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--apply[actually move copies into staging]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
@@ -165,6 +171,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -189,6 +196,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -205,6 +213,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -222,6 +231,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -275,6 +285,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -293,6 +304,7 @@ preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--apply[move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
@@ -311,6 +323,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -328,6 +341,7 @@ preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--apply[move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
@@ -346,6 +360,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--apply[actually move duplicate copies to trash]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
@@ -363,6 +378,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -379,6 +395,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
 '--dry-run[preview without changing files or journal]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \

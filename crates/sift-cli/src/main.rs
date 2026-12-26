@@ -21,7 +21,30 @@ const EXIT_CONFLICT: i32 = 4;
 const EXIT_CANCELLED: i32 = 130;
 
 mod cli;
+mod style;
 use cli::*;
+
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        style::outln(format_args!($($arg)*))
+    };
+}
+
+macro_rules! errln {
+    ($($arg:tt)*) => {
+        style::errln(format_args!($($arg)*))
+    };
+}
+
+impl From<CliColor> for style::ColorMode {
+    fn from(value: CliColor) -> Self {
+        match value {
+            CliColor::Auto => style::ColorMode::Auto,
+            CliColor::Always => style::ColorMode::Always,
+            CliColor::Never => style::ColorMode::Never,
+        }
+    }
+}
 
 impl From<CliProgressMode> for ProgressMode {
     fn from(value: CliProgressMode) -> Self {
@@ -177,9 +200,10 @@ fn emit<T: Serialize>(json: bool, env: &Envelope<T>, human: impl FnOnce(&T)) -> 
     if json {
         println!("{}", serde_json::to_string_pretty(env)?);
     } else {
+        style::header(&env.command);
         human(&env.data);
         for e in &env.errors {
-            eprintln!("error [{}] {}: {}", e.stage, e.path, e.error);
+            style::error_record(e);
         }
     }
     Ok(())
@@ -238,11 +262,16 @@ fn review_apply(
     let env = Envelope::new("review update", data, Vec::new()).with_warnings(warnings.clone());
     if !json {
         for w in &warnings {
-            eprintln!("warning: {w}");
+            style::warning(w);
         }
     }
     emit(json, &env, |v| {
-        println!("updated {} group(s) -> {}", v["updated"], v["decisions"]);
+        outln!(
+            "{}: updated {} group(s) -> {}",
+            style::paint(style::SUCCESS, "ok"),
+            v["updated"],
+            style::paint(style::DIM, &v["decisions"])
+        );
     })?;
     Ok(())
 }
@@ -278,16 +307,19 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
     if data_lock.is_some() {
         match apply::reconcile(&mut cat, out) {
             Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
-                eprintln!(
-                    "reconcile: {} journal intents adopted, {} failed, {} temp files removed",
-                    r.adopted, r.failed, r.tmp_removed
+                errln!(
+                    "{}: {} journal intents adopted, {} failed, {} temp files removed",
+                    style::paint(style::ACCENT, "reconcile"),
+                    r.adopted,
+                    r.failed,
+                    r.tmp_removed
                 );
                 for e in &r.errors {
-                    eprintln!("reconcile error: {e}");
+                    style::fatal(e, None);
                 }
             }
             Ok(_) => {}
-            Err(e) => eprintln!("warning: reconcile failed: {e:#}"),
+            Err(e) => style::warning(format!("reconcile failed: {e:#}")),
         }
         apply::repair_journal_jsonl(&cat, data_dir)?;
     }
@@ -297,9 +329,9 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
     };
     let env = Envelope::new("status", data, Vec::new());
     emit(json, &env, |s| {
-        println!(
-            "catalog {}: {} files ({} images, {} videos), {} unique hashes, {} media hashes, {} roots",
-            catalog_path.display(),
+        outln!(
+            "{}: {} files ({} images, {} videos), {} unique hashes, {} media hashes, {} roots",
+            style::label("catalog"),
             s.catalog.files,
             s.catalog.images,
             s.catalog.videos,
@@ -308,14 +340,19 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
             s.catalog.roots
         );
         for m in &s.catalog.models {
-            println!(
-                "  embeddings {}: {} done, {} frames, {} pending",
-                m.model_id, m.embeddings, m.frames, m.pending
+            outln!(
+                "  {} {}: {} done, {} frames, {} pending",
+                style::label("embeddings"),
+                m.model_id,
+                m.embeddings,
+                m.frames,
+                m.pending
             );
         }
         for c in &s.catalog.classifications {
-            println!(
-                "  classify {} model {} : {} done, {} unknown",
+            outln!(
+                "  {} {} model {}: {} done, {} unknown",
+                style::label("classify"),
                 &c.taxonomy_hash[..c.taxonomy_hash.len().min(12)],
                 c.model_id,
                 c.count,
@@ -344,14 +381,15 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
                 .and_then(|v| v.as_u64())
                 .map(|b| format!("{}MB", b / 1_048_576))
                 .unwrap_or_else(|| "?".into());
-            println!(
-                "  active job: {} {} {}/{} {} {}% rate {} eta {} rss {}",
+            outln!(
+                "  {}: {} {} {}/{} {} {}% rate {} eta {} rss {}",
+                style::label("active job"),
                 p.get("command").and_then(|v| v.as_str()).unwrap_or("?"),
                 p.get("phase").and_then(|v| v.as_str()).unwrap_or("?"),
                 done,
                 total,
                 p.get("unit").and_then(|v| v.as_str()).unwrap_or(""),
-                pct,
+                style::paint(style::ACCENT, format!("{pct}%")),
                 rate,
                 eta,
                 rss,
@@ -389,7 +427,7 @@ fn run(cli: Cli) -> Result<i32> {
     let cancel = CancelToken::new();
     let signal_cancel = cancel.clone();
     let _ = ctrlc::set_handler(move || {
-        eprintln!("cancelling...");
+        errln!("{}: cancelling...", style::paint(style::WARN, "warning"));
         signal_cancel.cancel();
     });
     if matches!(cli.command, Command::Status) {
@@ -408,12 +446,15 @@ fn run(cli: Cli) -> Result<i32> {
     let mut engine = Engine::open(config)?;
     let recovery = engine.recovery();
     if recovery.adopted + recovery.failed + recovery.tmp_removed > 0 {
-        eprintln!(
-            "reconcile: {} journal intents adopted, {} failed, {} temp files removed",
-            recovery.adopted, recovery.failed, recovery.tmp_removed
+        errln!(
+            "{}: {} journal intents adopted, {} failed, {} temp files removed",
+            style::paint(style::ACCENT, "reconcile"),
+            recovery.adopted,
+            recovery.failed,
+            recovery.tmp_removed
         );
         for e in &recovery.errors {
-            eprintln!("reconcile error: {e}");
+            style::fatal(e, None);
         }
     }
 
@@ -428,8 +469,9 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("scan", outcome.report, outcome.errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "scanned {} media files ({} images, {} videos): {} hashed, {} reused, {} hardlinked, {} unsupported skipped",
+                outln!(
+                    "{}: scanned {} media files ({} images, {} videos): {} hashed, {} reused, {} hardlinked, {} unsupported skipped",
+                    style::paint(style::SUCCESS, "ok"),
                     r.files_found,
                     r.images,
                     r.videos,
@@ -459,13 +501,14 @@ fn run(cli: Cli) -> Result<i32> {
             let manifest = data_dir.join("manifests").join("dedup.plan.json");
             let env = Envelope::new("dedup plan", plan, Vec::new());
             emit(cli.json, &env, |p| {
-                println!(
-                    "{} duplicate groups, {} removable copies, {} bytes reclaimable, {} errors -> {}",
+                outln!(
+                    "{}: {} duplicate groups, {} removable copies, {} bytes reclaimable, {} errors -> {}",
+                    style::paint(style::SUCCESS, "ok"),
                     p.groups.len(),
                     p.copies,
                     p.bytes_reclaimable,
                     p.errors.len(),
-                    manifest.display()
+                    style::paint(style::DIM, manifest.display())
                 );
             })?;
         }
@@ -483,14 +526,33 @@ fn run(cli: Cli) -> Result<i32> {
             let env = Envelope::new("dedup apply", report, errors);
             emit(cli.json, &env, |r| {
                 if r.applied {
-                    println!(
-                        "{} groups: {} moved ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
-                        r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                    outln!(
+                        "{}: {} groups: {} moved ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
+                        style::paint(style::SUCCESS, "ok"),
+                        r.groups,
+                        r.placed,
+                        r.hardlinked,
+                        r.copied,
+                        r.skipped,
+                        r.conflicts,
+                        r.bytes
                     );
                 } else {
-                    println!(
-                        "{} groups: {} planned ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes [dry-run; pass --apply]",
-                        r.groups, r.copies, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                    outln!(
+                        "{}: {} groups: {} planned ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
+                        style::paint(style::WARN, "dry-run"),
+                        r.groups,
+                        r.copies,
+                        r.hardlinked,
+                        r.copied,
+                        r.skipped,
+                        r.conflicts,
+                        r.bytes
+                    );
+                    outln!(
+                        "  {}: pass {} to stage copies",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--apply")
                     );
                 }
             })?;
@@ -502,9 +564,10 @@ fn run(cli: Cli) -> Result<i32> {
             progress.finish();
             let env = Envelope::new("eval", report, Vec::new());
             emit(cli.json, &env, |r| {
-                println!(
-                    "eval {}: {} files, {} truth items, {} positive pairs, {} negative pairs, {} unlabeled, {} plan errors",
-                    r.set,
+                outln!(
+                    "{}: eval {}: {} files, {} truth items, {} positive pairs, {} negative pairs, {} unlabeled, {} plan errors",
+                    style::paint(style::SUCCESS, "ok"),
+                    style::paint(style::DIM, &r.set),
                     r.files,
                     r.truth_items,
                     r.positive_pairs,
@@ -513,8 +576,9 @@ fn run(cli: Cli) -> Result<i32> {
                     r.plan_errors
                 );
                 for t in &r.truth {
-                    println!(
-                        "  truth {:>9}: {:>5} pairs, {:>5} missed ({:.2}%)",
+                    outln!(
+                        "  {} {:>9}: {:>5} pairs, {:>5} missed ({:.2}%)",
+                        style::label("truth"),
                         t.kind,
                         t.positive_pairs,
                         t.missed_pairs,
@@ -526,8 +590,9 @@ fn run(cli: Cli) -> Result<i32> {
                         .precision
                         .map(|v| format!("{:.2}%", v * 100.0))
                         .unwrap_or_else(|| "n/a".into());
-                    println!(
-                        "  pred  {:>9}: {:>5} groups, {:>5} pairs, {:>5} TP, {:>5} FP, precision {}, fp rate {:.5}%",
+                    outln!(
+                        "  {} {:>9}: {:>5} groups, {:>5} pairs, {:>5} TP, {:>5} FP, precision {}, fp rate {:.5}%",
+                        style::label("pred"),
                         p.kind,
                         p.groups,
                         p.predicted_pairs,
@@ -537,8 +602,9 @@ fn run(cli: Cli) -> Result<i32> {
                         p.false_positive_rate * 100.0
                     );
                 }
-                println!(
-                    "  overall: detected {}/{} (miss {:.2}%), predicted pairs {} (TP {}, FP {}), precision {}, fp rate {:.5}%",
+                outln!(
+                    "  {}: detected {}/{} (miss {:.2}%), predicted pairs {} (TP {}, FP {}), precision {}, fp rate {:.5}%",
+                    style::label("overall"),
                     r.detected_pairs,
                     r.positive_pairs,
                     r.miss_rate * 100.0,
@@ -557,16 +623,19 @@ fn run(cli: Cli) -> Result<i32> {
                 let (groups, warnings) = engine.review_groups_for_display(plan.as_deref())?;
                 if !cli.json {
                     for w in &warnings {
-                        eprintln!("warning: {w}");
+                        style::warning(w);
                     }
                 }
                 let env = Envelope::new("review list", &groups, Vec::new()).with_warnings(warnings);
                 emit(cli.json, &env, |groups| {
                     if groups.is_empty() {
-                        println!("no duplicate groups");
+                        outln!(
+                            "{}: no duplicate groups",
+                            style::paint(style::SUCCESS, "ok")
+                        );
                         return;
                     }
-                    println!("groups: {}", groups.len());
+                    outln!("{}: {}", style::label("groups"), groups.len());
                     for g in groups.iter() {
                         let verdict = if g
                             .states
@@ -583,12 +652,17 @@ fn run(cli: Cli) -> Result<i32> {
                         } else {
                             "undecided"
                         };
-                        println!(
-                            "  {}  {}  [{}]  keeper {} (resolution {}, {} bytes)  copies {}",
-                            g.id,
-                            g.kind,
-                            verdict,
-                            g.keeper.path,
+                        let verdict_style = match verdict {
+                            "keep" => style::SUCCESS,
+                            "remove" => style::ERROR,
+                            _ => style::WARN,
+                        };
+                        outln!(
+                            "  {}  {}  {}  keeper {} (resolution {}, {} bytes)  copies {}",
+                            style::paint(style::ACCENT, &g.id),
+                            style::paint(style::BOLD, &g.kind),
+                            style::paint(verdict_style, format!("[{verdict}]")),
+                            style::paint(style::DIM, &g.keeper.path),
                             g.keeper_resolution.as_deref().unwrap_or("unknown"),
                             g.keeper.size,
                             g.copies.len()
@@ -600,6 +674,11 @@ fn run(cli: Cli) -> Result<i32> {
                                 .find(|s| s.path == c.path)
                                 .map(|s| s.state.as_str())
                                 .unwrap_or("undecided");
+                            let mark_style = match mark {
+                                "keep" => style::SUCCESS,
+                                "remove" => style::ERROR,
+                                _ => style::WARN,
+                            };
                             let resolution = c.resolution.as_deref().unwrap_or("unknown");
                             let distance = c
                                 .match_distance
@@ -618,9 +697,13 @@ fn run(cli: Cli) -> Result<i32> {
                                     (None, None) => d.kind.clone(),
                                 })
                                 .unwrap_or_else(|| "unknown".into());
-                            println!(
+                            outln!(
                                 "    {}  {} (resolution {}, {} bytes, distance {})",
-                                mark, c.path, resolution, c.size, distance
+                                style::paint(mark_style, mark),
+                                style::paint(style::DIM, &c.path),
+                                resolution,
+                                c.size,
+                                distance
                             );
                         }
                     }
@@ -648,11 +731,15 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("dates", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "dates ({}/{}) {}: {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
-                    r.granularity,
-                    r.layout,
-                    if r.applied { "applied" } else { "dry-run" },
+                let status = if r.applied {
+                    style::paint(style::SUCCESS, "ok")
+                } else {
+                    style::paint(style::WARN, "dry-run")
+                };
+                outln!(
+                    "{status}: dates ({}/{}) {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
+                    style::paint(style::BOLD, &r.granularity),
+                    style::paint(style::BOLD, &r.layout),
                     r.total_files,
                     r.dated,
                     r.undated,
@@ -663,12 +750,14 @@ fn run(cli: Cli) -> Result<i32> {
                     r.skipped,
                     r.skipped_dedup,
                     r.errors.len(),
-                    r.manifest
+                    style::paint(style::DIM, &r.manifest)
                 );
                 if !r.applied {
-                    println!(
-                        "  [dry-run; pass --apply to move files into dated folders in {}]",
-                        out.display()
+                    outln!(
+                        "  {}: rerun with {} to move files into {}",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--apply"),
+                        style::paint(style::DIM, out.display())
                     );
                 }
             })?;
@@ -678,71 +767,135 @@ fn run(cli: Cli) -> Result<i32> {
             let warnings = report.warnings.clone();
             let env = Envelope::new("doctor", report, Vec::new()).with_warnings(warnings);
             emit(cli.json, &env, |r| {
-                println!(
-                    "sift {} ({}/{}) semantic={}",
-                    r.version, r.os, r.arch, r.semantic_feature
+                outln!(
+                    "{}: {} ({}/{}) {}",
+                    style::label("version"),
+                    r.version,
+                    r.os,
+                    r.arch,
+                    style::paint(
+                        if r.semantic_feature {
+                            style::SUCCESS
+                        } else {
+                            style::WARN
+                        },
+                        format!("semantic={}", r.semantic_feature)
+                    )
                 );
-                println!("  output: {}", r.out);
-                println!("  data: {}", r.data_dir);
-                println!("  catalog: {}", r.catalog);
-                println!("  lock: {} (held: {})", r.lock_path, r.lock_held);
+                outln!(
+                    "  {}: {}",
+                    style::label("output"),
+                    style::paint(style::DIM, &r.out)
+                );
+                outln!(
+                    "  {}: {}",
+                    style::label("data"),
+                    style::paint(style::DIM, &r.data_dir)
+                );
+                outln!(
+                    "  {}: {}",
+                    style::label("catalog"),
+                    style::paint(style::DIM, &r.catalog)
+                );
+                outln!(
+                    "  {}: {} (held: {})",
+                    style::label("lock"),
+                    style::paint(style::DIM, &r.lock_path),
+                    style::paint(
+                        if r.lock_held {
+                            style::SUCCESS
+                        } else {
+                            style::WARN
+                        },
+                        r.lock_held
+                    )
+                );
                 match (r.disk_free_bytes, r.disk_total_bytes) {
-                    (Some(free), Some(total)) => println!(
-                        "  disk: {} MB free / {} MB total",
+                    (Some(free), Some(total)) => outln!(
+                        "  {}: {} MB free / {} MB total",
+                        style::label("disk"),
                         free / 1_048_576,
                         total / 1_048_576
                     ),
-                    _ => println!("  disk: unknown"),
+                    _ => outln!(
+                        "  {}: {}",
+                        style::label("disk"),
+                        style::paint(style::WARN, "unknown")
+                    ),
                 }
                 for t in &r.tools {
-                    println!(
-                        "  {}: {}{}",
-                        t.name,
-                        if t.available { "ok" } else { "missing" },
-                        if t.version.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" — {}", t.version)
-                        }
-                    );
-                }
-                println!(
-                    "  model {}: {}",
-                    r.model,
-                    if r.model_installed {
-                        "installed"
+                    let status = if t.available {
+                        style::paint(style::SUCCESS, "ok")
                     } else {
-                        "not downloaded"
-                    }
+                        style::paint(style::ERROR, "missing")
+                    };
+                    let version = if t.version.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", t.version)
+                    };
+                    outln!("  {}: {status}{version}", style::label(&t.name));
+                }
+                outln!(
+                    "  {}: {}: {}",
+                    style::label("model"),
+                    r.model,
+                    style::paint(
+                        if r.model_installed {
+                            style::SUCCESS
+                        } else {
+                            style::WARN
+                        },
+                        if r.model_installed {
+                            "installed"
+                        } else {
+                            "not downloaded"
+                        }
+                    )
                 );
                 for root in &r.roots {
-                    println!(
-                        "  root {}: {} ({})",
-                        if root.available { "ok" } else { "OFFLINE" },
-                        root.path,
+                    let status = if root.available {
+                        style::paint(style::SUCCESS, "ok")
+                    } else {
+                        style::paint(style::ERROR, "OFFLINE")
+                    };
+                    outln!(
+                        "  {}: {status}: {} ({})",
+                        style::label("root"),
+                        style::paint(style::DIM, &root.path),
                         root.id
                     );
                 }
-                println!(
-                    "  catalog: {} files ({} images, {} videos), {} manifest(s)",
+                outln!(
+                    "  {}: {} files ({} images, {} videos), {} manifest(s)",
+                    style::label("catalog"),
                     r.stats.files,
                     r.stats.images,
                     r.stats.videos,
                     r.manifests.len()
                 );
                 for w in &r.warnings {
-                    println!("  warning: {w}");
+                    outln!("  {}: {}", style::paint(style::WARN, "warning"), w);
                 }
-                println!("  bundle: {} (redacted: {})", r.bundle, r.bundle_redacted);
+                outln!(
+                    "  {}: {} (redacted: {})",
+                    style::label("bundle"),
+                    style::paint(style::DIM, &r.bundle),
+                    r.bundle_redacted
+                );
             })?;
         }
         Command::Audit { format, file } => {
             let report = engine.audit(format.into(), file.as_deref())?;
             let env = Envelope::new("audit", report, Vec::new());
             emit(cli.json, &env, |r| {
-                println!(
-                    "audit: wrote {} ({} actions, {} manifests) format {}",
-                    r.path, r.actions, r.manifests, r.format
+                outln!(
+                    "{}: wrote {} ({} actions, {} manifests) format {}",
+                    style::paint(style::SUCCESS, "ok"),
+                    style::paint(style::DIM, &r.path),
+                    r.actions,
+                    r.manifests,
+                    r.format
                 );
             })?;
         }
@@ -757,9 +910,15 @@ fn run(cli: Cli) -> Result<i32> {
             progress.finish();
             let env = Envelope::new("run", report, Vec::new());
             emit(cli.json, &env, |r| {
-                println!(
-                    "run {}: {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped",
-                    if r.applied { "applied" } else { "dry-run" },
+                let status = if r.applied {
+                    style::paint(style::SUCCESS, "ok")
+                } else {
+                    style::paint(style::WARN, "dry-run")
+                };
+                outln!(
+                    "{status}: run ({}/{}): {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped",
+                    style::paint(style::BOLD, &r.layout),
+                    style::paint(style::BOLD, "month"),
                     r.files_scanned,
                     r.images,
                     r.videos,
@@ -777,12 +936,18 @@ fn run(cli: Cli) -> Result<i32> {
                     r.skipped_dedup
                 );
                 if !r.applied {
-                    println!(
-                        "  [dry-run; pass --apply to move files into dated folders in {}]",
-                        r.out
+                    outln!(
+                        "  {}: rerun with {} to move files into {}",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--apply"),
+                        style::paint(style::DIM, &r.out)
                     );
                 }
-                println!("  manifest: {}", r.dates_manifest);
+                outln!(
+                    "  {}: {}",
+                    style::label("manifest"),
+                    style::paint(style::DIM, &r.dates_manifest)
+                );
             })?;
         }
         Command::Clean { plan, apply } => {
@@ -796,21 +961,28 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("clean", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "{} groups: {} planned, {} moved to trash, {} skipped, {} bytes planned, {} bytes moved, {} errors{}",
+                let status = if r.applied {
+                    style::paint(style::SUCCESS, "ok")
+                } else {
+                    style::paint(style::WARN, "dry-run")
+                };
+                outln!(
+                    "{status}: {} groups: {} planned, {} moved to trash, {} skipped, {} bytes planned, {} bytes moved, {} errors",
                     r.groups,
                     r.planned,
                     r.moved,
                     r.skipped,
                     r.bytes_planned,
                     r.bytes_moved,
-                    r.errors.len(),
-                    if r.applied {
-                        ""
-                    } else {
-                        " [dry-run; pass --apply]"
-                    }
+                    r.errors.len()
                 );
+                if !r.applied {
+                    outln!(
+                        "  {}: rerun with {} to move verified duplicates to OS trash",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--apply")
+                    );
+                }
             })?;
         }
         #[cfg(feature = "semantic")]
@@ -823,9 +995,15 @@ fn run(cli: Cli) -> Result<i32> {
             progress.finish();
             let env = Envelope::new("models fetch", report, Vec::new());
             emit(cli.json, &env, |r| {
-                println!(
-                    "{}: {} files in {} ({} fetched, {} existing, {} bytes)",
-                    r.model, r.files, r.dir, r.fetched, r.existing, r.bytes
+                outln!(
+                    "{}: {}: {} files in {} ({} fetched, {} existing, {} bytes)",
+                    style::paint(style::SUCCESS, "ok"),
+                    r.model,
+                    r.files,
+                    style::paint(style::DIM, &r.dir),
+                    r.fetched,
+                    r.existing,
+                    r.bytes
                 );
             })?;
         }
@@ -839,7 +1017,11 @@ fn run(cli: Cli) -> Result<i32> {
             let data = serde_json::json!({"path": written.to_string_lossy(), "bytes": bytes});
             let env = Envelope::new("taxonomy init", data, Vec::new());
             emit(cli.json, &env, |_| {
-                println!("wrote starter taxonomy {}", written.display());
+                outln!(
+                    "{}: wrote starter taxonomy {}",
+                    style::paint(style::SUCCESS, "ok"),
+                    style::paint(style::DIM, written.display())
+                );
             })?;
         }
         #[cfg(feature = "semantic")]
@@ -860,8 +1042,9 @@ fn run(cli: Cli) -> Result<i32> {
                     .filter(|(k, _)| k.as_str() != "unknown")
                     .map(|(_, v)| *v)
                     .sum();
-                println!(
-                    "{}: {} classified ({} pending, {} already), {} accepted, {} unknown, {} ms",
+                outln!(
+                    "{}: {}: {} classified ({} pending, {} already), {} accepted, {} unknown, {} ms",
+                    style::paint(style::SUCCESS, "ok"),
                     r.model,
                     r.classified,
                     r.pending,
@@ -888,8 +1071,13 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("organize", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "{}: {} classified hashes ({} unknown), {} files planned, {} placed ({} copied, {} hardlinked), {} skipped, {} dedup copies skipped, {} errors{}",
+                let status = if r.applied {
+                    style::paint(style::SUCCESS, "ok")
+                } else {
+                    style::paint(style::WARN, "dry-run")
+                };
+                outln!(
+                    "{status}: {}: {} classified hashes ({} unknown), {} files planned, {} placed ({} copied, {} hardlinked), {} skipped, {} dedup copies skipped, {} errors",
                     r.model,
                     r.classified_hashes,
                     r.unknown_hashes,
@@ -899,13 +1087,15 @@ fn run(cli: Cli) -> Result<i32> {
                     r.hardlinked,
                     r.skipped,
                     r.skipped_dedup,
-                    r.errors.len(),
-                    if r.applied {
-                        ""
-                    } else {
-                        " [dry-run; pass --apply]"
-                    }
+                    r.errors.len()
                 );
+                if !r.applied {
+                    outln!(
+                        "  {}: rerun with {} to create files and journal entries",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--apply")
+                    );
+                }
             })?;
         }
         Command::Undo { op, dry_run } => {
@@ -920,8 +1110,9 @@ fn run(cli: Cli) -> Result<i32> {
             let env = Envelope::new("undo", report, errors);
             emit(cli.json, &env, |r| {
                 if r.applied {
-                    println!(
-                        "removed {} sift-created files, restored {} files, {} skipped, {} errors in {} ms",
+                    outln!(
+                        "{}: removed {} sift-created files, restored {} files, {} skipped, {} errors in {} ms",
+                        style::paint(style::SUCCESS, "ok"),
                         r.removed,
                         r.restored,
                         r.skipped,
@@ -929,13 +1120,19 @@ fn run(cli: Cli) -> Result<i32> {
                         r.elapsed_ms
                     );
                 } else {
-                    println!(
-                        "dry-run: would remove {} sift-created files, would restore {} files, {} skipped, {} errors in {} ms [pass without --dry-run to apply]",
+                    outln!(
+                        "{}: would remove {} sift-created files, would restore {} files, {} skipped, {} errors in {} ms",
+                        style::paint(style::WARN, "dry-run"),
                         r.planned_remove,
                         r.planned_restore,
                         r.skipped,
                         r.errors.len(),
                         r.elapsed_ms
+                    );
+                    outln!(
+                        "  {}: rerun without {} to apply",
+                        style::paint(style::ACCENT, "next"),
+                        style::paint(style::BOLD, "--dry-run")
                     );
                 }
             })?;
@@ -956,8 +1153,9 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("cluster", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "{}: {} vectors, {} clusters ({} clustered, {} singletons), {} copied, {} hardlinked, {} skipped in {} ms",
+                outln!(
+                    "{}: {}: {} vectors, {} clusters ({} clustered, {} singletons), {} copied, {} hardlinked, {} skipped in {} ms",
+                    style::paint(style::SUCCESS, "ok"),
                     r.model,
                     r.vectors,
                     r.clusters.len(),
@@ -986,9 +1184,9 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("embed", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
+                outln!(
                     "{}: {} embedded ({} images, {} videos / {} frames) in {} ms ({} attempted, {} pending of {}, {} failed, {} skipped missing)",
-                    r.model,
+                    style::label(&r.model),
                     r.embedded,
                     r.images_embedded,
                     r.videos_embedded,
@@ -1017,6 +1215,7 @@ fn main() {
     ) {
         Ok(cli) => cli,
         Err(e) => {
+            style::init(style::mode_from_args(&raw_args), raw_json);
             let code = e.exit_code();
             if raw_json && code != 0 {
                 let env = Envelope::<serde_json::Value>::fatal(
@@ -1027,13 +1226,14 @@ fn main() {
                 if let Ok(text) = serde_json::to_string_pretty(&env) {
                     println!("{text}");
                 }
-                eprintln!("error: {e}");
+                style::fatal(e, None);
                 std::process::exit(EXIT_USAGE);
             }
             let _ = e.print();
             std::process::exit(code);
         }
     };
+    style::init(cli.color.into(), cli.json);
     let json = cli.json;
     let command = cli.command_name();
     match run(cli) {
@@ -1050,7 +1250,7 @@ fn main() {
                     println!("{text}");
                 }
             }
-            eprintln!("error: {e:#}");
+            style::fatal(format!("{e:#}"), Some(code.hint()));
             std::process::exit(exit_code_for_error(code));
         }
     }

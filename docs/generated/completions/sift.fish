@@ -1,6 +1,6 @@
 # Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
 function __fish_sift_global_optspecs
-    string join \n out= data-dir= cache-dir= catalog= json no-input jobs= model-dir= progress= h/help V/version
+    string join \n out= data-dir= cache-dir= catalog= json no-input jobs= model-dir= progress= color= h/help V/version
 end
 
 function __fish_sift_needs_command
@@ -33,6 +33,9 @@ complete -c sift -n "__fish_sift_needs_command" -l model-dir -d 'local model dir
 complete -c sift -n "__fish_sift_needs_command" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_needs_command" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_needs_command" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_needs_command" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_needs_command" -s h -l help -d 'Print help'
@@ -58,6 +61,9 @@ complete -c sift -n "__fish_sift_using_subcommand scan" -l model-dir -d 'local m
 complete -c sift -n "__fish_sift_using_subcommand scan" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand scan" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand scan" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand scan" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand scan" -s h -l help -d 'Print help'
@@ -70,6 +76,9 @@ complete -c sift -n "__fish_sift_using_subcommand status" -l model-dir -d 'local
 complete -c sift -n "__fish_sift_using_subcommand status" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand status" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand status" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand status" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand status" -s h -l help -d 'Print help'
@@ -80,6 +89,9 @@ complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_sub
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l json -d 'machine-readable json on stdout'
@@ -98,6 +110,9 @@ complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcomm
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -s h -l help -d 'Print help'
@@ -109,6 +124,9 @@ complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcomm
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l apply -d 'actually move copies into staging'
@@ -125,6 +143,9 @@ complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_su
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l json -d 'machine-readable json on stdout'
@@ -144,6 +165,9 @@ complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcom
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from list" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from list" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from list" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from list" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
@@ -157,6 +181,9 @@ complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcom
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from keep" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from keep" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from keep" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from keep" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from keep" -s h -l help -d 'Print help'
@@ -168,6 +195,9 @@ complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcom
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from remove" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from remove" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from remove" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from remove" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand review; and __fish_seen_subcommand_from remove" -l json -d 'machine-readable json on stdout'
@@ -187,6 +217,9 @@ complete -c sift -n "__fish_sift_using_subcommand doctor" -l model-dir -d 'local
 complete -c sift -n "__fish_sift_using_subcommand doctor" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand doctor" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand doctor" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand doctor" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand doctor" -s h -l help -d 'Print help'
@@ -202,6 +235,9 @@ complete -c sift -n "__fish_sift_using_subcommand dates" -l catalog -d 'catalog 
 complete -c sift -n "__fish_sift_using_subcommand dates" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand dates" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand dates" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand dates" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand dates" -l apply -d 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)'
@@ -220,6 +256,9 @@ complete -c sift -n "__fish_sift_using_subcommand audit" -l model-dir -d 'local 
 complete -c sift -n "__fish_sift_using_subcommand audit" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand audit" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand audit" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand audit" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand audit" -s h -l help -d 'Print help'
@@ -232,6 +271,9 @@ complete -c sift -n "__fish_sift_using_subcommand run" -l catalog -d 'catalog sq
 complete -c sift -n "__fish_sift_using_subcommand run" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand run" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand run" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand run" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand run" -l apply -d 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)'
@@ -248,6 +290,9 @@ complete -c sift -n "__fish_sift_using_subcommand clean" -l model-dir -d 'local 
 complete -c sift -n "__fish_sift_using_subcommand clean" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand clean" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand clean" -l apply -d 'actually move duplicate copies to trash'
 complete -c sift -n "__fish_sift_using_subcommand clean" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand clean" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
@@ -262,6 +307,9 @@ complete -c sift -n "__fish_sift_using_subcommand eval" -l model-dir -d 'local m
 complete -c sift -n "__fish_sift_using_subcommand eval" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand eval" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
+always\t''
+never\t''"
 complete -c sift -n "__fish_sift_using_subcommand eval" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand eval" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand eval" -s h -l help -d 'Print help'
@@ -273,6 +321,9 @@ complete -c sift -n "__fish_sift_using_subcommand undo" -l catalog -d 'catalog s
 complete -c sift -n "__fish_sift_using_subcommand undo" -l jobs -d 'worker threads' -r
 complete -c sift -n "__fish_sift_using_subcommand undo" -l model-dir -d 'local model directory (default: <cache-dir>/models)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand undo" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
+always\t''
+never\t''"
+complete -c sift -n "__fish_sift_using_subcommand undo" -l color -d 'colorize human output (never affects --json)' -r -f -a "auto\t''
 always\t''
 never\t''"
 complete -c sift -n "__fish_sift_using_subcommand undo" -l dry-run -d 'preview without changing files or journal'

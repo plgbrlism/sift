@@ -4,7 +4,7 @@
 .SH NAME
 sift \- Local zero\-token photo and video sorter
 .SH SYNOPSIS
-\fBsift\fR [\fB\-\-out\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBsift\fR [\fB\-\-out\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-\-color\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Local zero\-token photo and video sorter
 .SH OPTIONS
@@ -47,6 +47,21 @@ May also be specified with the \fBSIFT_MODEL_DIR\fR environment variable.
 .TP
 \fB\-\-progress\fR \fI<PROGRESS>\fR [default: auto]
 progress display on stderr (stdout json stays clean)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto
+.IP \(bu 2
+always
+.IP \(bu 2
+never
+.RE
+.TP
+\fB\-\-color\fR \fI<COLOR>\fR [default: auto]
+colorize human output (never affects \-\-json)
 .br
 
 .br
