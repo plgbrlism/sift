@@ -5,3 +5,5 @@ dist/
 # Added by cargo
 
 /target
+
+repomix-output.xml
