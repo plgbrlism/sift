@@ -183,6 +183,7 @@ pub enum CopyAction {
 
 #[derive(Debug, Clone)]
 pub struct ActionPolicy {
+    keepers: HashSet<String>,
     exact_copies: HashSet<String>,
     non_exact_copies: HashSet<String>,
     states: HashMap<String, DecisionState>,
@@ -190,9 +191,11 @@ pub struct ActionPolicy {
 
 impl ActionPolicy {
     pub fn new(plan: &Plan, decisions: Option<&Decisions>) -> Self {
+        let mut keepers = HashSet::new();
         let mut exact_copies = HashSet::new();
         let mut non_exact_copies = HashSet::new();
         for group in &plan.groups {
+            keepers.insert(group.keeper.path.clone());
             for copy in &group.copies {
                 if crate::dedup::can_auto_act(&group.kind) {
                     exact_copies.insert(copy.path.clone());
@@ -202,13 +205,21 @@ impl ActionPolicy {
             }
         }
         Self {
+            keepers,
             exact_copies,
             non_exact_copies,
             states: decisions.map(|d| d.states.clone()).unwrap_or_default(),
         }
     }
 
+    pub fn is_protected_keeper(&self, path: &str) -> bool {
+        self.keepers.contains(path)
+    }
+
     pub fn action(&self, path: &str) -> CopyAction {
+        if self.is_protected_keeper(path) {
+            return CopyAction::Keep;
+        }
         match self
             .states
             .get(path)
@@ -450,6 +461,32 @@ mod tests {
         let policy = ActionPolicy::new(&plan, Some(&d));
         assert!(!policy.should_remove("/p/exact-copy.jpg"));
         assert!(policy.should_remove("/p/sim-copy.jpg"));
+    }
+
+    #[test]
+    fn keeper_protection_and_keep_precedence_across_groups() {
+        let plan = plan_with(
+            vec![
+                group("similar", "/p/keeper.jpg", &["/p/shared.jpg"]),
+                group("similar", "/p/other.jpg", &["/p/keeper.jpg"]),
+                group("exact", "/p/x.jpg", &["/p/shared.jpg"]),
+            ],
+            &["similar", "exact"],
+        );
+        // Build via merge_state to model conflicting group states.
+        let mut merged: HashMap<String, DecisionState> = HashMap::new();
+        merge_state(&mut merged, "/p/keeper.jpg", DecisionState::Remove);
+        merge_state(&mut merged, "/p/shared.jpg", DecisionState::Remove);
+        merge_state(&mut merged, "/p/shared.jpg", DecisionState::Keep);
+        assert_eq!(merged["/p/shared.jpg"], DecisionState::Keep);
+        let d = Decisions {
+            version: 4,
+            states: merged,
+        };
+        let policy = ActionPolicy::new(&plan, Some(&d));
+        assert!(policy.is_protected_keeper("/p/keeper.jpg"));
+        assert!(!policy.should_remove("/p/keeper.jpg"));
+        assert!(!policy.should_remove("/p/shared.jpg"));
     }
 
     #[test]

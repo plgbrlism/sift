@@ -99,6 +99,7 @@ Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shar
 - `exact` copy + `undecided` → removable.
 - Non-exact copy (`creation`, `resized`, `similar`, `video`) + `undecided` → keep.
 - `keep` always wins, including for a path marked `remove` in another group.
+- A file that is a keeper in any group is protected, even if it is a copy in another group.
 
 `review list` shows groups and current states. `review keep` and `review remove` update `manifests/review.decisions.json` (schema v4). Keepers are never removed.
 

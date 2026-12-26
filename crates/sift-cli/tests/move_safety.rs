@@ -952,3 +952,45 @@ fn review_keep_exact_blocks_apply_and_clean_and_dates_keeps_it() {
     );
     assert!(!s2.exists(), "approved similar copy moves");
 }
+
+#[test]
+fn overlapping_groups_never_remove_another_groups_keeper() {
+    let s = Sandbox::new("keeper-protected");
+    let k = write_dated(&s.root, "k.jpg", b"keeper-k");
+    let x = write_dated(&s.root, "x.jpg", b"shared-keeper");
+    let y = write_dated(&s.root, "y.jpg", b"removable-y");
+    s.ok(&["scan", &s.root_arg()]);
+    let (_plan, ids) = write_review_plan(
+        &s,
+        &["similar"],
+        &[("similar", &k, &[&x]), ("similar", &x, &[&y])],
+    );
+    s.ok(&["review", "remove", &ids[0], &ids[1]]);
+
+    let dry = s.run(&["clean", "--json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(
+        env["data"]["planned"], 1,
+        "only y is removable; x is a keeper in another group"
+    );
+    let applied = s.run(&["dedup", "apply", "--json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(env["data"]["placed"], 1);
+    assert!(
+        k.exists() && x.exists(),
+        "protected keeper x must never be removed"
+    );
+    assert!(!y.exists(), "unprotected copy y moves");
+}

@@ -55,6 +55,7 @@ sift organize --taxonomy FILE [--model ID] [--apply]
 - `exact` + undecided: removable.
 - non-exact (`creation`, `resized`, `similar`, `video`) + undecided: keep.
 - `keep` wins over `remove` across overlapping groups.
+- a path that is a keeper in any group is protected from removal by another group.
 
 The same policy is used by `clean`, `dedup apply`, and `dates`.
 
