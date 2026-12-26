@@ -674,11 +674,36 @@ fn destination_race_has_a_single_winner() {
     let h2 = spawn(&data_b, &cache_b);
     let o1 = h1.wait_with_output().unwrap();
     let o2 = h2.wait_with_output().unwrap();
-    let successes = [&o1, &o2]
+    let reports: Vec<(bool, serde_json::Value)> = [&o1, &o2]
+        .into_iter()
+        .map(|o| {
+            let env: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| {
+                panic!(
+                    "invalid JSON from racer: {e}\nstdout: {}\nstderr: {}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                )
+            });
+            (o.status.success(), env)
+        })
+        .collect();
+    let winners = reports
         .iter()
-        .filter(|o| o.status.code() == Some(0))
+        .filter(|(_, env)| env["data"]["placed"].as_u64() == Some(1))
         .count();
-    assert_eq!(successes, 1, "exactly one racer should win");
+    assert_eq!(
+        winners, 1,
+        "exactly one racer should place the file: {reports:?}"
+    );
+    for (ok, env) in &reports {
+        if !*ok {
+            let code = env["errors"][0]["code"].as_str().unwrap_or("");
+            assert!(
+                matches!(code, "source_missing" | "conflict"),
+                "unexpected loser error: {env}"
+            );
+        }
+    }
     assert!(!src.exists(), "winner should move the source");
     let staged = files(&s.out);
     assert_eq!(staged.len(), 1, "{staged:?}");
@@ -1331,23 +1356,27 @@ fn undo_op_targets_one_operation_and_dry_run_previews() {
 
     let journal_path = s.data.join("manifests/journal.jsonl");
     let before = fs::read_to_string(&journal_path).unwrap();
-    let op_ids: Vec<String> = before
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| {
-            v["op"]
-                .as_str()
-                .is_some_and(|op| op.starts_with("move:dates:"))
-                && v["status"] == "ok"
-        })
-        .filter_map(|v| v["op_id"].as_str().map(str::to_string))
-        .collect();
-    let mut unique = op_ids.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(unique.len(), 2, "expected two date-sort op ids: {unique:?}");
-    let op1 = unique[0].clone();
-    let op2 = unique[1].clone();
+    let op_for = |name: &str| -> String {
+        before
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|v| {
+                v["op"]
+                    .as_str()
+                    .is_some_and(|op| op.starts_with("move:dates:"))
+                    && v["status"] == "ok"
+            })
+            .find(|v| {
+                ["src", "dst"]
+                    .iter()
+                    .any(|field| v[*field].as_str().is_some_and(|path| path.ends_with(name)))
+            })
+            .and_then(|v| v["op_id"].as_str().map(str::to_string))
+            .unwrap_or_else(|| panic!("missing journal op for {name}"))
+    };
+    let op1 = op_for("IMG_20240101_011233.jpg");
+    let op2 = op_for("IMG_20240202_101010.jpg");
+    assert_ne!(op1, op2, "expected two date-sort op ids");
 
     let dry = s.run(&["undo", "--op", &op1, "--dry-run", "--json"]);
     assert_eq!(
