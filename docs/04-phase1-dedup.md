@@ -67,7 +67,7 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 
 ## 5. Reversible Output
 - Plan command writes JSON only, no file changes. Plan includes schema/policy/algorithm versions, sorted scan roots, match thresholds, per-file content hashes, `digest`, `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `exact` is `review_only=false`; all non-exact groups are `review_only=true` and excluded from removable counts.
-- Apply command (`sift dedup apply [--plan FILE]`) validates plan schema, policy/algorithm versions, thresholds, digest, catalog roots, per-file catalog hashes/size/mtime, and policy consistency before any mutation. It auto-stages only `exact` copies and places approved copies at:
+- Apply command (`sift dedup apply [--plan FILE] [--apply]`) is dry-run unless `--apply`; it validates plan schema, policy/algorithm versions, thresholds, digest, catalog roots, per-file catalog hashes/size/mtime, and policy consistency before any mutation. It auto-stages only `exact` copies and places approved copies at:
   `Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
 - `manifests/review.decisions.json` (schema v4, bound to `plan_digest`) stores per-copy `keep`/`remove`/`undecided` states. `clean`, `dedup apply`, `dates`, and `organize` share one `ActionPolicy`: exact + undecided is removable even if shared with a non-exact group; non-exact + undecided is kept; explicit keep wins conflicts; a keeper in any group is never removable as another group's copy. Latest `review keep`/`review remove` updates every occurrence across groups; stale/old decisions are backed up by review updates and refused by mutations.
@@ -82,7 +82,7 @@ Exact copies tie on size and pixels, so the keeper is the oldest copy, then smal
 ```bash
 sift --out ~/Pictures/Sift scan ~/Pictures/archive
 sift --out ~/Pictures/Sift dedup plan --json > plan.json
-sift --out ~/Pictures/Sift dedup apply --plan plan.json --json
+sift --out ~/Pictures/Sift dedup apply --plan plan.json --apply --json
 ```
 
 ## Open Items

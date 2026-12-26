@@ -245,7 +245,12 @@ impl Engine {
         Ok(plan)
     }
 
-    pub fn apply_dedup(&mut self, plan: Option<&Path>, progress: &Progress) -> Result<ApplyReport> {
+    pub fn apply_dedup(
+        &mut self,
+        plan: Option<&Path>,
+        apply: bool,
+        progress: &Progress,
+    ) -> Result<ApplyReport> {
         progress.check_cancel()?;
         let roots: Vec<PathBuf> = self
             .catalog
@@ -261,13 +266,23 @@ impl Engine {
             .with_context(|| format!("read plan {}", plan_path.display()))?;
         let parsed: Plan = serde_json::from_str(&text)
             .with_context(|| format!("parse plan {}", plan_path.display()))?;
-        apply::apply(
-            &mut self.catalog,
-            &parsed,
-            &self.config.out_dir,
-            &self.config.data_dir,
-            progress,
-        )
+        if apply {
+            apply::apply(
+                &mut self.catalog,
+                &parsed,
+                &self.config.out_dir,
+                &self.config.data_dir,
+                progress,
+            )
+        } else {
+            apply::preview(
+                &mut self.catalog,
+                &parsed,
+                &self.config.out_dir,
+                &self.config.data_dir,
+                progress,
+            )
+        }
     }
 
     pub fn dates(

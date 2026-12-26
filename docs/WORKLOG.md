@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — Dedup apply dry-run by default
+
+- `sift dedup apply` is now dry-run unless `--apply`; dry-run reports `applied: false`, `placed: 0`, planned items, and writes the manifest without moving media.
+- Updated CLI help/completions/man pages, schema, CI smoke commands, quickstart tests, docs, and existing mutating tests.
+- Added `dedup_apply_is_dry_run_without_apply_flag`: dry-run preserves sources and staging; `--apply` moves exactly as before.
+
+
 ## 2026-12-26 — Safe catalog pruning on rescan
 
 - `scan` now prunes missing files from `files` only under roots that completed successfully; offline roots, unreadable folders/errors, and cancelled scans skip pruning. Journal/signature/embedding history stays intact.

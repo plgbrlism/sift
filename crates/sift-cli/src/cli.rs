@@ -247,10 +247,13 @@ pub enum DedupCommand {
               default_values_t = ["exact".to_string()])]
         kinds: Vec<String>,
     },
-    /// move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched
+    /// move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply
     Apply {
         /// plan manifest; defaults to <data-dir>/manifests/dedup.plan.json
         #[arg(long)]
         plan: Option<PathBuf>,
+        /// actually move copies into staging
+        #[arg(long)]
+        apply: bool,
     },
 }

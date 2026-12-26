@@ -215,7 +215,7 @@ formal deprecation timeline.
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (141 tests: 100 core + 41 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (142 tests: 100 core + 42 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.

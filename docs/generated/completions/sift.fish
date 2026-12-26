@@ -86,7 +86,7 @@ complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_sub
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -s h -l help -d 'Print help'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -f -a "plan" -d 'compute duplicate groups and write a json plan; no files change'
-complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched'
+complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and not __fish_seen_subcommand_from plan apply help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l kinds -d 'comma or space separated: exact, creation, resized, similar, video, all' -r
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from plan" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
@@ -111,11 +111,12 @@ complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcomm
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l progress -d 'progress display on stderr (stdout json stays clean)' -r -f -a "auto\t''
 always\t''
 never\t''"
+complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l apply -d 'actually move copies into staging'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l json -d 'machine-readable json on stdout'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -l no-input -d 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from apply" -s h -l help -d 'Print help'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from help" -f -a "plan" -d 'compute duplicate groups and write a json plan; no files change'
-complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from help" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched'
+complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from help" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply'
 complete -c sift -n "__fish_sift_using_subcommand dedup; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l out -d 'media output root only, for dated moves (default: platform Pictures/Sift)' -r -F
 complete -c sift -n "__fish_sift_using_subcommand review; and not __fish_seen_subcommand_from list keep remove help" -l data-dir -d 'state directory for catalog, manifests, journal, doctor (default: platform data dir)' -r -F
@@ -285,7 +286,7 @@ complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subc
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "undo" -d 'remove files created by sift (journaled quarantine/dates/organize/cluster copies)'
 complete -c sift -n "__fish_sift_using_subcommand help; and not __fish_seen_subcommand_from scan status dedup review doctor dates audit run clean eval undo help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from dedup" -f -a "plan" -d 'compute duplicate groups and write a json plan; no files change'
-complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from dedup" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched'
+complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from dedup" -f -a "apply" -d 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from review" -f -a "list" -d 'list duplicate groups and current decisions'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from review" -f -a "keep" -d 'keep all copies in the selected groups'
 complete -c sift -n "__fish_sift_using_subcommand help; and __fish_seen_subcommand_from review" -f -a "remove" -d 'remove all copies in the selected groups'

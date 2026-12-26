@@ -398,8 +398,9 @@ fn documented_quickstart_runs_with_custom_dirs() {
     let v = s.ok_json(&["clean", "--json"]);
     assert_schema("clean", &v);
     assert_eq!(v["data"]["applied"], false);
-    let v = s.ok_json(&["dedup", "apply", "--json"]);
+    let v = s.ok_json(&["dedup", "apply", "--apply", "--json"]);
     assert_schema("dedup apply", &v);
+    assert_eq!(v["data"]["applied"], true);
     assert_eq!(v["data"]["placed"], 1);
     let v = s.ok_json(&["undo", "--json"]);
     assert_schema("undo", &v);

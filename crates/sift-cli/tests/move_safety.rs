@@ -235,7 +235,7 @@ fn dedup_apply_then_dates_skips_staged_output_and_replan_ignores_it() {
     write_dated(&s.root, "b.jpg", b"same");
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dedup", "plan", "--kinds", "exact"]);
-    s.ok(&["dedup", "apply", "--json"]);
+    s.ok(&["dedup", "apply", "--apply", "--json"]);
     assert!(a.exists());
     assert_eq!(files(&s.out.join("Duplicates/Staged")).len(), 1);
 
@@ -504,7 +504,7 @@ fn dedup_dup_moves_to_duplicates_and_undo_restores() {
     let b = write_dated(&s.root, "b.jpg", b"same");
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dedup", "plan", "--kinds", "exact"]);
-    s.ok(&["dedup", "apply", "--json"]);
+    s.ok(&["dedup", "apply", "--apply", "--json"]);
     assert!(a.exists(), "keeper must stay");
     assert!(!b.exists(), "duplicate should move to staging");
     let staged = files(&s.out.join("Duplicates/Staged"));
@@ -593,7 +593,7 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     s.ok(&["undo"]);
     assert!(a.exists());
 
-    s.ok(&["dedup", "apply"]);
+    s.ok(&["dedup", "apply", "--apply"]);
     assert!(a.exists());
     assert!(!b.exists(), "approved duplicate should move to staging");
     let staged = files(&s.out.join("Duplicates/Staged"));
@@ -876,7 +876,7 @@ fn review_only_similar_group_clean_and_apply_share_exact_default() {
     );
     assert_eq!(env["data"]["skipped_dedup"], 2);
 
-    let applied = s.run(&["dedup", "apply", "--json"]);
+    let applied = s.run(&["dedup", "apply", "--apply", "--json"]);
     assert_eq!(
         applied.status.code(),
         Some(0),
@@ -937,7 +937,7 @@ fn review_keep_exact_blocks_apply_and_clean_and_dates_keeps_it() {
         "kept exact copy must remain in date view"
     );
 
-    let applied = s.run(&["dedup", "apply", "--json"]);
+    let applied = s.run(&["dedup", "apply", "--apply", "--json"]);
     assert_eq!(
         applied.status.code(),
         Some(0),
@@ -979,7 +979,7 @@ fn overlapping_groups_never_remove_another_groups_keeper() {
         env["data"]["planned"], 1,
         "only y is removable; x is a keeper in another group"
     );
-    let applied = s.run(&["dedup", "apply", "--json"]);
+    let applied = s.run(&["dedup", "apply", "--apply", "--json"]);
     assert_eq!(
         applied.status.code(),
         Some(0),
@@ -1276,4 +1276,43 @@ fn unreadable_folder_prevents_prune() {
             .is_some(),
         "unreadable folder must not prune old row"
     );
+}
+
+#[test]
+fn dedup_apply_is_dry_run_without_apply_flag() {
+    let s = Sandbox::new("apply-dryrun");
+    let a = write_dated(&s.root, "a.jpg", b"same");
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let b = write_dated(&s.root, "b.jpg", b"same");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dedup", "plan", "--kinds", "exact"]);
+
+    let dry = s.run(&["dedup", "apply", "--json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(env["data"]["applied"], false);
+    assert_eq!(env["data"]["placed"], 0);
+    assert_eq!(env["data"]["copies"], 1);
+    assert_eq!(env["data"]["items"][0]["action"], "planned");
+    assert!(a.exists() && b.exists(), "dry-run must not move files");
+    assert!(files(&s.out.join("Duplicates/Staged")).is_empty());
+
+    let applied = s.run(&["dedup", "apply", "--apply", "--json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(env["data"]["applied"], true);
+    assert_eq!(env["data"]["placed"], 1);
+    assert!(a.exists());
+    assert!(!b.exists());
+    assert_eq!(files(&s.out.join("Duplicates/Staged")).len(), 1);
 }

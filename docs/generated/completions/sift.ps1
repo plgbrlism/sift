@@ -89,7 +89,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -117,6 +117,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
             [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
             [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'actually move copies into staging')
             [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
             [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
@@ -125,7 +126,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;dedup;help' {
             [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -350,7 +351,7 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;help;dedup' {
             [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
             break
         }
         'sift;help;dedup;plan' {

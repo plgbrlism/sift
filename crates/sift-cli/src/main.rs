@@ -461,11 +461,11 @@ fn run(cli: Cli) -> Result<i32> {
             })?;
         }
         Command::Dedup {
-            command: DedupCommand::Apply { plan },
+            command: DedupCommand::Apply { plan, apply },
         } => {
             let progress =
                 Progress::new_with_cancel("dedup apply", &data_dir, progress_mode, cancel.clone());
-            let report = engine.apply_dedup(plan.as_deref(), &progress)?;
+            let report = engine.apply_dedup(plan.as_deref(), apply, &progress)?;
             progress.finish();
             let errors = report.errors.clone();
             if !errors.is_empty() {
@@ -473,10 +473,17 @@ fn run(cli: Cli) -> Result<i32> {
             }
             let env = Envelope::new("dedup apply", report, errors);
             emit(cli.json, &env, |r| {
-                println!(
-                    "{} groups: {} moved ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
-                    r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
-                );
+                if r.applied {
+                    println!(
+                        "{} groups: {} moved ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes",
+                        r.groups, r.placed, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                    );
+                } else {
+                    println!(
+                        "{} groups: {} planned ({} linked, {} copied cross-volume), {} skipped, {} conflicts, {} bytes [dry-run; pass --apply]",
+                        r.groups, r.copies, r.hardlinked, r.copied, r.skipped, r.conflicts, r.bytes
+                    );
+                }
             })?;
         }
         Command::Eval { set } => {

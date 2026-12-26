@@ -378,7 +378,7 @@ _sift() {
             return 0
             ;;
         sift__subcmd__dedup__subcmd__apply)
-            opts="-h --plan --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
+            opts="-h --plan --apply --out --data-dir --cache-dir --catalog --json --no-input --jobs --model-dir --progress --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

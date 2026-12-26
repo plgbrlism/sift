@@ -117,6 +117,7 @@ _arguments "${_arguments_options[@]}" : \
 '--jobs=[worker threads]:JOBS:_default' \
 '--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
 '--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--apply[actually move copies into staging]' \
 '--json[machine-readable json on stdout]' \
 '--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
 '-h[Print help]' \
@@ -529,7 +530,7 @@ _sift__subcmd__dates_commands() {
 _sift__subcmd__dedup_commands() {
     local commands; commands=(
 'plan:compute duplicate groups and write a json plan; no files change' \
-'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched' \
+'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'sift dedup commands' commands "$@"
@@ -543,7 +544,7 @@ _sift__subcmd__dedup__subcmd__apply_commands() {
 _sift__subcmd__dedup__subcmd__help_commands() {
     local commands; commands=(
 'plan:compute duplicate groups and write a json plan; no files change' \
-'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched' \
+'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'sift dedup help commands' commands "$@"
@@ -615,7 +616,7 @@ _sift__subcmd__help__subcmd__dates_commands() {
 _sift__subcmd__help__subcmd__dedup_commands() {
     local commands; commands=(
 'plan:compute duplicate groups and write a json plan; no files change' \
-'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; originals untouched' \
+'apply:move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply' \
     )
     _describe -t commands 'sift help dedup commands' commands "$@"
 }

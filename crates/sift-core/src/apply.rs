@@ -31,6 +31,7 @@ pub struct Item {
 
 #[derive(Debug, Default, Serialize)]
 pub struct ApplyReport {
+    pub applied: bool,
     pub groups: usize,
     pub copies: usize,
     pub placed: usize,
@@ -511,6 +512,27 @@ pub fn apply(
     state: &Path,
     progress: &Progress,
 ) -> Result<ApplyReport> {
+    apply_inner(cat, plan, out, state, true, progress)
+}
+
+pub fn preview(
+    cat: &mut Catalog,
+    plan: &Plan,
+    out: &Path,
+    state: &Path,
+    progress: &Progress,
+) -> Result<ApplyReport> {
+    apply_inner(cat, plan, out, state, false, progress)
+}
+
+fn apply_inner(
+    cat: &mut Catalog,
+    plan: &Plan,
+    out: &Path,
+    state: &Path,
+    mutate: bool,
+    progress: &Progress,
+) -> Result<ApplyReport> {
     progress.check_cancel()?;
     dedup::validate_plan(plan, cat)?;
     let out = fsutil::resolve_existing(out);
@@ -554,7 +576,10 @@ pub fn apply(
         })
         .sum();
     progress.set_phase("staging", total, "files");
-    let mut report = ApplyReport::default();
+    let mut report = ApplyReport {
+        applied: mutate,
+        ..Default::default()
+    };
     let mut requests: Vec<MoveRequest> = Vec::new();
     let mut meta: std::collections::HashMap<String, (String, i64)> =
         std::collections::HashMap::new();
@@ -633,6 +658,16 @@ pub fn apply(
                     continue;
                 }
             };
+            if !mutate {
+                report.items.push(Item {
+                    kind: group.kind.clone(),
+                    src: copy.path.clone(),
+                    dst: dst_str,
+                    action: "planned".into(),
+                    status: "planned".into(),
+                });
+                continue;
+            }
             meta.insert(dst_str.clone(), (group.kind.clone(), copy.size));
             requests.push(MoveRequest {
                 op: format!("move:staging:{}", group.kind),

@@ -1125,13 +1125,13 @@ mod tests {
     fn similar_keeper_prefers_resolution_then_size_then_older_mtime_then_path() {
         let base = 0xaaaa_aaaa_aaaa_aaaau64;
         let luma = vec![100u8; 64 * 64];
-        let rows = vec![
+        let rows = [
             row("/low.jpg", "h1", 9999, 0),
             row("/big-new.jpg", "h2", 200, 10),
             row("/big-old.jpg", "h3", 200, 5),
             row("/big-old2.jpg", "h4", 200, 5),
         ];
-        let sigs = vec![
+        let sigs = [
             sig(base ^ 1, 800, 600, luma.clone()),
             sig(base ^ 2, 1600, 1200, luma.clone()),
             sig(base ^ 3, 1600, 1200, luma.clone()),
