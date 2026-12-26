@@ -114,6 +114,22 @@ Real archive, copied catalog, debug binary, warm page cache:
 - No model, no ffmpeg; media output folder contains only date directories.
   Reports/catalog/journal live in platform data dir; frames/indices in cache dir.
 
+## Real Archive Date Sort Validation (2026-12-26)
+
+Fixture: real `google-photos-backup/clean` archive, **10,136 files** (9,159 images,
+977 videos, ~38 GB), release binary with canonical output-path fix, isolated
+state/cache dirs under `/tmp/opencode`, output root recreated at
+`sorted-backup-by-sift/`.
+
+- `scan`: 107.096 s wall; 10,136 hashed, 0 reused/errors; 10,115 dated.
+- `dedup plan --kinds exact`: 0.043 s; 0 groups (archive already deduplicated).
+- `dates` dry-run: 0.351 s; 10,136 files, 10,115 dated (`exif` 9,123, `video`
+  977, `filename` 15), 21 undated, 49 month groups, 0 errors.
+- `dates --apply`: 120.438 s wall; 10,136 placed (all same-filesystem
+  hardlink+unlink moves, 0 copies), 0 skipped, 0 errors; final output tree has
+  10,136 files under `Dates/YYYY-MM/...`, source input left empty; output root
+  contained only `Dates/` directories. Journal/state stayed in `/tmp/opencode`.
+
 ## Real Archive Run (2026-12-25)
 
 Archive: `/home/paul/Pictures/google-photos-backup` — 11,195 media

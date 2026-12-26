@@ -20,8 +20,9 @@ tests and benchmark/evaluation harnesses.
 
 **Not established yet:** general real-world near-duplicate accuracy;
 representative real-media decode/signature/video scale and memory evidence;
-native packaged runtime confidence on every promised OS; quiet mode and
-support-bundle polish. These are open release gates, not marketing claims.
+native packaged runtime confidence on every promised OS; quiet mode/deprecation
+timeline and broader per-command data golden coverage. These are open release
+gates, not marketing claims.
 
 | Area | Readiness | Evidence and limits |
 |---|---|---|
@@ -32,7 +33,7 @@ support-bundle polish. These are open release gates, not marketing claims.
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Measured 1M placeholder baseline | 10k/100k/1M placeholder scan and exact plan measured; 1M scan 113.734s/876.3MB RSS/411.1MB state, exact plan 4.116s/682.7MB; placeholder files do not measure decode/signatures/video |
-| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; release archives Linux x86_64/arm64, macOS arm64, Windows x86_64; runtime install and filesystem coverage need work |
+| Platforms | Cross-platform CLI foundation | CI green: Linux x86_64/arm64, macOS x86_64/arm64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; release archives Linux x86_64/arm64, macOS arm64, Windows x86_64; runtime install/filesystem coverage need work |
 | Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v3, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
@@ -92,9 +93,9 @@ must never authorize mutation.
   startup reconcile, JSONL repair, undo, and explicit OS-trash clean operation.
 - `--json`, stderr progress, atomic manifests, cancellation, doctor/audit/eval,
   error codes, and default feature set without semantic inference.
-- Linux x86_64/arm64, macOS x86_64, and Windows x86_64 default CLI CI with
-  black-box move-safety tests; MSRV Rust 1.89 job; release archives for Linux
-  x86_64/arm64, macOS arm64, and Windows x86_64.
+- Linux x86_64/arm64, macOS x86_64/arm64, and Windows x86_64 default CLI CI
+  with black-box move-safety tests; MSRV Rust 1.89 job; release archives for
+  Linux x86_64/arm64, macOS arm64, and Windows x86_64.
 - Exact-only automatic staging/trash: `dedup plan` marks all non-exact kinds
   (`creation`, `resized`, `similar`, `video`) review-only; apply/clean enforce
   per-copy approval by kind in core.
@@ -126,6 +127,34 @@ must never authorize mutation.
   (`report.json`, `summary.txt`, journal-tail with redacted paths, progress),
   excludes media bytes/credentials/env values/taxonomy examples; disclosed in
   `docs/07-cli-and-config.md` and the bug-report template.
+
+### Verification ledger (2026-12-26)
+
+| Scope | Commits | Local/gate evidence | Remote CI |
+|---|---|---|---|
+| 0 Baseline/MSRV | `567b0d3` | fmt/clippy/tests; MSRV 1.89 passed | green on current `f4b70d8` run `51925063836` |
+| 1 Exact-only policy / per-copy approval | `b7f04b5` | policy tests for apply/clean | green run `51918070419` |
+| 2 Plan digest / decisions schema v3 | `913405a` | stale/edited plan + digest tests | green run `51918641980` |
+| 3 Typed errors + retryable/hint | `86bdb76` | error code/message-independence tests | green current run |
+| 4 Envelope v1 / exit codes / schemas / golden | `4c57a39` | contract + golden + exit/partial tests; exposed latent output-tree path bug via exit `3` | initially red Windows/macOS; fixed in `6266737` / `f4b70d8`; green current run |
+| 5 Completions/man pages/quickstart | `20dfb15` | drift check + quickstart tests + package/install | green current run |
+| 6 Move-safety matrix / release matrix | `175dfa1` | 20 move-safety tests; race/mutation/copy/undo/offline cases | green current run (Windows/macOS path regression fixed) |
+| 7 1M benchmark / eval rerun | `c0ee9e3` | 1M scan 113.734s / 876.3MB; exact plan 4.116s; synthetic eval unchanged | N/A (evidence) |
+| 8 Doctor diagnostics / redacted bundle | `7ac87e0` + current fixes | disk/lock/feature fields, redaction/no-media test, real-archive date-sort run 10,136 files 0 errors | green current run |
+
+**Resolved CI defect:** raw `--out` paths vs canonical catalog roots caused
+`locate()` prefix failures and output-tree reprocessing on macOS (`/var` vs
+`/private/var`) and Windows (`RUNNER~1` vs long path). Fixed by canonicalizing
+output destinations (`Engine`, dates/apply/organize/cluster), resolving source
+paths in `locate()`, skipping output-tree entries in dates/dedup/organize/cluster,
+and using canonical paths in regression tests. Run `51925063836` is green for
+Linux x86_64/arm64, macOS x86_64/arm64, Windows x86_64, and MSRV.
+
+**Current open findings:** real-media held-out labeled evaluation and confidence
+intervals (synthetic fixture and unlabeled real date-sort validation only);
+representative real-media decode/signature/video/semantic scale benchmarks;
+packaged runtime/install verification on every promised OS; quiet mode and a
+formal deprecation timeline.
 
 ### Product-readiness gaps
 
@@ -164,16 +193,15 @@ must never authorize mutation.
 - **Scan memory:** 1M placeholder scan measured 876.3 MB peak RSS (catalog
   411.1 MB); scan still collects entries before catalog work. Representative
   media memory and any stream/chunk change remain open until measured.
-- **Release parity:** Linux arm64 now has a release archive; macOS arm64 is not
-  in CI (CI uses macOS x86_64 runner); semantic tests skip macOS; native
-  install/upgrade and filesystem behavior are not uniformly demonstrated on
-  every OS.
+- **Release parity:** Linux arm64 now has a release archive; macOS arm64 CI now
+  runs alongside Intel; semantic tests still skip macOS; native install/upgrade
+  and filesystem behavior are not uniformly demonstrated on every OS.
 
 ## 5. P0 — Align the Product Around the CLI
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (123 tests: 93 core + 30 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (125 tests: 93 core + 32 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -428,7 +456,7 @@ separate feature with a specified non-destructive contract before implementation
 
 ### A — CLI product boundary (resolved 2026-12-26)
 
-Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the CLI product; baseline and MSRV Rust 1.89 verified; support matrix documented and CI aligned to available runners (Linux x86_64/arm64, macOS x86_64, Windows x86_64; semantic tests on Linux/Windows; release macOS arm64 archive).
+Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the CLI product; baseline and MSRV Rust 1.89 verified; support matrix documented and CI aligned to available runners (Linux x86_64/arm64, macOS x86_64/arm64, Windows x86_64; semantic tests on Linux/Windows; release macOS arm64 archive).
 **Gate met:** clean CLI build/test needs no model runtime dependencies; docs and artifacts match CLI-only direction and proven targets.
 
 ### B — Agent contract and safe policy
@@ -496,8 +524,9 @@ whether it means recall, review precision or automatic-action precision.
 6. 1M placeholder benchmark complete 2026-12-26 (scan 113.734s / 876.3MB RSS;
    exact plan 4.116s / 682.7MB; raw JSON published). Valid representative
    photo/video benchmark runs remain open.
-7. Verify prebuilt release archives at runtime on Linux x86_64/arm64, macOS
-   arm64, and Windows x86_64.
+7. Default CLI CI is green on Linux x86_64/arm64, macOS x86_64/arm64, Windows
+   x86_64, and MSRV (`51925063836`); packaged release runtime installation on
+   every OS remains open.
 8. Tested quickstarts, completions, man pages, and redacted support-bundle
    disclosure (done 2026-12-26).
 

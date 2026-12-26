@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-26 — Path canonicalization fix, CI recovery, real-archive validation
+
+- Root cause of Windows/macOS CI failures: raw `--out` paths were stored as catalog destinations while scan roots/catalog files were canonical; macOS `/var` vs `/private/var` and Windows `RUNNER~1` vs long paths made `locate()` fail with `no scan root matches this path`. Exit code `3` from batch 4 exposed the latent bug; Linux previously nested output files.
+- Fixed canonical output handling in `Engine`, dates/apply/organize/cluster; `locate()` now falls back to resolved source paths; output-tree entries are skipped in dates (timeline), dedup planning (`plan_excluding_out`), organize, and cluster.
+- Fixed doctor redaction to also map raw input path variants (progress files with `/var` or short Windows paths).
+- Added regression tests: exact output path/no nesting, dates after dedup apply skipping staged output, replan ignoring output, symlinked output canonicalization; updated apply staging assertion. Total 125 default tests (93 core + 32 CLI).
+- CI matrix now includes macOS arm64 (`macos-latest`) alongside Intel; latest run `51925063836` is green for Linux x86_64/arm64, macOS x86_64/arm64, Windows x86_64, and MSRV.
+- Real archive validation (`google-photos-backup/clean`, 10,136 files, ~38 GB) into recreated `sorted-backup-by-sift`: scan 107.096 s (10,136 hashed, 0 errors, 10,115 dated); exact dedup 0.043 s (0 groups); dates dry-run 0.351 s; dates apply 120.438 s (10,136 placed, 0 copies, 0 errors, 49 month groups, output only `Dates/`). Real-media held-out accuracy eval still open (no labels).
+- Roadmap now contains consolidated verification ledger for batches 0-8 and current open findings; docs/10 records real archive validation.
+
+
 ## 2026-12-26 — Doctor diagnostics and redacted support bundle
 
 - `sift doctor` now reports `semantic_feature`, `lock_path`/`lock_held`, output filesystem `disk_free_bytes`/`disk_total_bytes` (statvfs/GetDiskFreeSpaceEx), and `bundle_redacted`.
@@ -67,7 +78,7 @@
 - Review decisions validation now checks group kind, keeper, and copies. Clean without decisions allows exact only; schema v2 decisions remain the allowlist for all groups.
 - Tests cover each non-exact kind for both apply and clean, plus exact-only auto-action helper.
 - Fixed Windows CI test failures: staging-path assertion uses path semantics instead of `/` substring; close catalog before temp-dir cleanup in clean decisions test.
-- CI keeps macOS x86_64 runner; docs state macOS arm64 has no CI runner and remains the release archive target.
+- At that point CI kept only the macOS x86_64 runner; macOS arm64 CI was restored later on 2026-12-26 after the path fix.
 
 ## 2026-12-26 — Baseline, MSRV, and support matrix
 
