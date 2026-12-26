@@ -184,6 +184,9 @@ fn move_path_inner(
             return Err(coded(ErrorCode::DiskFull, "simulated disk full"));
         }
         fsutil::copy_to_new_tmp(src, &tmp)?;
+        if failpoint == Some("copy_corrupt_tmp") {
+            fs::write(&tmp, b"corrupted-copy")?;
+        }
         let copied_hash = hash_file(&tmp).with_context(|| format!("hash {}", tmp.display()))?;
         if copied_hash != expected_hash {
             return Err(coded(

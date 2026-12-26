@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-26 — Platform safety matrix and release parity
+
+- Expanded `move_safety.rs` with black-box tests: two-process destination race with one winner and no temp leak; same-size/same-mtime source mutation caught as `source_changed`; copy fallback verifies copied hash before source unlink; forced corrupt copy keeps source/removes partial; undo refuses occupied source and preserves both files; offline root reports typed `source_missing` error with retry/hint while scanning other roots.
+- Added debug failpoint `copy_corrupt_tmp` in mover copy path to exercise hash verification failure before source unlink.
+- Release matrix now packages Linux arm64 (`ubuntu-24.04-arm`) alongside Linux x86_64, macOS arm64, and Windows x86_64.
+- Docs updated (`README`, `02`, `03`, `roadmap`, `WORKLOG`); 121 default tests (91 core + 30 CLI) pass, plus semantic and MSRV checks.
+
 ## 2026-12-26 — Completions, man pages, and tested quickstarts
 
 - Split pure clap CLI definitions into `crates/sift-cli/src/cli.rs`; main binary and docs generator share the same `Cli` definition.

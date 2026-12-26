@@ -16,6 +16,8 @@ jobs:
         include:
           - os: ubuntu-latest
             kind: unix
+          - os: ubuntu-24.04-arm
+            kind: unix
           - os: macos-latest
             kind: unix
           - os: windows-latest

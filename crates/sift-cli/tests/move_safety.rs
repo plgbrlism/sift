@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -519,4 +519,178 @@ fn review_approved_copy_is_skipped_by_dates_and_staged_by_dedup() {
     assert_eq!(fs::read(&staged[0]).unwrap(), b"copy-data");
     s.ok(&["undo"]);
     assert_eq!(fs::read(b).unwrap(), b"copy-data");
+}
+
+#[test]
+fn same_size_and_mtime_source_mutation_is_caught() {
+    let s = Sandbox::new("samestat");
+    let src = write_dated(&s.root, "IMG_20240505_140000.jpg", b"original");
+    s.ok(&["scan", &s.root_arg()]);
+    let before = fs::metadata(&src).unwrap();
+    let mtime = before.modified().unwrap();
+    fs::write(&src, b"modified").unwrap();
+    let f = fs::OpenOptions::new().write(true).open(&src).unwrap();
+    f.set_times(fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    drop(f);
+    let after = fs::metadata(&src).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), mtime);
+
+    let out = s.run(&["dates", "--apply", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "partial report expected");
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["errors"][0]["code"], "source_changed");
+    assert_eq!(fs::read(&src).unwrap(), b"modified");
+    assert!(files(&s.out).is_empty());
+}
+
+#[test]
+fn destination_race_has_a_single_winner() {
+    let s = Sandbox::new("race");
+    let src = write_dated(&s.root, "IMG_20240808_170000.jpg", b"race-data");
+    let data_a = s.dir.join("data-a");
+    let cache_a = s.dir.join("cache-a");
+    let data_b = s.dir.join("data-b");
+    let cache_b = s.dir.join("cache-b");
+    let bin = env!("CARGO_BIN_EXE_sift");
+    for (data, cache) in [(&data_a, &cache_a), (&data_b, &cache_b)] {
+        let out = Command::new(bin)
+            .arg("--out")
+            .arg(&s.out)
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--cache-dir")
+            .arg(cache)
+            .args(["--progress", "never", "scan"])
+            .arg(s.root_arg())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let spawn = |data: &Path, cache: &Path| {
+        Command::new(bin)
+            .arg("--out")
+            .arg(&s.out)
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--cache-dir")
+            .arg(cache)
+            .args(["--progress", "never", "dates", "--apply", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let h1 = spawn(&data_a, &cache_a);
+    let h2 = spawn(&data_b, &cache_b);
+    let o1 = h1.wait_with_output().unwrap();
+    let o2 = h2.wait_with_output().unwrap();
+    let successes = [&o1, &o2]
+        .iter()
+        .filter(|o| o.status.code() == Some(0))
+        .count();
+    assert_eq!(successes, 1, "exactly one racer should win");
+    assert!(!src.exists(), "winner should move the source");
+    let staged = files(&s.out);
+    assert_eq!(staged.len(), 1, "{staged:?}");
+    assert_eq!(fs::read(&staged[0]).unwrap(), b"race-data");
+    assert!(
+        WalkDir::new(&s.out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .all(|e| !e.file_name().to_string_lossy().contains(".sift-tmp-")),
+        "temp file leaked after race"
+    );
+}
+
+#[test]
+fn copy_fallback_verifies_copied_content_before_unlinking() {
+    let s = Sandbox::new("copyok");
+    let src = write_dated(&s.root, "IMG_20240909_180000.jpg", b"copy-data");
+    s.ok(&["scan", &s.root_arg()]);
+    let out = s.run_failpoint("copy_ok", &["dates", "--apply", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["data"]["copied"], 1);
+    assert!(!src.exists());
+    let moved = only_file(&s.out);
+    assert_eq!(fs::read(&moved).unwrap(), b"copy-data");
+    assert!(
+        WalkDir::new(&s.out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .all(|e| !e.file_name().to_string_lossy().contains(".sift-tmp-"))
+    );
+}
+
+#[test]
+fn copy_hash_mismatch_keeps_source_and_removes_partial() {
+    let s = Sandbox::new("copybad");
+    let src = write_dated(&s.root, "IMG_20241010_190000.jpg", b"copy-data");
+    s.ok(&["scan", &s.root_arg()]);
+    let out = s.run_failpoint("copy_corrupt_tmp", &["dates", "--apply", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "partial report expected");
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["errors"][0]["code"], "source_changed");
+    assert_eq!(fs::read(&src).unwrap(), b"copy-data");
+    assert!(files(&s.out).is_empty(), "destination left behind");
+    assert!(
+        WalkDir::new(&s.out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .all(|e| !e.file_name().to_string_lossy().contains(".sift-tmp-")),
+        "temp file leaked"
+    );
+}
+
+#[test]
+fn undo_refuses_occupied_source_and_preserves_both_files() {
+    let s = Sandbox::new("occupied");
+    let src = write_dated(&s.root, "IMG_20241111_200000.jpg", b"moved-data");
+    s.ok(&["scan", &s.root_arg()]);
+    s.ok(&["dates", "--apply"]);
+    assert!(!src.exists());
+    let dst = only_file(&s.out);
+    fs::write(&src, b"user-new-file").unwrap();
+    let out = s.run(&["undo", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "partial report expected");
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["errors"][0]["code"], "conflict");
+    assert_eq!(env["errors"][0]["stage"], "restore_conflict");
+    assert_eq!(fs::read(&src).unwrap(), b"user-new-file");
+    assert_eq!(fs::read(&dst).unwrap(), b"moved-data");
+}
+
+#[test]
+fn offline_root_reports_typed_error_and_scans_other_root() {
+    let s = Sandbox::new("offline");
+    write_dated(&s.root, "IMG_20241212_210000.jpg", b"online");
+    let missing = s.dir.join("missing-root");
+    let out = s.run(&["scan", &s.root_arg(), &missing.to_string_lossy(), "--json"]);
+    assert_eq!(out.status.code(), Some(3), "partial scan expected");
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["errors"][0]["code"], "source_missing");
+    assert_eq!(env["errors"][0]["stage"], "offline_root");
+    assert_eq!(env["errors"][0]["retryable"], true);
+    assert!(
+        env["errors"][0]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("reconnect")
+    );
+    assert_eq!(env["data"]["files_found"], 1);
 }

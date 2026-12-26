@@ -32,7 +32,7 @@ These are open release gates, not marketing claims.
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
-| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; macOS arm64 release archive; runtime install and filesystem coverage need work |
+| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; release archives Linux x86_64/arm64, macOS arm64, Windows x86_64; runtime install and filesystem coverage need work |
 | Agent UX | Good foundation | Versioned JSON schemas, exit codes, plan digest/freshness, decisions schema v3, typed errors, explicit apply authorization, `--no-input`; broader usability validation open |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
@@ -94,7 +94,7 @@ must never authorize mutation.
   error codes, and default feature set without semantic inference.
 - Linux x86_64/arm64, macOS x86_64, and Windows x86_64 default CLI CI with
   black-box move-safety tests; MSRV Rust 1.89 job; release archives for Linux
-  x86_64, macOS arm64, and Windows x86_64.
+  x86_64/arm64, macOS arm64, and Windows x86_64.
 - Exact-only automatic staging/trash: `dedup plan` marks all non-exact kinds
   (`creation`, `resized`, `similar`, `video`) review-only; apply/clean enforce
   per-copy approval by kind in core.
@@ -112,6 +112,11 @@ must never authorize mutation.
 - Discoverability: bash/zsh/fish/PowerShell completions and clap-mangen man pages
   in `docs/generated/` (CI drift check, release archives, install.sh); quickstart
   integration test with custom state/cache dirs; docs aligned with `--help`.
+- Move-safety matrix expanded: destination race single winner, same-size/mtime
+  source mutation catch, copy-fallback hash verification before source unlink,
+  occupied-source undo refusal, offline-root typed error, plus existing crash
+  barrier/recovery tests. Release matrix packages Linux x86_64/arm64, macOS
+  arm64, and Windows x86_64.
 
 ### Product-readiness gaps
 
@@ -145,16 +150,16 @@ must never authorize mutation.
   or stale plans fail closed and require replanning/review.
 - **Scan memory:** scan collects entries before catalog work; profile at 1M
   before claiming bounded memory; stream/chunk only if measurements justify it.
-- **Release parity:** macOS arm64 is not in CI (CI uses macOS x86_64 runner);
-  semantic tests skip macOS; Linux arm64 is CI-tested but has no prebuilt
-  archive; native install/upgrade and filesystem behavior are not uniformly
-  demonstrated.
+- **Release parity:** Linux arm64 now has a release archive; macOS arm64 is not
+  in CI (CI uses macOS x86_64 runner); semantic tests skip macOS; native
+  install/upgrade and filesystem behavior are not uniformly demonstrated on
+  every OS.
 
 ## 5. P0 — Align the Product Around the CLI
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (115 tests: 91 core + 24 CLI), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (121 tests: 91 core + 30 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -334,8 +339,8 @@ read-only status; missing/present ffmpeg and HEIF dependency diagnosis.
 
 CI/release: Linux x64+arm64 format/clippy/test/functional; macOS arm64
 runtime/package; Windows x64 functional workflow and signed artifact; prebuilt
-archives for Linux x86_64, macOS arm64, Windows x86_64, Linux arm64 source
-build. Test semantic feature separately from default CLI and don't claim ONNX
+archives for Linux x86_64/arm64, macOS arm64, Windows x86_64. Test semantic
+feature separately from default CLI and don't claim ONNX
 platforms without runtime artifacts. Document minimum OS, architecture,
 libc/runtime and tools. Publish checksums, signing/provenance, SBOM, release notes
 and rollback/update path.
@@ -473,8 +478,8 @@ whether it means recall, review precision or automatic-action precision.
 5. Version evaluation data and add private-data-safe real-media/hard-negative
    evaluation plan with confidence intervals.
 6. Complete 1M benchmark and valid photo/video runs.
-7. Verify prebuilt release archives at runtime on Linux x86_64, macOS arm64, and
-   Windows x86_64; decide whether to package Linux arm64.
+7. Verify prebuilt release archives at runtime on Linux x86_64/arm64, macOS
+   arm64, and Windows x86_64.
 8. Tested quickstarts, completions, and man pages (done 2026-12-26);
    support-bundle disclosure remains open.
 

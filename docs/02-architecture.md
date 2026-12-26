@@ -66,5 +66,5 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 ## Cross-platform
 
 - Supported CLI targets: Linux x86_64, Linux arm64, macOS (Apple Silicon arm64; default CLI also builds on Intel x86_64), Windows x86_64; MSRV Rust 1.89.
-- CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64; MSRV job; optional semantic tests on Linux and Windows. Release archive for macOS arm64.
+- CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64; MSRV job; optional semantic tests on Linux and Windows. Release archives: Linux x86_64/arm64, macOS arm64, Windows x86_64.
 - Platform trash via `trash` crate: freedesktop on Linux, Finder on macOS, Recycle Bin on Windows.
