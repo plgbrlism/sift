@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use crate::apply::{journal_finish, journal_finish_clean, new_op_id};
 use crate::catalog::Catalog;
-use crate::dedup::Plan;
+use crate::dedup::{self, Group, Plan};
 use crate::fsutil;
 use crate::progress::Progress;
 use crate::scan::hash_file;
@@ -68,6 +68,18 @@ fn catalog_hash(cat: &Catalog, path: &str) -> Result<String> {
     }
 }
 
+fn copy_allowed(
+    group: &Group,
+    copy_path: &str,
+    decisions: Option<&crate::review::Decisions>,
+) -> bool {
+    match decisions {
+        Some(d) if d.version >= 2 => d.approved.contains(copy_path),
+        Some(d) => dedup::can_auto_act(&group.kind) || d.approved.contains(copy_path),
+        None => dedup::can_auto_act(&group.kind),
+    }
+}
+
 /// Move verified duplicate copies from a dedup plan into the OS trash. Dry-run
 /// unless `opts.apply`. Originals selected as keepers are never touched.
 pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Result<CleanReport> {
@@ -84,23 +96,17 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
     } else {
         None
     };
-    let filter_all = decisions.as_ref().is_some_and(|d| d.version >= 2);
-    let decisions_ref = &decisions;
+    let decisions_ref = decisions.as_ref();
     let total: u64 = plan
         .groups
         .iter()
-        .flat_map(|g| {
-            g.copies.iter().filter(move |c| {
-                if let Some(d) = decisions_ref {
-                    if filter_all || g.review_only {
-                        return d.approved.contains(&c.path);
-                    }
-                    return !g.review_only;
-                }
-                !g.review_only
-            })
+        .map(|g| {
+            g.copies
+                .iter()
+                .filter(|c| copy_allowed(g, &c.path, decisions_ref))
+                .count() as u64
         })
-        .count() as u64;
+        .sum();
     progress.set_phase(
         if opts.apply { "clean" } else { "clean plan" },
         total,
@@ -127,11 +133,7 @@ pub fn clean(cat: &mut Catalog, opts: &CleanOptions, progress: &Progress) -> Res
         let mut group_used = false;
         for copy in &group.copies {
             progress.check_cancel()?;
-            if let Some(d) = &decisions {
-                if (filter_all || group.review_only) && !d.approved.contains(&copy.path) {
-                    continue;
-                }
-            } else if group.review_only {
+            if !copy_allowed(group, &copy.path, decisions.as_ref()) {
                 continue;
             }
             group_used = true;
@@ -423,7 +425,71 @@ mod tests {
         assert_eq!(dry.planned, 0);
         assert!(root.join("a-decisions.jpg").exists());
         assert!(root.join("b-decisions.jpg").exists());
+        drop(cat);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn non_exact_groups_require_approval_for_clean() {
+        for kind in ["creation", "resized", "similar", "video"] {
+            let (dir, root, out, mut cat, plan_path) = setup(&format!("approval-{kind}"));
+            let mut plan: crate::dedup::Plan =
+                serde_json::from_str(&fs::read_to_string(&plan_path).unwrap()).unwrap();
+            plan.groups[0].kind = kind.into();
+            // Simulate a stale or hand-edited plan claiming a non-exact group is auto-applicable.
+            plan.groups[0].review_only = false;
+            fsutil::atomic_write(
+                &plan_path,
+                serde_json::to_string_pretty(&plan).unwrap().as_bytes(),
+            )
+            .unwrap();
+            let group = &plan.groups[0];
+            let copy = group.copies[0].path.clone();
+            let pg = Progress::noop();
+            let dry = clean(
+                &mut cat,
+                &CleanOptions {
+                    plan: plan_path.clone(),
+                    state: out.clone(),
+                    apply: false,
+                },
+                &pg,
+            )
+            .unwrap();
+            assert_eq!(dry.planned, 0, "{kind} must require review");
+            assert!(Path::new(&copy).exists());
+
+            let decisions = serde_json::json!({
+                "version": 2,
+                "groups": [{
+                    "id": crate::review::group_id(group),
+                    "kind": kind,
+                    "keeper": group.keeper.path,
+                    "copies": [copy],
+                    "decision": "",
+                    "remove": [copy]
+                }]
+            });
+            fs::write(
+                out.join("manifests").join("review.decisions.json"),
+                serde_json::to_string(&decisions).unwrap(),
+            )
+            .unwrap();
+            let dry = clean(
+                &mut cat,
+                &CleanOptions {
+                    plan: plan_path,
+                    state: out,
+                    apply: false,
+                },
+                &pg,
+            )
+            .unwrap();
+            assert_eq!(dry.planned, 1, "{kind} approved copy should be planned");
+            assert!(root.exists());
+            drop(cat);
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

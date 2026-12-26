@@ -9,9 +9,9 @@ Dry-run is default. Mutating commands require explicit `--apply` or a subcommand
 - Rust 1.89 or newer (MSRV; tested in CI).
 - `ffmpeg` and `ffprobe` for video support.
 - Optional `libheif` for HEIC, HEIF, and AVIF.
-- Supported default CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64.
+- Supported default CLI targets: Linux x86_64, Linux arm64, macOS (Apple Silicon arm64; default CLI also builds on Intel x86_64), Windows x86_64.
 - Prebuilt release archives: Linux x86_64, macOS arm64, Windows x86_64. Linux arm64 is CI-tested and builds from source.
-- The optional `semantic` feature is CI-tested on Linux and Windows only.
+- CI tests Linux x86_64/arm64, macOS x86_64, and Windows x86_64; the optional `semantic` feature is CI-tested on Linux and Windows only.
 
 ## Build
 
@@ -38,7 +38,7 @@ sift dedup plan
 # smart duplicate pass
 sift dedup plan --kinds all
 
-# review similar groups and choose decisions
+# review non-exact groups and choose decisions
 sift review list
 sift review remove g-0123456789ab
 sift review keep g-abcdef123456
@@ -73,14 +73,16 @@ sift dedup plan --kinds all
 ```
 
 - `exact`: same content hash.
-- `creation`: named edits/copies such as `photo-edited.jpg`.
-- `resized`: rescaled copied image.
-- `similar`: near-duplicate frame; needs review decisions.
-- `video`: keyframe-confirmed video copies.
+- `creation`: named edits/copies such as `photo-edited.jpg`; review-only.
+- `resized`: rescaled copied image; review-only.
+- `similar`: near-duplicate frame; review-only.
+- `video`: keyframe-confirmed video copies; review-only.
 
 Keeper rule: larger file, older modified time, then smaller path.
 
-`review list` shows groups and current decisions. `review keep` and `review remove` save decisions to `manifests/review.decisions.json`. `clean --apply` sends only approved copies to OS trash. Keepers are never removed.
+Only `exact` copies may be staged or trashed without review. `creation`, `resized`, `similar`, and `video` groups are review-only: every copy needs explicit `sift review remove` approval in `manifests/review.decisions.json` before `dedup apply` or `clean --apply`.
+
+`review list` shows groups and current decisions. `review keep` and `review remove` save decisions to `manifests/review.decisions.json`. Keepers are never removed.
 
 ## Commands
 

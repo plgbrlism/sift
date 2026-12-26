@@ -82,7 +82,7 @@ pub fn read_decisions(path: &Path, plan: &Plan) -> Result<Decisions> {
             );
         };
         let current_copies: Vec<String> = current.copies.iter().map(|c| c.path.clone()).collect();
-        if current.keeper.path != d.keeper || current_copies != d.copies {
+        if current.kind != d.kind || current.keeper.path != d.keeper || current_copies != d.copies {
             bail!(
                 "decision group {} does not match the current dedup plan; regenerate the review page",
                 d.id

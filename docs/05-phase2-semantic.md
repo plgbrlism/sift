@@ -89,7 +89,7 @@ Starter taxonomy is created only by `sift taxonomy init [--file FILE] [--force]`
     - `Tags/<output>/<folder-name>/<relative path>` for accepted categories (`output` from taxonomy, default category name).
     - `Tags/Unknown/<folder-name>/<relative path>` for `unknown`.
   - Existing destinations are skipped (`skipped_exists`); originals stay untouched; hardlink first, atomic copy fallback.
-  - If `manifests/dedup.plan.json` exists, removable dedup copies (`exact`/`creation`/`resized`) are skipped (`skipped_dedup`) so only unique media is sorted.
+  - If `manifests/dedup.plan.json` exists, removable dedup copies (`exact` groups plus approved copies from `review.decisions.json`) are skipped (`skipped_dedup`) so only unique media is sorted.
   - Every placed file is journaled (`organize:<category>`) in catalog `journal` and `manifests/journal.jsonl`.
   - Manifest `manifests/organize.json` includes `applied`, counts, `skipped_dedup`, items (`hash`, `category`, `output`, `src`, `dst`, `action`, `status`), errors.
 - `sift undo` removes only files sift created (journaled `quarantine:*`, `dates:*`, `organize:*`, `cluster:*` entries), verifying each path is inside `--out` and not the original source; removes empty parent dirs; appends `undo` journal entries. Originals are never touched.

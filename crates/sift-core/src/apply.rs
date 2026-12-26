@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::catalog::Catalog;
-use crate::dedup::Plan;
+use crate::dedup::{self, Plan};
 use crate::fsutil;
 use crate::mover::{self, MoveRequest};
 use crate::progress::Progress;
@@ -525,7 +525,7 @@ pub fn apply(
         let active: Vec<_> = group
             .copies
             .iter()
-            .filter(|c| !group.review_only || approved.contains(&c.path))
+            .filter(|c| dedup::copy_allowed(group, &c.path, &approved))
             .collect();
         if active.is_empty() {
             continue;
@@ -547,7 +547,7 @@ pub fn apply(
         .map(|g| {
             g.copies
                 .iter()
-                .filter(|c| !g.review_only || approved.contains(&c.path))
+                .filter(|c| dedup::copy_allowed(g, &c.path, &approved))
                 .count() as u64
         })
         .sum();
@@ -561,7 +561,7 @@ pub fn apply(
         let active_copies: Vec<_> = group
             .copies
             .iter()
-            .filter(|c| !group.review_only || approved.contains(&c.path))
+            .filter(|c| dedup::copy_allowed(group, &c.path, &approved))
             .collect();
         if active_copies.is_empty() {
             continue;
@@ -741,7 +741,11 @@ mod tests {
         );
         let placed = &r1.items[0];
         assert!(Path::new(&placed.dst).exists(), "staged copy exists");
-        assert!(placed.dst.contains("Duplicates/Staged"));
+        assert!(
+            Path::new(&placed.dst).starts_with(out.join("Duplicates").join("Staged")),
+            "unexpected staging path: {}",
+            placed.dst
+        );
         let journal = out.join("manifests").join("journal.jsonl");
         let text = fs::read_to_string(&journal).unwrap();
         assert_eq!(text.lines().count(), 1);
@@ -971,5 +975,72 @@ mod tests {
         assert!(!out.join("_quarantine").exists());
         drop(cat);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn non_exact_groups_require_approval_for_apply() {
+        for kind in ["creation", "resized", "similar", "video"] {
+            let dir = tmpdir(&format!("approval-{kind}"));
+            let root = dir.join("root");
+            let out = dir.join("out");
+            fs::create_dir_all(&root).unwrap();
+            let root = fs::canonicalize(&root).unwrap();
+            let a = root.join("a.jpg");
+            let b = root.join("b.jpg");
+            fs::write(&a, b"keeper").unwrap();
+            fs::write(&b, b"copy").unwrap();
+            let mut cat = Catalog::open(&out.join(".sift").join("catalog.sqlite")).unwrap();
+            let pg = crate::progress::Progress::noop();
+            scan(&mut cat, std::slice::from_ref(&root), None, &pg).unwrap();
+            let group = dedup::Group {
+                kind: kind.into(),
+                hash: "x".into(),
+                keeper: dedup::FileRef {
+                    path: a.to_string_lossy().into_owned(),
+                    size: 6,
+                    mtime_ns: 0,
+                },
+                copies: vec![dedup::FileRef {
+                    path: b.to_string_lossy().into_owned(),
+                    size: 4,
+                    mtime_ns: 0,
+                }],
+                review_only: false,
+            };
+            let plan = Plan {
+                groups: vec![group.clone()],
+                copies: 1,
+                bytes_reclaimable: 4,
+                ..Default::default()
+            };
+            let blocked = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
+            assert_eq!(blocked.groups, 0, "{kind} must require review");
+            assert_eq!(blocked.placed, 0, "{kind} must not stage without approval");
+            assert!(b.exists());
+
+            let id = crate::review::group_id(&group);
+            let decisions = serde_json::json!({
+                "version": 2,
+                "groups": [{
+                    "id": id,
+                    "kind": kind,
+                    "keeper": group.keeper.path,
+                    "copies": [group.copies[0].path],
+                    "decision": "",
+                    "remove": [group.copies[0].path]
+                }]
+            });
+            fs::create_dir_all(out.join("manifests")).unwrap();
+            fs::write(
+                out.join("manifests").join("review.decisions.json"),
+                serde_json::to_string(&decisions).unwrap(),
+            )
+            .unwrap();
+            let allowed = apply(&mut cat, &plan, &out, &out, &pg).unwrap();
+            assert_eq!(allowed.placed, 1, "{kind} approved copy should stage");
+            assert_eq!(allowed.errors.len(), 0);
+            drop(cat);
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }

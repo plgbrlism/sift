@@ -32,7 +32,7 @@ These are open release gates, not marketing claims.
 | Heuristic matching | Experimental | 115-file synthetic set: `similar` has 7 false-positive pairs, 85.11% precision; creation/resized/video positives are 10/10, 10/10, 2/2 synthetic pairs |
 | Dates | Useful, not fully characterized | EXIF/video/filename source tracking; timezone and conflict behavior need real-corpus evaluation |
 | Scale | Good 100k placeholder baseline | 100k scan 7.125s/97.7MB RSS; exact plan 0.285s/72.6MB. 1M incomplete; placeholder files do not measure decode/signatures |
-| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS arm64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; runtime install and filesystem coverage need work |
+| Platforms | Cross-platform CLI foundation | CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64 default CLI; MSRV Rust 1.89; semantic tests on Linux/Windows; macOS arm64 release archive; runtime install and filesystem coverage need work |
 | Agent UX | Promising, incomplete | JSON and composable commands exist; stable schemas, exit codes, plan freshness, and safe authorization need definition |
 | Product focus | CLI-aligned | Workspace is `sift-core` + `sift-cli`; default build is offline/model-free; keep docs and releases aligned |
 
@@ -92,9 +92,12 @@ must never authorize mutation.
   startup reconcile, JSONL repair, undo, and explicit OS-trash clean operation.
 - `--json`, stderr progress, atomic manifests, cancellation, doctor/audit/eval,
   error codes, and default feature set without semantic inference.
-- Linux x86_64/arm64, macOS arm64, and Windows x86_64 default CLI CI with
+- Linux x86_64/arm64, macOS x86_64, and Windows x86_64 default CLI CI with
   black-box move-safety tests; MSRV Rust 1.89 job; release archives for Linux
   x86_64, macOS arm64, and Windows x86_64.
+- Exact-only automatic staging/trash: `dedup plan` marks all non-exact kinds
+  (`creation`, `resized`, `similar`, `video`) review-only; apply/clean enforce
+  per-copy approval by kind in core.
 
 ### Product-readiness gaps
 
@@ -104,13 +107,11 @@ must never authorize mutation.
 - **Docs alignment (resolved):** README and CLI docs describe the CLI product,
   tested MSRV (Rust 1.89), and supported targets; historical worklog and batch
   notes remain history, not current promises.
-- **Heuristic approval policy:** `dedup plan` now defaults to `exact`; smart
-  modes are explicit. However, apply/clean currently gate only groups marked
-  `review_only` (currently `similar`). Explicit smart plans can therefore
-  automatically stage/trash `creation`, `resized`, and `video` candidates
-  without per-copy approval. Recommended target: require explicit review for
-  every non-exact group before any staging/trash action. Enforce this in core,
-  not only in prompts/docs.
+- **Heuristic approval policy (resolved 2026-12-26):** `dedup plan` defaults to
+  `exact`; all non-exact kinds (`creation`, `resized`, `similar`, `video`) are
+  review-only. `apply` and `clean` require per-copy approval for every non-exact
+  copy, enforced by group kind in core so stale or hand-edited plans cannot
+  bypass review. Tests cover each non-exact kind for both apply and clean.
 - **Accuracy evidence:** `docs/09-eval.md` has 115 synthetic files and small
   positive cohorts. Good for regressions, inadequate for broad precision/recall.
 - **Scale evidence:** `docs/10-benchmarks.md` marks 1M incomplete. Placeholder
@@ -124,15 +125,16 @@ must never authorize mutation.
   must fail closed.
 - **Scan memory:** scan collects entries before catalog work; profile at 1M
   before claiming bounded memory; stream/chunk only if measurements justify it.
-- **Release parity:** macOS arm64 CI now covers the default CLI; semantic tests
-  still skip macOS; Linux arm64 is CI-tested but has no prebuilt archive; native
-  install/upgrade and filesystem behavior are not uniformly demonstrated.
+- **Release parity:** macOS arm64 is not in CI (CI uses macOS x86_64 runner);
+  semantic tests skip macOS; Linux arm64 is CI-tested but has no prebuilt
+  archive; native install/upgrade and filesystem behavior are not uniformly
+  demonstrated.
 
 ## 5. P0 — Align the Product Around the CLI
 
 ### Build, dependency, and scope boundary (resolved 2026-12-26)
 
-1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (83 tests), and release build.
+1. Baseline passes: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (98 tests: 86 core + 12 CLI), and release build.
 2. Workspace members are `sift-core` and `sift-cli`; default features exclude `semantic`, ONNX, model hub, and GPU dependencies.
 3. `cargo tree -p sift-cli` verified: default CLI includes only CLI/core default dependencies.
 4. README, scope, architecture, constraints, CLI docs, CI, and release docs agree on CLI-only scope, tested MSRV (Rust 1.89), supported targets, and prebuilt archive coverage; worklog and batch notes stay historical.
@@ -385,16 +387,16 @@ separate feature with a specified non-destructive contract before implementation
 
 ### A — CLI product boundary (resolved 2026-12-26)
 
-Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the CLI product; baseline and MSRV Rust 1.89 verified; support matrix documented and CI aligned (Linux x86_64/arm64, macOS arm64, Windows x86_64; semantic tests on Linux/Windows).
+Workspace is limited to `sift-core` and `sift-cli`. README and docs describe the CLI product; baseline and MSRV Rust 1.89 verified; support matrix documented and CI aligned to available runners (Linux x86_64/arm64, macOS x86_64, Windows x86_64; semantic tests on Linux/Windows; release macOS arm64 archive).
 **Gate met:** clean CLI build/test needs no model runtime dependencies; docs and artifacts match CLI-only direction and proven targets.
 
 ### B — Agent contract and safe policy
 
 Publish schemas, exit codes, stdout rules and compatibility; typed errors,
-plan digest/staleness, fail-closed noninteractive behavior; exact-only automatic
-staging, explicit per-copy review approval for every non-exact kind.
-**Gate:** golden/schema, stdout and exit tests pass; stale/edited plan refused;
-heuristic matches cannot stage/trash without approval; apply explicit.
+plan digest/staleness, fail-closed noninteractive behavior. Exact-only automatic
+staging and per-copy approval for every non-exact kind are enforced in core.
+**Gate (partially met):** golden/schema, stdout and exit tests pass; stale/edited
+plan refused; heuristic matches cannot stage/trash without approval; apply explicit.
 
 ### C — Accuracy evidence
 
@@ -436,9 +438,10 @@ whether it means recall, review precision or automatic-action precision.
 ## 14. Immediate Work Order
 
 1. Audit remaining docs/history after the CLI-only workspace and README change.
-2. Preserve exact-only default. Require per-copy approval for all non-exact kinds
-   (`creation`, `resized`, `similar`, `video`) before `dedup apply` or `clean`;
-   encode policy/version in plans and test mismatches.
+2. Preserve exact-only default and per-copy approval for all non-exact kinds
+   (`creation`, `resized`, `similar`, `video`) before `dedup apply` or `clean`
+   (enforced in core 2026-12-26); still encode policy/version in plans and test
+   mismatches.
 3. Specify JSON schemas, exit mapping, stdout purity and noninteractive behavior.
 4. Replace message-substring error classification with typed operation errors.
 5. Version evaluation data and add private-data-safe real-media/hard-negative

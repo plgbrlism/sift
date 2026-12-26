@@ -30,21 +30,22 @@ Adopt the `videre` approach, proven at 14k-image scale:
 
 Grouping rules:
 - `exact`: same content hash. Keeper: oldest copy by default (configurable).
-- `creation`: Google Takeout creation names beside their original (`-edited`, `-EFFECTS`, `-SMILE`). Original kept.
-- `resized`: same picture at different pixel size. Requires:
+- `creation`: Google Takeout creation names beside their original (`-edited`, `-EFFECTS`, `-SMILE`). Original kept. Review-only.
+- `resized`: same picture at different pixel size. Review-only. Requires:
   - dHash Hamming distance `<= 4`
   - aspect difference `<= 0.01`
   - 64x64 luma mean absolute difference `<= 0.5`
   - Different pixel dimensions only. Same-size near pictures never group (burst shots overlap).
   - Keeper: largest resolution, then largest file size.
 - `similar`: review only, never auto-quarantined. dHash Hamming distance `<= 12` (tuned from 10 in Batch 15 eval; see `09-eval.md`).
-- `video`: near-duplicate videos. Cache aspect-preserving 256px-wide keyframes in `<cache-dir>/frames/<hash>/d-<idx>-256.jpg` (ffmpeg; 20/50/80% positions for clips >=3 s, 50% for shorter), store per-frame 64-bit dHash + 64x64 luma in catalog `video_signatures`. Pair when frame count matches, sampled timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming `<= 8`, and luma MAD `<= 4.0`; keeper = larger file (then older mtime, path). Eval results in `09-eval.md`. Requires `ffmpeg`/`ffprobe`; errors recorded per file, non-fatal.
+- `video`: near-duplicate videos, review-only. Cache aspect-preserving 256px-wide keyframes in `<cache-dir>/frames/<hash>/d-<idx>-256.jpg` (ffmpeg; 20/50/80% positions for clips >=3 s, 50% for shorter), store per-frame 64-bit dHash + 64x64 luma in catalog `video_signatures`. Pair when frame count matches, sampled timestamp within max(5%, 200 ms), aspect within 2%, every frame dHash Hamming `<= 8`, and luma MAD `<= 4.0`; keeper = larger file (then older mtime, path). Eval results in `09-eval.md`. Requires `ffmpeg`/`ffprobe`; errors recorded per file, non-fatal.
 
 Candidate lookup:
 - Multi-index banding over dHash values (the `videre` approach): with threshold `t`, `t + 1` slices of the 64-bit hash; pairs sharing a slice are compared by Hamming distance. No BK-tree dependency.
 - Verification by luma signature prevents false groups.
 - `resized` group membership is validated against the group's keeper, avoiding transitive chaining.
-- `similar` is greedy pivot grouping: review only, never auto-quarantined, not counted in `copies`/`bytes_reclaimable`.
+- `similar` is greedy pivot grouping: review only, never auto-quarantined.
+- Non-exact kinds (`creation`, `resized`, `similar`, `video`) are not counted in `copies`/`bytes_reclaimable`.
 - `creation` pairs Google Takeout names (`-edited`, `-EFFECTS`, `-SMILE`, with `(1)` counters) in the same folder; original kept.
 - Perceptual groups use one canonical path per hash (the exact keeper if that hash has exact copies); `scan`/`plan` caches 64x64 luma signatures keyed by hash in `signatures`.
 - HEIC/HEIF/AVIF decode: orientation-aware `image` decode first; on failure loads system `libheif` dynamically (`libloading`, adapted from `img-fp`). Missing library or decode failure recorded in `plan.errors`, never fatal.
@@ -64,15 +65,16 @@ Deterministic priority:
 Exact copies tie on size and pixels, so the keeper is the oldest copy, then smallest path. `similar` only orders by oldest mtime then path for review; nothing removed.
 
 ## 5. Reversible Output
-- Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `similar` groups are review-only and excluded from removable counts.
-- Apply command (`sift dedup apply [--plan FILE]`) reads the plan, skips `review_only` groups, and places losers at:
+- Plan command writes JSON only, no file changes. Plan includes `groups`, `copies`, `bytes_reclaimable`, `errors`, and per-group `review_only`; `exact` is `review_only=false`; all non-exact groups are `review_only=true` and excluded from removable counts.
+- Apply command (`sift dedup apply [--plan FILE]`) reads the plan, auto-stages only `exact` copies, and places approved copies at:
   `Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>`
   Root id comes from the catalog `roots` table; the path is mirrored relative to the matched scan root. No scan root match is an error, not a guess.
+- Non-exact copies require an approved copy path in `manifests/review.decisions.json`. Apply/clean enforce this by group `kind` in core, so stale or hand-edited `review_only=false` does not bypass review.
 - Move engine moves duplicate copies (hash revalidation, no overwrite, same-fs no-replace rename or link+unlink, else copy+fsync+verify+unlink); batch journal intents; undo restores; old `_quarantine` copy journals still undoable.
 - Idempotent: if destination exists with identical content, it is skipped and recorded as `skipped_exists`. If destination exists with different content, it is reported as a conflict and never overwritten.
 - Writes `<data-dir>/manifests/dedup.apply.json` and appends to both `<data-dir>/manifests/journal.jsonl` and the catalog `journal` table.
 - Never deletes or moves originals by default.
-- `sift clean [--plan FILE] [--apply]`: dry-run lists applied-plan duplicate copies that pass catalog + content hash verification and keeper checks; `--apply` moves them to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS), journals intent before the move, and records trash location/meta. `sift undo` restores them to their original paths without overwriting.
+- `sift clean [--plan FILE] [--apply]`: dry-run lists eligible duplicate copies that pass catalog + content hash verification and keeper checks; `--apply` moves them to OS trash/recycle (FreeDesktop trash on Linux, Recycle Bin on Windows, `~/.Trash` on macOS), journals intent before the move, and records trash location/meta. Without review decisions only `exact` copies are eligible; non-exact copies require per-copy approval. A schema v2 decisions file acts as an allowlist for every group. `sift undo` restores them to their original paths without overwriting.
 
 ## CLI Sketch
 ```bash

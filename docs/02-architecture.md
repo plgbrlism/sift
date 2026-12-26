@@ -48,10 +48,11 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 
 ## Review decisions
 
-- `dedup.plan.json` groups carry `kind`, `keeper`, `copies`, `review_only`.
+- `dedup.plan.json` groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
 - `review list` prints groups with stable ids. `review keep|remove` writes schema v2 per-copy `remove` decisions.
-- `clean` honors v2 decisions as an allowlist for every group; legacy v1 approvals apply to review-only groups.
-- Stale decisions fail validation against the current plan.
+- `apply` and `clean` enforce exact-only automatic action in core: non-exact copies require their path in the approved decisions; stale/hand-edited `review_only=false` cannot bypass.
+- `clean` honors v2 decisions as an allowlist for every group; legacy v1 approvals apply to review-only groups plus exact auto action; absent decisions allow exact only.
+- Stale decisions (including changed kind, keeper, or copies) fail validation against the current plan.
 
 ## Service layer
 
@@ -59,6 +60,6 @@ Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoab
 
 ## Cross-platform
 
-- Supported CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64; MSRV Rust 1.89.
-- CI: Linux x86_64/arm64, macOS arm64, Windows x86_64; MSRV job; optional semantic tests on Linux and Windows.
+- Supported CLI targets: Linux x86_64, Linux arm64, macOS (Apple Silicon arm64; default CLI also builds on Intel x86_64), Windows x86_64; MSRV Rust 1.89.
+- CI: Linux x86_64/arm64, macOS x86_64, Windows x86_64; MSRV job; optional semantic tests on Linux and Windows. Release archive for macOS arm64.
 - Platform trash via `trash` crate: freedesktop on Linux, Finder on macOS, Recycle Bin on Windows.

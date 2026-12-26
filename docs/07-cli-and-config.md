@@ -48,7 +48,7 @@ sift classify --taxonomy FILE [--model ID]
 sift organize --taxonomy FILE [--model ID] [--apply]
 ```
 
-`dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Similar groups are review-only until `review remove` approves copies.
+`dedup plan` defaults to `exact` only. `--kinds all` enables exact, creation, resized, similar, video. Only `exact` groups auto-stage/trash; `creation`, `resized`, `similar`, and `video` are review-only until `review remove` approves each copy before `dedup apply` or `clean --apply`.
 
 ## Output layout
 

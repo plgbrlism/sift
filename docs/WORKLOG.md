@@ -1,8 +1,17 @@
 # Worklog
 
+## 2026-12-26 — Exact-only action policy and Windows CI fixes
+
+- `dedup plan` marks every non-exact kind (`creation`, `resized`, `similar`, `video`) `review_only=true`; only `exact` groups are auto-actionable.
+- `dedup apply` and `clean` enforce the policy in core by group kind: non-exact copies require per-copy approval in `manifests/review.decisions.json`; hand-edited/stale `review_only=false` cannot bypass review.
+- Review decisions validation now checks group kind, keeper, and copies. Clean without decisions allows exact only; schema v2 decisions remain the allowlist for all groups.
+- Tests cover each non-exact kind for both apply and clean, plus exact-only auto-action helper.
+- Fixed Windows CI test failures: staging-path assertion uses path semantics instead of `/` substring; close catalog before temp-dir cleanup in clean decisions test.
+- CI keeps macOS x86_64 runner; docs state macOS arm64 has no CI runner and remains the release archive target.
+
 ## 2026-12-26 — Baseline, MSRV, and support matrix
 
-- Baseline verified: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (83 tests), and release build pass on stable.
+- Baseline verified: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (83 core + 12 CLI tests), and release build pass on stable.
 - Tested MSRV: `cargo test --locked` and release build pass on Rust 1.89.0. Workspace metadata sets `rust-version = "1.89"`; CI runs an MSRV job.
 - Supported default CLI targets: Linux x86_64, Linux arm64, macOS arm64 (Apple Silicon), Windows x86_64. Prebuilt archives: Linux x86_64, macOS arm64, Windows x86_64; Linux arm64 builds from source.
 - CI matrix aligned with the support matrix: Linux x86_64/arm64, macOS arm64, Windows x86_64; semantic tests on Linux and Windows; MSRV job on Linux.

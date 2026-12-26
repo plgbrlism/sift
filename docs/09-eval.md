@@ -83,13 +83,15 @@ Overall: 62/62 positive pairs detected, miss rate 0.00%.
 | similar (review only) | 27 | 47 | 40 | 7 | 85.11% | 0.1078% |
 | video | 2 | 2 | 2 | 0 | 100.00% | 0.000% |
 
-Applied kinds (`exact`, `creation`, `resized`, `video`) produced zero false
-positives on this set. The 7 `similar` false positives are burst-style negatives
+Non-exact kinds (`creation`, `resized`, `video`) produced zero false positives
+on this set, but they remain review-only and never stage or trash without
+per-copy approval. The 7 `similar` false positives are burst-style negatives
 (same frame plus a small overlay); `similar` is review-only and never
 auto-quarantined. `similar` also recovers 10 creation pairs, which is why its TP
 (40) exceeds the 30 `similar` truth pairs. Overall: 69 predicted pairs, 62 TP,
 7 FP, precision 89.86%, false-positive rate 0.1078%. None of the 5 negative
-videos grouped with anything.
+videos grouped with anything. Eval measures detection only, not apply/clean
+eligibility.
 
 ## Threshold Tuning
 

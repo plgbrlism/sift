@@ -25,7 +25,7 @@ pub struct FileRef {
     pub mtime_ns: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
     pub kind: String,
     pub hash: String,
@@ -51,6 +51,15 @@ pub struct Plan {
     pub copies: usize,
     pub bytes_reclaimable: i64,
     pub errors: Vec<PlanError>,
+}
+
+/// Only full-hash exact copies may be staged or trashed without per-copy review.
+pub fn can_auto_act(kind: &str) -> bool {
+    kind == "exact"
+}
+
+pub fn copy_allowed(group: &Group, copy_path: &str, approved: &HashSet<String>) -> bool {
+    can_auto_act(&group.kind) || approved.contains(copy_path)
 }
 
 #[derive(Debug, Clone)]
@@ -224,7 +233,7 @@ fn creation_groups(rows: &[Row]) -> Vec<Group> {
             hash: orig.hash.clone(),
             keeper: file_ref(orig),
             copies,
-            review_only: false,
+            review_only: true,
         });
     }
     groups
@@ -362,7 +371,7 @@ fn resized_groups<'a>(reps: &[Rep<'a>]) -> Vec<Group> {
             hash: format!("{:016x}", keeper.sig.dhash),
             keeper: file_ref(keeper.row),
             copies,
-            review_only: false,
+            review_only: true,
         });
     }
     groups
@@ -620,7 +629,7 @@ fn video_groups(
             hash: keeper_row.hash.clone(),
             keeper: file_ref(keeper_row),
             copies,
-            review_only: false,
+            review_only: true,
         });
     }
     groups
@@ -814,6 +823,14 @@ mod tests {
     }
 
     #[test]
+    fn only_exact_kind_may_act_without_review() {
+        assert!(can_auto_act("exact"));
+        for kind in ["creation", "resized", "similar", "video"] {
+            assert!(!can_auto_act(kind), "{kind} must require per-copy approval");
+        }
+    }
+
+    #[test]
     fn ignores_unique_and_empty_hashes() {
         let rows = vec![row("/a.jpg", "", 5, 1), row("/b.jpg", "", 5, 1)];
         assert!(plan_exact(&rows).is_empty());
@@ -880,6 +897,7 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].keeper.path, "/big.jpg");
         assert_eq!(groups[0].copies[0].path, "/small.jpg");
+        assert!(groups[0].review_only);
     }
 
     fn video_sig(dhash: u64, w: u32, h: u32, luma: u8, ts_ms: i64) -> VideoFrameSig {
@@ -944,7 +962,7 @@ mod tests {
         assert_eq!(groups[0].kind, "video");
         assert_eq!(groups[0].keeper.path, "/v/orig.mp4");
         assert_eq!(groups[0].copies[0].path, "/v/reenc.mp4");
-        assert!(!groups[0].review_only);
+        assert!(groups[0].review_only);
     }
 
     #[test]
@@ -970,7 +988,7 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].keeper.path, a);
         assert_eq!(groups[0].copies[0].path, a_edit);
-        assert!(!groups[0].review_only);
+        assert!(groups[0].review_only);
         let edits: HashSet<String> = creation_pairs(&rows).into_iter().map(|(_, e)| e).collect();
         assert!(edits.contains(&a_edit));
     }
