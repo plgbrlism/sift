@@ -7,7 +7,7 @@ Set Width 1200
 Set Height 760
 Set Padding 32
 Set LineHeight 1.25
-Set Theme "Catppuccin Frappe"
+Set Theme "AlienBlood"
 Set TypingSpeed 0ms
 
 Hide
