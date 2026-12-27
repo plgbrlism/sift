@@ -545,7 +545,43 @@ whether it means recall, review precision or automatic-action precision.
 8. Tested quickstarts, completions, man pages, and redacted support-bundle
    disclosure (done 2026-12-26).
 
-## 15. Explicitly Out of Scope
+## 15. Open Design Research: In-place Date Sorting Default
+
+**Status:** Open. Not implemented or decided.
+
+Current behavior writes date-sorted media under the platform `Pictures/Sift`
+tree by default. `--out` may point elsewhere, but sift rejects an output root
+that covers a scan root. State already lives in OS data directories.
+
+Proposal: make in-place sorting the default. A named root writes sorted media
+to `<root>/Dates/YYYY-MM/week-N/`. Catalog, journal, manifests, and cache stay
+in OS data directories. Keep `--out` for an explicit external destination.
+
+Questions to resolve:
+
+- Which direct children are managed and excluded from scans: `Dates/`,
+  `Duplicates/`, `Tags/`, `Groups/`, or one reserved prefix?
+- How do `dates` and `run` select one root or several roots without merging
+  unrelated archives?
+- How does a user change granularity after files are under `Dates/`? Require
+  undo and reapply, or add an explicit re-bucket command?
+- How should scans treat a pre-existing user folder named `Dates`?
+- What migration and compatibility rules apply to existing `Sift` output trees?
+- How do case-insensitive filesystems and root-level name collisions affect
+  managed folders?
+
+Constraints:
+
+- Dry-run remains the default.
+- Hash revalidation, no-overwrite placement, journaling, and undo remain.
+- State never moves into the media archive.
+- Repeated scans must not re-sort managed output.
+
+Exit criteria: documented CLI contract, tests for same-root output, managed-dir
+exclusion, repeat scans, granularity changes, collisions, multi-root behavior,
+and undo; README and agent onboarding updated.
+
+## 16. Explicitly Out of Scope
 
 - Non-CLI interfaces.
 - Cloud APIs, remote LLM, accounts, telemetry or automatic upload.
