@@ -581,7 +581,59 @@ Exit criteria: documented CLI contract, tests for same-root output, managed-dir
 exclusion, repeat scans, granularity changes, collisions, multi-root behavior,
 and undo; README and agent onboarding updated.
 
-## 16. Explicitly Out of Scope
+## 16. Open Design Research: Separate Config and State from Media
+
+**Status:** Proposed. Not implemented.
+
+Current `taxonomy init` writes `taxonomy.toml` in the current working directory.
+Older versions could place it in `<out>`. Media outputs remain in `--out`.
+State and cache already use OS directories.
+
+Decision: define four storage classes. No command writes config, state, or cache
+files into `--out` or the current working directory.
+
+| Class | Contents | Default location |
+|---|---|---|
+| Config | User-edited files such as `taxonomy.toml` | OS config directory |
+| State | Catalog, manifests, journal, undo, decisions, progress, lock, doctor | OS state directory |
+| Cache | Frames, indexes, models | OS cache directory |
+| Media | `Dates/`, `Duplicates/Staged/`, `Tags/`, `Groups/` | `--out` only |
+
+Platform paths:
+
+| OS | Config | State | Cache |
+|---|---|---|---|
+| Linux | `$XDG_CONFIG_HOME/sift` or `~/.config/sift` | `$XDG_STATE_HOME/sift` or `~/.local/state/sift` | `$XDG_CACHE_HOME/sift` or `~/.cache/sift` |
+| macOS | `~/Library/Application Support/sift/config` | `~/Library/Application Support/sift/state` | `~/Library/Caches/sift` |
+| Windows | `%APPDATA%\sift\config` | `%LOCALAPPDATA%\sift\state` | `%LOCALAPPDATA%\sift\cache` |
+
+CLI rules:
+
+- Normal use needs no path flags. Defaults resolve automatically.
+- `sift taxonomy init` writes to the config directory, never the current
+  directory.
+- `sift classify` uses the config taxonomy by default. A missing file returns a
+  clear `sift taxonomy init` hint. It does not create a file in the archive.
+- `sift doctor` reports every resolved path.
+- `--out` contains media only.
+- Add `--config-dir` and `SIFT_CONFIG_DIR`. Add canonical `--state-dir` and
+  `SIFT_STATE_DIR`. Keep `--data-dir` and `SIFT_DATA_DIR` as compatibility
+  aliases for the state directory.
+
+Migration:
+
+- Never scan the archive for configuration files.
+- Explicit `--taxonomy FILE` always wins.
+- A legacy `<out>/taxonomy.toml` may be read with a warning when no config
+  exists. Do not move it automatically.
+- Existing state under the old data directory remains usable. Do not silently
+  move the catalog or journal. New installs use the state directory. `doctor`
+  shows a migration hint.
+
+Exit criteria: documented path contract, tests for every command that writes a
+file, path precedence tests, legacy lookup warnings, and updated onboarding.
+
+## 17. Explicitly Out of Scope
 
 - Non-CLI interfaces.
 - Cloud APIs, remote LLM, accounts, telemetry or automatic upload.
