@@ -31,6 +31,14 @@ Prebuilt archives support Linux x86_64, Linux arm64, macOS arm64, and Windows x8
 
 Releases include `SHA256SUMS` and a Sigstore signature.
 
+### Install with Cargo
+
+```sh
+cargo install sift-media --locked
+```
+
+The installed binary is `sift`. To include the optional local ONNX vision model, run `cargo install sift-media --locked --features semantic`.
+
 ### Build from source
 
 Install Rust 1.89 or newer. Install `ffmpeg` and `ffprobe` for video files. Install `libheif` for HEIC, HEIF, and AVIF files if your system does not provide it.
@@ -174,6 +182,8 @@ Do not guess a flag or path. Run `sift <command> --help` or read `docs/07-cli-an
 - `docs/01-scope.md`: Product scope and primary workflow.
 - `docs/07-cli-and-config.md`: CLI, JSON output, and configuration contract.
 - `docs/12-ai-agent-onboarding.md`: Complete agent operating guide.
+- `docs/13-release.md`: Versioning and release process.
+- `CHANGELOG.md`: Release history.
 - `docs/02-architecture.md`: Pipeline, storage, and output layout.
 - `docs/roadmap.md`: Implementation roadmap.
 

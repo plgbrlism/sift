@@ -183,6 +183,7 @@ fn assert_schema(command: &str, value: &Value) {
 
 fn normalized(mut value: Value) -> Value {
     value["operation_id"] = Value::String("<operation_id>".into());
+    value["cli_version"] = Value::String("<cli_version>".into());
     value
 }
 
@@ -190,7 +191,7 @@ fn golden(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(name);
-    serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
+    normalized(serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap())
 }
 
 #[test]

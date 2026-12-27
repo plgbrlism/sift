@@ -18,7 +18,7 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/sift-$version-$target"
 mkdir -p "$bundle"
 cp "$bin" "$bundle/sift"
-cp README.md LICENSE ACKNOWLEDGEMENTS.md install.sh install.ps1 "$bundle/"
+cp README.md CHANGELOG.md LICENSE ACKNOWLEDGEMENTS.md install.sh install.ps1 "$bundle/"
 if [ -d docs/generated ]; then
     mkdir -p "$bundle/completions" "$bundle/man"
     cp docs/generated/completions/* "$bundle/completions/"

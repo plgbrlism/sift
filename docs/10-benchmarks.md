@@ -167,7 +167,7 @@ updated numbers.
 
 ## Workspace Slim Release Benchmarks (2026-12-25, CLI finalization batch 7)
 
-Binary: `target/release/sift` (workspace `sift-core` + `sift-cli`, default features, no semantic deps),
+Binary: `target/release/sift` (workspace `sift-media-core` + `sift-media`, default features, no semantic deps),
 `scripts/bench_scale.py --sizes 10k,100k --stages scan,dedup --workdir target/bench7`.
 
 | Files | Stage | Wall s | CPU s | Peak RSS MB | Set disk MB (alloc) | Out disk MB (alloc) |

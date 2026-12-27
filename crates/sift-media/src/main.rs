@@ -1,4 +1,4 @@
-use sift_core::{apply, audit, lock, progress, timeline};
+use sift_media_core::{apply, audit, lock, progress, timeline};
 
 use anyhow::Result;
 use clap::Parser;
@@ -6,10 +6,10 @@ use directories::{ProjectDirs, UserDirs};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-use sift_core::catalog::{Catalog, default_catalog_path};
-use sift_core::error::{ErrorCode, ErrorRecord, error_code};
-use sift_core::progress::{CancelToken, Progress, ProgressMode};
-use sift_core::service::{CoreConfig, Engine};
+use sift_media_core::catalog::{Catalog, default_catalog_path};
+use sift_media_core::error::{ErrorCode, ErrorRecord, error_code};
+use sift_media_core::progress::{CancelToken, Progress, ProgressMode};
+use sift_media_core::service::{CoreConfig, Engine};
 
 const ENVELOPE_SCHEMA_VERSION: u32 = 1;
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -123,7 +123,7 @@ impl Cli {
 #[derive(Serialize)]
 struct StatusData {
     #[serde(flatten)]
-    catalog: sift_core::catalog::Stats,
+    catalog: sift_media_core::catalog::Stats,
     progress: Option<serde_json::Value>,
 }
 
@@ -222,7 +222,7 @@ fn review_apply(
     let mut target_paths = std::collections::HashSet::new();
     for id in ids {
         let Some(group) = groups.iter().find(|g| &g.id == id) else {
-            return Err(sift_core::error::coded(
+            return Err(sift_media_core::error::coded(
                 ErrorCode::InvalidInput,
                 format!("unknown review group {id}"),
             ));
@@ -233,9 +233,9 @@ fn review_apply(
         changed += 1;
     }
     let state = if remove {
-        sift_core::review::DecisionState::Remove
+        sift_media_core::review::DecisionState::Remove
     } else {
-        sift_core::review::DecisionState::Keep
+        sift_media_core::review::DecisionState::Keep
     };
     for group in &mut groups {
         for entry in &mut group.states {
@@ -244,9 +244,9 @@ fn review_apply(
             }
         }
     }
-    let decisions: Vec<sift_core::review::DecisionGroup> = groups
+    let decisions: Vec<sift_media_core::review::DecisionGroup> = groups
         .iter()
-        .map(|g| sift_core::review::DecisionGroup {
+        .map(|g| sift_media_core::review::DecisionGroup {
             id: g.id.clone(),
             kind: g.kind.clone(),
             keeper: g.keeper.path.clone(),
@@ -403,7 +403,7 @@ fn run(cli: Cli) -> Result<i32> {
     let mut exit_code = EXIT_OK;
     if let Some(jobs) = cli.jobs {
         if jobs == 0 {
-            return Err(sift_core::error::coded(
+            return Err(sift_media_core::error::coded(
                 ErrorCode::InvalidInput,
                 "--jobs must be > 0",
             ));
@@ -618,104 +618,104 @@ fn run(cli: Cli) -> Result<i32> {
                 );
             })?;
         }
-        Command::Review { command } => match command {
-            ReviewCommand::List { plan } => {
-                let (groups, warnings) = engine.review_groups_for_display(plan.as_deref())?;
-                if !cli.json {
-                    for w in &warnings {
-                        style::warning(w);
+        Command::Review { command } => {
+            match command {
+                ReviewCommand::List { plan } => {
+                    let (groups, warnings) = engine.review_groups_for_display(plan.as_deref())?;
+                    if !cli.json {
+                        for w in &warnings {
+                            style::warning(w);
+                        }
                     }
-                }
-                let env = Envelope::new("review list", &groups, Vec::new()).with_warnings(warnings);
-                emit(cli.json, &env, |groups| {
-                    if groups.is_empty() {
-                        outln!(
-                            "{}: no duplicate groups",
-                            style::paint(style::SUCCESS, "ok")
-                        );
-                        return;
-                    }
-                    outln!("{}: {}", style::label("groups"), groups.len());
-                    for g in groups.iter() {
-                        let verdict = if g
-                            .states
-                            .iter()
-                            .any(|s| s.state == sift_core::review::DecisionState::Keep)
-                        {
-                            "keep"
-                        } else if g
-                            .states
-                            .iter()
-                            .any(|s| s.state == sift_core::review::DecisionState::Remove)
-                        {
-                            "remove"
-                        } else {
-                            "undecided"
-                        };
-                        let verdict_style = match verdict {
-                            "keep" => style::SUCCESS,
-                            "remove" => style::ERROR,
-                            _ => style::WARN,
-                        };
-                        outln!(
-                            "  {}  {}  {}  keeper {} (resolution {}, {} bytes)  copies {}",
-                            style::paint(style::ACCENT, &g.id),
-                            style::paint(style::BOLD, &g.kind),
-                            style::paint(verdict_style, format!("[{verdict}]")),
-                            style::paint(style::DIM, &g.keeper.path),
-                            g.keeper_resolution.as_deref().unwrap_or("unknown"),
-                            g.keeper.size,
-                            g.copies.len()
-                        );
-                        for c in &g.copies {
-                            let mark = g
-                                .states
-                                .iter()
-                                .find(|s| s.path == c.path)
-                                .map(|s| s.state.as_str())
-                                .unwrap_or("undecided");
-                            let mark_style = match mark {
+                    let env =
+                        Envelope::new("review list", &groups, Vec::new()).with_warnings(warnings);
+                    emit(cli.json, &env, |groups| {
+                        if groups.is_empty() {
+                            outln!(
+                                "{}: no duplicate groups",
+                                style::paint(style::SUCCESS, "ok")
+                            );
+                            return;
+                        }
+                        outln!("{}: {}", style::label("groups"), groups.len());
+                        for g in groups.iter() {
+                            let verdict =
+                                if g.states.iter().any(|s| {
+                                    s.state == sift_media_core::review::DecisionState::Keep
+                                }) {
+                                    "keep"
+                                } else if g.states.iter().any(|s| {
+                                    s.state == sift_media_core::review::DecisionState::Remove
+                                }) {
+                                    "remove"
+                                } else {
+                                    "undecided"
+                                };
+                            let verdict_style = match verdict {
                                 "keep" => style::SUCCESS,
                                 "remove" => style::ERROR,
                                 _ => style::WARN,
                             };
-                            let resolution = c.resolution.as_deref().unwrap_or("unknown");
-                            let distance = c
-                                .match_distance
-                                .as_ref()
-                                .map(|d| match (d.dhash_bits, d.luma_mad) {
-                                    (Some(bits), Some(mad)) => format!(
-                                        "{}: {} dhash bits, luma MAD {:.3}",
-                                        d.kind, bits, mad
-                                    ),
-                                    (Some(bits), None) => {
-                                        format!("{}: {} dhash bits", d.kind, bits)
-                                    }
-                                    (None, Some(mad)) => {
-                                        format!("{}: luma MAD {:.3}", d.kind, mad)
-                                    }
-                                    (None, None) => d.kind.clone(),
-                                })
-                                .unwrap_or_else(|| "unknown".into());
                             outln!(
-                                "    {}  {} (resolution {}, {} bytes, distance {})",
-                                style::paint(mark_style, mark),
-                                style::paint(style::DIM, &c.path),
-                                resolution,
-                                c.size,
-                                distance
+                                "  {}  {}  {}  keeper {} (resolution {}, {} bytes)  copies {}",
+                                style::paint(style::ACCENT, &g.id),
+                                style::paint(style::BOLD, &g.kind),
+                                style::paint(verdict_style, format!("[{verdict}]")),
+                                style::paint(style::DIM, &g.keeper.path),
+                                g.keeper_resolution.as_deref().unwrap_or("unknown"),
+                                g.keeper.size,
+                                g.copies.len()
                             );
+                            for c in &g.copies {
+                                let mark = g
+                                    .states
+                                    .iter()
+                                    .find(|s| s.path == c.path)
+                                    .map(|s| s.state.as_str())
+                                    .unwrap_or("undecided");
+                                let mark_style = match mark {
+                                    "keep" => style::SUCCESS,
+                                    "remove" => style::ERROR,
+                                    _ => style::WARN,
+                                };
+                                let resolution = c.resolution.as_deref().unwrap_or("unknown");
+                                let distance = c
+                                    .match_distance
+                                    .as_ref()
+                                    .map(|d| match (d.dhash_bits, d.luma_mad) {
+                                        (Some(bits), Some(mad)) => format!(
+                                            "{}: {} dhash bits, luma MAD {:.3}",
+                                            d.kind, bits, mad
+                                        ),
+                                        (Some(bits), None) => {
+                                            format!("{}: {} dhash bits", d.kind, bits)
+                                        }
+                                        (None, Some(mad)) => {
+                                            format!("{}: luma MAD {:.3}", d.kind, mad)
+                                        }
+                                        (None, None) => d.kind.clone(),
+                                    })
+                                    .unwrap_or_else(|| "unknown".into());
+                                outln!(
+                                    "    {}  {} (resolution {}, {} bytes, distance {})",
+                                    style::paint(mark_style, mark),
+                                    style::paint(style::DIM, &c.path),
+                                    resolution,
+                                    c.size,
+                                    distance
+                                );
+                            }
                         }
-                    }
-                })?;
+                    })?;
+                }
+                ReviewCommand::Keep { groups: ids, plan } => {
+                    review_apply(&engine, &ids, plan.as_deref(), false, &data_dir, cli.json)?;
+                }
+                ReviewCommand::Remove { groups: ids, plan } => {
+                    review_apply(&engine, &ids, plan.as_deref(), true, &data_dir, cli.json)?;
+                }
             }
-            ReviewCommand::Keep { groups: ids, plan } => {
-                review_apply(&engine, &ids, plan.as_deref(), false, &data_dir, cli.json)?;
-            }
-            ReviewCommand::Remove { groups: ids, plan } => {
-                review_apply(&engine, &ids, plan.as_deref(), true, &data_dir, cli.json)?;
-            }
-        },
+        }
         Command::Dates {
             granularity,
             layout,

@@ -85,7 +85,7 @@ Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs t
 
 ## Tested examples
 
-`crates/sift-cli/tests/contract.rs` runs the documented quickstart against temporary roots with custom `--out`, `--data-dir`, and `--cache-dir`: scan, exact dedup plan, review list, clean dry-run, dedup apply, undo, date sort apply, audit CSV, and undo. It also runs the CI/cleanup paths in `tests/move_safety.rs`. Use `--progress never` in scripts and `--json` for one envelope on stdout.
+`crates/sift-media/tests/contract.rs` runs the documented quickstart against temporary roots with custom `--out`, `--data-dir`, and `--cache-dir`: scan, exact dedup plan, review list, clean dry-run, dedup apply, undo, date sort apply, audit CSV, and undo. It also runs the CI/cleanup paths in `tests/move_safety.rs`. Use `--progress never` in scripts and `--json` for one envelope on stdout.
 
 ## Output layout
 
@@ -147,7 +147,7 @@ Schema version 1 (`docs/schemas/v1/<command>.schema.json`):
 
 - Required fields: `schema_version`, `cli_version`, `command`, `operation_id`, `ok`, `partial`, `errors`, `warnings`, `data`. `data` is `null` on fatal JSON errors.
 - `ok` is true when `errors` is empty. `partial` is true when a command completed with per-item errors; inspect report counters in `data` for committed/placed/moved/skipped/failed states. Fatal errors have `partial: false` and one `fatal` error.
-- Per-command schemas live in `docs/schemas/v1/`; `envelope.schema.json` documents the shared envelope. Golden fixtures live in `crates/sift-cli/tests/golden/`.
+- Per-command schemas live in `docs/schemas/v1/`; `envelope.schema.json` documents the shared envelope. Golden fixtures live in `crates/sift-media/tests/golden/`.
 - Compatibility: additions to `data`, `warnings`, or other object fields are allowed within `schema_version: 1`; breaking envelope/error-field changes require a new schema version. Error codes are stable identifiers; message text may change without changing code.
 
 ### Exit codes

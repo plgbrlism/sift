@@ -1,6 +1,6 @@
 # Dependency License Audit
 
-Date: 2026-12-26. Source: workspace default and semantic feature dependency graphs. Workspace crates `sift-core` and `sift-cli` are Apache-2.0; repository `LICENSE` is Apache-2.0.
+Date: 2026-12-26. Source: workspace default and semantic feature dependency graphs. Workspace crates `sift-media-core` and `sift-media` are Apache-2.0; repository `LICENSE` is Apache-2.0.
 
 ## Summary
 

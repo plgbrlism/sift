@@ -1,12 +1,15 @@
 [package]
-name = "sift-core"
+name = "sift-media-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Local photo and video sorter core: dedup, date moves, optional semantic grouping"
+description = "Core library for sift date sorting, deduplication, and optional ONNX vision grouping"
 license = "Apache-2.0"
+readme = "../../README.md"
+keywords = ["photos", "video", "dedup", "onnx", "sorting"]
+categories = ["multimedia::images", "multimedia::video", "filesystem"]
 
 [features]
 default = []

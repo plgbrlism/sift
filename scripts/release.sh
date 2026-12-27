@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
-# Release sift: bump the version, refresh crates, publish to crates.io,
-# push origin and tag.
+# Release sift: bump versions, run gates, push a tag, verify CI and the draft
+# release, publish crates, then publish the GitHub release with changelog notes.
 #
-# usage: scripts/release.sh [patch|minor|major|X.Y.Z] [--skip-update] [--skip-publish] [--dry-run]
-#
-#   patch|minor|major  bump level (default: patch)
-#   X.Y.Z              explicit version
-#   --skip-update      do not run `cargo update` (only sync the lockfile version)
-#   --skip-publish     do not publish to crates.io
-#   --dry-run          resolve the next version and print it, change nothing
+# usage: scripts/release.sh [patch|minor|major|X.Y.Z] [--dry-run]
 set -euo pipefail
 
 BRANCH=main
 REMOTE=origin
+CORE_PKG=sift-media-core
+CLI_PKG=sift-media
 
 bump=patch
 explicit=
-skip_update=0
-skip_publish=0
 dry_run=0
 
 for arg in "$@"; do
   case "$arg" in
     patch|minor|major) bump=$arg ;;
-    --skip-update) skip_update=1 ;;
-    --skip-publish) skip_publish=1 ;;
     --dry-run) dry_run=1 ;;
     [0-9]*.[0-9]*.[0-9]*) explicit=$arg ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
@@ -33,20 +25,40 @@ done
 
 cd "$(git rev-parse --show-toplevel)"
 
-git remote get-url "$REMOTE" >/dev/null 2>&1 \
-  || { echo "remote '$REMOTE' not found" >&2; exit 1; }
-
-# --- preflight ---------------------------------------------------------------
-branch=$(git symbolic-ref --short HEAD)
-[[ $branch == "$BRANCH" ]] || { echo "must be on '$BRANCH' (currently '$branch')" >&2; exit 1; }
+if [[ $(git symbolic-ref --short HEAD) != "$BRANCH" ]]; then
+  echo "must be on '$BRANCH'" >&2
+  exit 1
+fi
 [[ -z $(git status --porcelain) ]] || { echo "working tree not clean" >&2; exit 1; }
+git remote get-url "$REMOTE" >/dev/null 2>&1 || { echo "remote '$REMOTE' not found" >&2; exit 1; }
+command -v cargo >/dev/null 2>&1 || { echo "cargo not found" >&2; exit 1; }
+command -v gh >/dev/null 2>&1 || { echo "gh not found" >&2; exit 1; }
+gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated" >&2; exit 1; }
+cargo owner --list "$CLI_PKG" >/dev/null 2>&1 || { echo "cargo credentials cannot manage $CLI_PKG" >&2; exit 1; }
 
 git fetch --all --tags --quiet
 
-# --- resolve next version ----------------------------------------------------
-current=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+current=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+[[ $current =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid current version: $current" >&2; exit 1; }
+
+version_gt() {
+  local a=$1 b=$2
+  IFS=. read -r a1 a2 a3 <<<"$a"
+  IFS=. read -r b1 b2 b3 <<<"$b"
+  ((10#$a1 > 10#$b1)) && return 0
+  ((10#$a1 < 10#$b1)) && return 1
+  ((10#$a2 > 10#$b2)) && return 0
+  ((10#$a2 < 10#$b2)) && return 1
+  ((10#$a3 > 10#$b3))
+}
+
 if [[ -n $explicit ]]; then
+  [[ $explicit =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version: $explicit" >&2; exit 2; }
   next=$explicit
+  if version_gt "$current" "$next"; then
+    echo "next version $next is older than $current" >&2
+    exit 1
+  fi
 else
   IFS=. read -r major minor patch <<<"$current"
   case "$bump" in
@@ -56,60 +68,153 @@ else
   esac
 fi
 
+tag="v$next"
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  echo "tag $tag already exists" >&2
+  exit 1
+fi
+if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/$tag" >/dev/null 2>&1; then
+  echo "remote tag $tag already exists" >&2
+  exit 1
+fi
+grep -q "^## \[$next\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $next" >&2; exit 1; }
+
 echo "==> sift $current -> $next"
 if [[ $dry_run -eq 1 ]]; then
   echo "    (dry run: nothing changed)"
-  [[ $skip_publish -eq 1 ]] || echo "    would publish $next to crates.io"
   exit 0
 fi
 
-# --- bump + update crates ----------------------------------------------------
-tmp="$(mktemp)"
-awk -v ver="$next" 'BEGIN{done=0} /^version = "/ && !done {sub(/^version = "[^"]*"/, "version = \"" ver "\""); done=1} {print}' Cargo.toml > "$tmp"
-mv "$tmp" Cargo.toml
-tmp="$(mktemp)"
-sed -E "s/(sift-core = \{ path = \"\.\.\/sift-core\", version = \")[^\"]*(\" \})/\1${next}\2/" crates/sift-cli/Cargo.toml > "$tmp"
-mv "$tmp" crates/sift-cli/Cargo.toml
-if [[ $skip_update -eq 1 ]]; then
-  cargo update -w
-else
-  cargo update
-fi
+prev_head=$(git rev-parse HEAD)
 
-# --- gate --------------------------------------------------------------------
-if ! cargo fmt --check || ! cargo clippy --all-targets -- -D warnings || ! cargo test; then
+bump_files() {
+  if [[ $next != "$current" ]]; then
+    local tmp
+    tmp=$(mktemp)
+    awk -v ver="$next" 'BEGIN{done=0} /^version = "/ && !done {sub(/^version = "[^"]*"/, "version = \"" ver "\""); done=1} {print}' Cargo.toml > "$tmp"
+    mv "$tmp" Cargo.toml
+    perl -pi -e "s/(^$CORE_PKG = \\{ path = \"\\.\\.\\/$CORE_PKG\", version = \")[^\"]*(\" \\})/\${1}$next\${2}/" "crates/$CLI_PKG/Cargo.toml"
+  fi
+  perl -pi -e "s/\"cli_version\": \"[^\"]+\"/\"cli_version\": \"$next\"/" docs/07-cli-and-config.md
+  cargo update -w --quiet
+  ./scripts/gen_cli_docs.sh >/dev/null
+}
+
+rollback_worktree() {
+  git checkout -- Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated
+}
+
+bump_files
+if ! (
+  cargo fmt --all --check &&
+  cargo clippy --locked --all-targets -- -D warnings &&
+  cargo test --locked &&
+  cargo build --release --locked &&
+  ./scripts/gen_cli_docs.sh --check
+); then
   echo "checks failed; rolling back the bump" >&2
-  git checkout -- Cargo.toml Cargo.lock crates/sift-cli/Cargo.toml
+  rollback_worktree
   exit 1
 fi
 
-# --- commit (must precede publish: cargo publish refuses a dirty tree) -------
-prev_head=$(git rev-parse HEAD)
-git add Cargo.toml Cargo.lock crates/sift-cli/Cargo.toml
-git commit -m "release: bump to version $next"
-
-# --- publish to crates.io (from the committed tree; before any push) ---------
-if [[ $skip_publish -eq 1 ]]; then
-  echo "    (skip: crates.io publish)"
-else
-  publish_out=$(cargo publish --workspace 2>&1) && publish_ok=1 || publish_ok=0
-  if [[ $publish_ok -eq 1 ]]; then
-    echo "$publish_out" | tail -3
-  elif printf '%s\n' "$publish_out" | grep -qiE "already (exists|uploaded)"; then
-    echo "    crates.io already has $next; continuing" >&2
-  else
-    printf '%s\n' "$publish_out" >&2
-    echo "cargo publish failed; rolling back the bump commit" >&2
-    git reset --hard "$prev_head"
-    exit 1
-  fi
+if [[ -n $(git status --porcelain) ]]; then
+  git add Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated
+  git commit -m "release: v$next"
 fi
 
-# --- push --------------------------------------------------------------------
-git tag -a "$next" -m "release $next"
-git push "$REMOTE" "$BRANCH"
-git push "$REMOTE" "refs/tags/$next"
+if ! cargo publish --workspace --dry-run --locked; then
+  echo "publish dry-run failed; rolling back the release commit" >&2
+  git reset --hard "$prev_head"
+  exit 1
+fi
 
-echo "==> released $next"
-echo "    crates.io: $next"
-echo "    $(git rev-parse --short HEAD)  ($REMOTE/$BRANCH)"
+git tag -a "$tag" -m "release $tag"
+git push "$REMOTE" "$BRANCH"
+git push "$REMOTE" "refs/tags/$tag"
+
+sha=$(git rev-parse HEAD)
+wait_run() {
+  local workflow=$1 id status conclusion
+  for _ in $(seq 1 240); do
+    id=$(gh run list --workflow "$workflow" --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    if [[ -n $id ]]; then
+      IFS=$'\t' read -r status conclusion < <(gh run view "$id" --json status,conclusion --jq '[.status, .conclusion] | @tsv')
+      if [[ $status == completed ]]; then
+        if [[ $conclusion == success ]]; then
+          echo "    $workflow passed"
+          return 0
+        fi
+        echo "$workflow failed: https://github.com/$(gh repo view --json nameWithOwner --jq .nameWithOwner)/actions/runs/$id" >&2
+        return 1
+      fi
+    fi
+    sleep 10
+  done
+  echo "$workflow timed out" >&2
+  return 1
+}
+
+echo "==> waiting for CI and draft release"
+wait_run ci.yml
+wait_run release.yml
+
+gh release view "$tag" --json isDraft,assets --jq '.isDraft' | grep -qx true || { echo "release $tag is not a draft" >&2; exit 1; }
+assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+grep -qx SHA256SUMS <<<"$assets" || { echo "draft release has no SHA256SUMS" >&2; exit 1; }
+grep -q 'SHA256SUMS.sigstore.json$' <<<"$assets" || { echo "draft release has no Sigstore bundle" >&2; exit 1; }
+[[ $(grep -c '\.tar\.gz$' <<<"$assets") -ge 3 ]] || { echo "draft release is missing Unix archives" >&2; exit 1; }
+grep -q '\.zip$' <<<"$assets" || { echo "draft release is missing the Windows archive" >&2; exit 1; }
+
+crate_exists() {
+  local pkg=$1
+  cargo info "$pkg@$next" >/dev/null 2>&1
+}
+
+wait_crate() {
+  local pkg=$1
+  for _ in $(seq 1 60); do
+    crate_exists "$pkg" && return 0
+    sleep 10
+  done
+  echo "$pkg $next did not appear on crates.io" >&2
+  return 1
+}
+
+publish_crate() {
+  local pkg=$1 out
+  if crate_exists "$pkg"; then
+    echo "    $pkg $next already published; continuing"
+    return 0
+  fi
+  if out=$(cargo publish --locked -p "$pkg" 2>&1); then
+    echo "    published $pkg $next"
+  elif grep -qiE 'already (exists|uploaded)' <<<"$out"; then
+    echo "    $pkg $next already published; continuing"
+  else
+    printf '%s\n' "$out" >&2
+    echo "failed to publish $pkg $next; release $tag remains a draft" >&2
+    return 1
+  fi
+  wait_crate "$pkg"
+}
+
+echo "==> publishing crates"
+publish_crate "$CORE_PKG"
+publish_crate "$CLI_PKG"
+
+notes=$(mktemp)
+trap 'rm -f "$notes"' EXIT
+awk -v ver="$next" '
+  index($0, "## [" ver "]") == 1 { found=1; next }
+  found && /^## \[/ { exit }
+  found { print }
+' CHANGELOG.md > "$notes"
+[[ -s $notes ]] || { echo "empty release notes for $next" >&2; exit 1; }
+
+echo "==> publishing GitHub release"
+gh release edit "$tag" --draft=false --title "$tag" --notes-file "$notes"
+gh release view "$tag" --json isDraft,url --jq 'if .isDraft then error("release is still a draft") else .url end'
+
+echo "==> released $tag"
+echo "    https://crates.io/crates/$CLI_PKG/$next"
+echo "    https://crates.io/crates/$CORE_PKG/$next"

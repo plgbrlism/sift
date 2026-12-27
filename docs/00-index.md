@@ -14,7 +14,8 @@ sift is a local Rust CLI for fast, reversible date-bucket sorting of large photo
 10. `10-benchmarks.md`: Scale and memory benchmarks.
 11. `11-license-audit.md`: Dependency license audit.
 12. `12-ai-agent-onboarding.md`: Agent scope, commands, paths, safety, automation.
-13. `WORKLOG.md`: Running CLI worklog.
-14. `roadmap.md`: Implementation roadmap.
-15. `schemas/v1/`: JSON Schema files for the envelope and each command.
-16. `generated/`: Generated shell completions and man pages (`scripts/gen_cli_docs.sh`).
+13. `13-release.md`: Versioning, crate publishing, and GitHub releases.
+14. `WORKLOG.md`: Running CLI worklog.
+15. `roadmap.md`: Implementation roadmap.
+16. `schemas/v1/`: JSON Schema files for the envelope and each command.
+17. `generated/`: Generated shell completions and man pages (`scripts/gen_cli_docs.sh`).

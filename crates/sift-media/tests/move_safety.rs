@@ -4,10 +4,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sift_core::catalog::Catalog;
-use sift_core::dedup::{FileRef, Group, Plan};
-use sift_core::review;
-use sift_core::signature::Signature;
+use sift_media_core::catalog::Catalog;
+use sift_media_core::dedup::{FileRef, Group, Plan};
+use sift_media_core::review;
+use sift_media_core::signature::Signature;
 use walkdir::WalkDir;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -490,7 +490,7 @@ fn disk_full_during_move_keeps_source_and_leaves_no_partial_file() {
 #[test]
 fn lock_blocks_second_process_before_catalog_open() {
     let s = Sandbox::new("lock");
-    let _lock = sift_core::lock::DataDirLock::acquire(&s.data).unwrap();
+    let _lock = sift_media_core::lock::DataDirLock::acquire(&s.data).unwrap();
     let out = s.run(&["scan", &s.root_arg()]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -953,7 +953,7 @@ fn write_review_plan(
                 .iter()
                 .map(|p| catalog_ref(&cat, p))
                 .collect::<Vec<_>>(),
-            review_only: !sift_core::dedup::can_auto_act(kind),
+            review_only: !sift_media_core::dedup::can_auto_act(kind),
         })
         .collect();
     let ids = groups.iter().map(review::group_id).collect();

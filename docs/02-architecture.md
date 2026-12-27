@@ -2,8 +2,8 @@
 
 sift is a local Rust CLI for fast, reversible date-bucket sorting. Deduplication and optional local vision grouping support manual sorting. The workspace has two crates:
 
-- `crates/sift-core`: catalog, scanning, dedup, dates, moves, journal, trash, undo, semantic modules, and `service::Engine`.
-- `crates/sift-cli`: clap CLI, human output, JSON envelope, progress, manifests.
+- `crates/sift-media-core`: catalog, scanning, dedup, dates, moves, journal, trash, undo, semantic modules, and `service::Engine`.
+- `crates/sift-media`: clap CLI, human output, JSON envelope, progress, manifests.
 
 ## Pipeline
 
