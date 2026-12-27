@@ -58,7 +58,7 @@ Type "clear"
 Enter
 Type "sift_photos dates --granularity week --apply"
 Enter
-Wait+Screen@4m /moved/
+Wait+Screen@12m /moved/
 Sleep 2s
 
 Type "tree -d --noreport -L 2 $PHOTOS_OUT/Dates | head -16"
