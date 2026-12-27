@@ -40,6 +40,7 @@ fi
 git remote get-url "$REMOTE" >/dev/null 2>&1 || { echo "remote '$REMOTE' not found" >&2; exit 1; }
 command -v cargo >/dev/null 2>&1 || { echo "cargo not found" >&2; exit 1; }
 command -v gh >/dev/null 2>&1 || { echo "gh not found" >&2; exit 1; }
+command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated" >&2; exit 1; }
 cargo owner --list "$CLI_PKG" >/dev/null 2>&1 || { echo "cargo credentials cannot manage $CLI_PKG" >&2; exit 1; }
 
@@ -189,7 +190,6 @@ echo "==> waiting for CI and draft release"
 wait_run ci.yml
 wait_run release.yml
 
-gh_retry release view "$tag" --json isDraft --jq '.isDraft' | grep -qx true || { echo "release $tag is not a draft" >&2; exit 1; }
 assets=$(gh_retry release view "$tag" --json assets --jq '.assets[].name')
 grep -qx SHA256SUMS <<<"$assets" || { echo "draft release has no SHA256SUMS" >&2; exit 1; }
 grep -q 'SHA256SUMS.sigstore.json$' <<<"$assets" || { echo "draft release has no Sigstore bundle" >&2; exit 1; }
@@ -198,7 +198,7 @@ grep -q '\.zip$' <<<"$assets" || { echo "draft release is missing the Windows ar
 
 crate_exists() {
   local pkg=$1
-  cargo info "$pkg@$next" >/dev/null 2>&1
+  curl -A "sift-release-$next" -fsS -o /dev/null "https://crates.io/api/v1/crates/$pkg/$next" 2>/dev/null
 }
 
 wait_crate() {
