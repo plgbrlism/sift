@@ -3,6 +3,7 @@
 # release, publish crates, then publish the GitHub release with changelog notes.
 #
 # usage: scripts/release.sh [patch|minor|major|X.Y.Z] [--dry-run]
+#        scripts/release.sh X.Y.Z --resume
 set -euo pipefail
 
 BRANCH=main
@@ -13,15 +14,21 @@ CLI_PKG=sift-media
 bump=patch
 explicit=
 dry_run=0
+resume=0
 
 for arg in "$@"; do
   case "$arg" in
     patch|minor|major) bump=$arg ;;
     --dry-run) dry_run=1 ;;
+    --resume) resume=1 ;;
     [0-9]*.[0-9]*.[0-9]*) explicit=$arg ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+if [[ $resume -eq 1 && -z $explicit ]]; then
+  echo "--resume needs an explicit version" >&2
+  exit 2
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -69,13 +76,17 @@ else
 fi
 
 tag="v$next"
-if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-  echo "tag $tag already exists" >&2
-  exit 1
-fi
-if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/$tag" >/dev/null 2>&1; then
-  echo "remote tag $tag already exists" >&2
-  exit 1
+if [[ $resume -eq 1 ]]; then
+  git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "tag $tag does not exist" >&2; exit 1; }
+else
+  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    echo "tag $tag already exists" >&2
+    exit 1
+  fi
+  if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/$tag" >/dev/null 2>&1; then
+    echo "remote tag $tag already exists" >&2
+    exit 1
+  fi
 fi
 grep -q "^## \[$next\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $next" >&2; exit 1; }
 
@@ -87,6 +98,7 @@ fi
 
 prev_head=$(git rev-parse HEAD)
 
+if [[ $resume -eq 0 ]]; then
 bump_files() {
   if [[ $next != "$current" ]]; then
     local tmp
@@ -131,20 +143,27 @@ fi
 git tag -a "$tag" -m "release $tag"
 git push "$REMOTE" "$BRANCH"
 git push "$REMOTE" "refs/tags/$tag"
+fi
 
-sha=$(git rev-parse HEAD)
+sha=$(git rev-parse "$tag^{commit}")
 wait_run() {
   local workflow=$1 id status conclusion
   for _ in $(seq 1 240); do
-    id=$(gh run list --workflow "$workflow" --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    if ! id=$(gh run list --workflow "$workflow" --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null); then
+      sleep 10
+      continue
+    fi
     if [[ -n $id ]]; then
-      IFS=$'\t' read -r status conclusion < <(gh run view "$id" --json status,conclusion --jq '[.status, .conclusion] | @tsv')
+      if ! IFS=$'\t' read -r status conclusion < <(gh run view "$id" --json status,conclusion --jq '[.status, .conclusion] | @tsv' 2>/dev/null); then
+        sleep 10
+        continue
+      fi
       if [[ $status == completed ]]; then
         if [[ $conclusion == success ]]; then
           echo "    $workflow passed"
           return 0
         fi
-        echo "$workflow failed: https://github.com/$(gh repo view --json nameWithOwner --jq .nameWithOwner)/actions/runs/$id" >&2
+        echo "$workflow failed (run $id)" >&2
         return 1
       fi
     fi
@@ -154,12 +173,24 @@ wait_run() {
   return 1
 }
 
+gh_retry() {
+  local out
+  for _ in $(seq 1 12); do
+    if out=$(gh "$@" 2>/dev/null); then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
 echo "==> waiting for CI and draft release"
 wait_run ci.yml
 wait_run release.yml
 
-gh release view "$tag" --json isDraft,assets --jq '.isDraft' | grep -qx true || { echo "release $tag is not a draft" >&2; exit 1; }
-assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+gh_retry release view "$tag" --json isDraft --jq '.isDraft' | grep -qx true || { echo "release $tag is not a draft" >&2; exit 1; }
+assets=$(gh_retry release view "$tag" --json assets --jq '.assets[].name')
 grep -qx SHA256SUMS <<<"$assets" || { echo "draft release has no SHA256SUMS" >&2; exit 1; }
 grep -q 'SHA256SUMS.sigstore.json$' <<<"$assets" || { echo "draft release has no Sigstore bundle" >&2; exit 1; }
 [[ $(grep -c '\.tar\.gz$' <<<"$assets") -ge 3 ]] || { echo "draft release is missing Unix archives" >&2; exit 1; }
@@ -213,7 +244,7 @@ awk -v ver="$next" '
 
 echo "==> publishing GitHub release"
 gh release edit "$tag" --draft=false --title "$tag" --notes-file "$notes"
-gh release view "$tag" --json isDraft,url --jq 'if .isDraft then error("release is still a draft") else .url end'
+gh_retry release view "$tag" --json url --jq '.url'
 
 echo "==> released $tag"
 echo "    https://crates.io/crates/$CLI_PKG/$next"
