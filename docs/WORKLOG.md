@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-27 - Numeric week buckets and week default
+
+- Date folders now use `Dates/YYYY-MM` for months and `Dates/YYYY-MM/week-N` for month-local weeks, with `week-1` through `week-5`.
+- Default date granularity is week for `sift dates` and `sift run`. Flat file layout remains the default.
+- Existing dated folders and journals remain valid for undo. New applies use the new layout.
+
 ## 2026-12-26 — Month-local week numbering
 
 - Week granularity now resets per month: `week-01` days 1-7 through `week-04` days 22-28, with `week-05` for days 29-31. Paths remain `Dates/YYYY-MM-month/week-WW/<file>`.

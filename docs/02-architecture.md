@@ -1,6 +1,6 @@
 # Architecture
 
-sift is a local Rust CLI with two workspace crates:
+sift is a local Rust CLI for fast, reversible date-bucket sorting. Deduplication and optional local vision grouping support manual sorting. The workspace has two crates:
 
 - `crates/sift-core`: catalog, scanning, dedup, dates, moves, journal, trash, undo, semantic modules, and `service::Engine`.
 - `crates/sift-cli`: clap CLI, human output, JSON envelope, progress, manifests.
@@ -9,9 +9,11 @@ sift is a local Rust CLI with two workspace crates:
 
 ```text
 scan -> catalog (SQLite + content hashes + capture dates)
-  ├─ dedup plan -> dedup.plan.json -> review decisions -> clean --apply (OS trash) / dedup apply (staged moves)
   ├─ dates -> dates.json -> apply moves into Dates/<label>/ (flat default; preserve keeps <folder>/<rel>)
+  ├─ dedup plan -> dedup.plan.json -> review decisions -> clean --apply (OS trash) / dedup apply (staged moves)
   └─ semantic opt-in -> embeddings -> clusters/taxonomy -> Tags/<tag>/<folder>/<rel>
+
+The date sorter is the primary workflow. Deduplication supports cleanup before or after sorting. Semantic grouping is optional and outside the default build.
 ```
 
 ## Storage
@@ -35,8 +37,9 @@ scan -> catalog (SQLite + content hashes + capture dates)
 
 ```text
 <out>/
-  Dates/YYYY-MM-month/<file>
-  Dates/YYYY-MM-month/week-WW/<file>
+  Dates/YYYY/<file>
+  Dates/YYYY-MM/<file>
+  Dates/YYYY-MM/week-N/<file>
   Dates/Undated/<file>
   # --layout preserve: <date-label>/<folder-name>/<relative-path>
   Duplicates/Staged/<plan-hash>/<folder-name>/<relative-path>

@@ -1,8 +1,10 @@
 # Sift CLI-First Roadmap
 
-Status: 2026-12-26. This is the product roadmap for a local-first, accurate,
-fast, cross-platform command-line tool. Workspace members are `sift-core` and
-`sift-cli`; the default CLI build is offline and model-free.
+Status: 2026-12-26. This is the implementation roadmap for a local-first CLI.
+The primary workflow is fast date-bucket sorting for manual review. Deduplication
+and optional local vision grouping support that workflow. Current product scope
+lives in `01-scope.md` and `12-ai-agent-onboarding.md`. Workspace members are
+`sift-core` and `sift-cli`; the default CLI build is offline and model-free.
 
 ## 1. Executive Assessment
 

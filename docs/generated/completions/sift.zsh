@@ -524,9 +524,9 @@ _sift_commands() {
 'dedup:deduplication commands' \
 'review:review duplicate decisions without a browser page' \
 'doctor:write a support diagnostics bundle and print environment/root/model checks' \
-'dates:move media into dated folders; dry-run unless --apply; default month' \
+'dates:move media into dated folders; dry-run unless --apply; default week' \
 'audit:export audit report (CSV or HTML) from journal and manifests' \
-'run:one-command workflow\: scan, dedup plan, month date sort (dry-run unless --apply)' \
+'run:one-command workflow\: scan, dedup plan, week date sort (dry-run unless --apply)' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
 'undo:undo journaled moves/removals; all history by default, or one op_id' \
@@ -610,9 +610,9 @@ _sift__subcmd__help_commands() {
 'dedup:deduplication commands' \
 'review:review duplicate decisions without a browser page' \
 'doctor:write a support diagnostics bundle and print environment/root/model checks' \
-'dates:move media into dated folders; dry-run unless --apply; default month' \
+'dates:move media into dated folders; dry-run unless --apply; default week' \
 'audit:export audit report (CSV or HTML) from journal and manifests' \
-'run:one-command workflow\: scan, dedup plan, month date sort (dry-run unless --apply)' \
+'run:one-command workflow\: scan, dedup plan, week date sort (dry-run unless --apply)' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
 'undo:undo journaled moves/removals; all history by default, or one op_id' \

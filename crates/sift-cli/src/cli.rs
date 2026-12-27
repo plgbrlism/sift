@@ -112,10 +112,10 @@ pub enum Command {
         #[arg(long)]
         model: Option<String>,
     },
-    /// move media into dated folders; dry-run unless --apply; default month
+    /// move media into dated folders; dry-run unless --apply; default week
     Dates {
         /// group granularity
-        #[arg(long, value_enum, default_value = "month")]
+        #[arg(long, value_enum, default_value = "week")]
         granularity: CliGranularity,
         /// destination layout under the date folder
         #[arg(long, value_enum, default_value = "flat")]
@@ -133,7 +133,7 @@ pub enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// one-command workflow: scan, dedup plan, month date sort (dry-run unless --apply)
+    /// one-command workflow: scan, dedup plan, week date sort (dry-run unless --apply)
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,

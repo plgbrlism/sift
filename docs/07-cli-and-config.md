@@ -1,5 +1,7 @@
 # CLI, JSON Output, and Configuration
 
+Date-bucket sorting is the primary workflow. Duplicate cleanup and optional local vision grouping support it. This file defines the command, output, and automation contract.
+
 ## Global flags
 
 ```text
@@ -26,7 +28,7 @@ No interactive prompts. Dry-run is default for plan commands. Ctrl+C cancels lon
 ```text
 sift scan <roots...>
 sift run <roots...> [--layout flat|preserve] [--apply]
-sift dates [--granularity month|year|week] [--layout flat|preserve] [--apply]
+sift dates [--granularity week|month|year] [--layout flat|preserve] [--apply]
 sift dedup plan [--kinds exact,creation,resized,similar,video,all]
 sift dedup apply [--plan FILE] [--apply]
 sift review list [--plan FILE]
@@ -89,8 +91,8 @@ Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs t
 
 ```text
 <Sift>/
-  Dates/YYYY-MM-month/<file>
-  Dates/YYYY-MM-month/week-WW/<file>
+  Dates/YYYY-MM/<file>
+  Dates/YYYY-MM/week-N/<file>
   Dates/YYYY/<file>
   Dates/Undated/<file>
   Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
@@ -99,7 +101,7 @@ Use `./scripts/gen_cli_docs.sh --check` to verify files match the CLI; CI runs t
   Groups/<group-id>/<source-folder>/<relative-path>
 ```
 
-`dates` and `run` default to `--layout flat`: basename directly under the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Week folders nest as `YYYY-MM-month/week-WW` with week numbers reset each month: days 1-7 are `week-01`, 8-14 `week-02`, 15-21 `week-03`, 22-28 `week-04`, and 29-31 `week-05`. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix before the extension; identical existing content is skipped, and existing different content is never overwritten. Legacy date folders remain readable for undo; rerun `undo` then `dates --apply` to adopt the new layout.
+`dates` and `run` default to week granularity and `--layout flat`: basename directly under the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Week folders nest as `YYYY-MM/week-N` with week numbers reset each month: days 1-7 are `week-1`, 8-14 `week-2`, 15-21 `week-3`, 22-28 `week-4`, and 29-31 `week-5`. Flat basename collisions use a deterministic `-<8-char-source-hash>` suffix before the extension; identical existing content is skipped, and existing different content is never overwritten. Legacy date folders remain readable for undo; rerun `undo` then `dates --apply` to adopt the new layout.
 
 Legacy `_staging`, `_quarantine`, `sorted`, `_review` paths stay readable for undo/reconcile.
 
@@ -178,13 +180,17 @@ Support bundles are reviewable before sharing and exclude media bytes/files, cre
 
 ## Agent workflow
 
+Read `12-ai-agent-onboarding.md` for the full operating contract.
+
 1. `sift --json doctor` (or `status`) to inspect tool/model/root/lock/disk state.
 2. `sift --json scan <roots...>` to index media; inspect `ok`, `partial`, `errors[]`, and counts.
-3. `sift --json dedup plan --kinds exact` (or explicit smart kinds) to write a digest-bound plan; inspect groups/policy/digest.
-4. Inspect groups with `sift review list --json`; `sift review remove <GROUP_ID...> --plan FILE` sets copies to `remove` and `sift review keep` sets them to `keep`. Unreviewed exact copies are removable; unreviewed non-exact copies stay. Replanning invalidates the review decisions.
-5. Only after caller authorization, run `sift dedup apply --plan FILE --apply --json` or `sift clean --apply --json`. Stale/edited plans or decisions exit `4`; report item errors exit `3` with `ok: false`, `partial: true`.
-6. Verify with `sift status --json` / `sift audit --format csv --json`; run `sift undo --json` if needed.
-7. In scripts always pass `--progress never` (or parse only stdout) and `--no-input`; `--no-input` never authorizes mutation and `--apply`/apply subcommands remain explicit.
+3. `sift --json dates` to preview week buckets without moving files; inspect buckets and errors.
+4. Only after operator authorization, run `sift --json dates --apply`.
+5. Verify with `sift --json status`; preview `sift --json undo --dry-run` before any undo. Use `undo --op ID` for a targeted rollback.
+6. For cleanup, run `sift --json dedup plan --kinds exact` (or explicit kinds) to write a digest-bound plan; inspect groups/policy/digest.
+7. Inspect groups with `sift --json review list`; `sift review remove <GROUP_ID...> --plan FILE` sets copies to `remove` and `sift review keep` sets them to `keep`. Unreviewed exact copies are removable; unreviewed non-exact copies stay. Replanning invalidates the review decisions.
+8. Only after caller authorization, run `sift dedup apply --plan FILE --apply --json` or `sift clean --apply --json`. Stale/edited plans or decisions exit `4`; report item errors exit `3` with `ok: false`, `partial: true`.
+9. In scripts always pass `--progress never` (or parse only stdout) and `--no-input`; `--no-input` never authorizes mutation and `--apply`/apply subcommands remain explicit.
 
 ## Manifests
 

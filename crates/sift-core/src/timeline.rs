@@ -106,12 +106,9 @@ fn group_label(key: &str, granularity: Granularity, representative: Option<&str>
     };
     match granularity {
         Granularity::Year => date[..4].to_string(),
-        Granularity::Month => dates::month_label_for_date(date).unwrap_or_else(|| key.to_string()),
+        Granularity::Month => date[..7].to_string(),
         Granularity::Week => dates::week_of_month_parts(date)
-            .and_then(|(year, month, week)| {
-                dates::month_label(year, month)
-                    .map(|month_label| format!("{month_label}/week-{week:02}"))
-            })
+            .map(|(year, month, week)| format!("{year:04}-{month:02}/week-{week}"))
             .unwrap_or_else(|| key.to_string()),
     }
 }
@@ -466,22 +463,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn group_labels_use_readable_month_and_nested_week() {
+    fn group_labels_use_numeric_month_and_nested_week() {
         assert_eq!(
             group_label("2026-01", Granularity::Month, Some("2026-01-15")),
-            "2026-01-january"
+            "2026-01"
         );
         assert_eq!(
             group_label("2025-12-W05", Granularity::Week, Some("2025-12-29")),
-            "2025-12-december/week-05"
+            "2025-12/week-5"
         );
         assert_eq!(
             group_label("2026-01-W01", Granularity::Week, Some("2026-01-04")),
-            "2026-01-january/week-01"
+            "2026-01/week-1"
         );
         assert_eq!(
             group_label("2026-01-W05", Granularity::Week, Some("2026-01-29")),
-            "2026-01-january/week-05"
+            "2026-01/week-5"
         );
         assert_eq!(
             group_label("2026", Granularity::Year, Some("2026-02-01")),
@@ -492,7 +489,7 @@ mod tests {
 
     #[test]
     fn flat_collision_names_are_deterministic() {
-        let base = Path::new("/out/Dates/2026-01-january/IMG_1.jpg");
+        let base = Path::new("/out/Dates/2026-01/IMG_1.jpg");
         let rel = Path::new("a/IMG_1.jpg");
         let first = suffixed_name(base, "root-a", rel, 1);
         let second = suffixed_name(base, "root-a", rel, 2);

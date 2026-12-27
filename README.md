@@ -1,178 +1,180 @@
 # sift
 
-sift is a local, offline CLI tool for photos and videos. It finds duplicate copies, sorts media by capture date, and optionally tags media with a local vision model. It never uploads files.
+I built sift to sort my own archive of thousands of photos and videos. Date buckets made manual sorting practical. I could work in small batches and keep context. Duplicate cleanup and an optional local vision model help when I need them.
 
-Dry-run is default. Mutating commands require explicit `--apply` or a subcommand action. Every file change is journaled and reversible.
+sift runs locally. It never uploads media. Dry-run is the default. Every file change is journaled and reversible.
 
-## Requirements
+![sift showcase](asset/showcase.gif)
 
-- Rust 1.89 or newer (MSRV; tested in CI).
-- `ffmpeg` and `ffprobe` for video support.
-- Optional `libheif` for HEIC, HEIF, and AVIF.
-- Supported default CLI targets: Linux x86_64, Linux arm64, macOS (Apple Silicon arm64; default CLI also builds on Intel x86_64), Windows x86_64.
-- Prebuilt release archives: Linux x86_64, Linux arm64, macOS arm64, Windows x86_64.
-- CI tests Linux x86_64/arm64, macOS x86_64/arm64, and Windows x86_64; the optional `semantic` feature is CI-tested on Linux and Windows only.
+## What sift does
 
-## Build
+sift indexes local photos and videos. It groups them by capture date. You can sort by year, month, or week of month. Week buckets split a large archive into small review batches. You decide which files to keep. sift moves files only when you pass `--apply`.
+
+Date sorting is the main workflow. Deduplication is a supporting cleanup step. Semantic grouping with a local vision model is optional and experimental.
+
+| Task | Behavior |
+|---|---|
+| Sort by date | Group by capture date. Preview by default. Apply moves files into the output tree. |
+| Clean duplicates | Plan duplicate groups. Review copies. Move approved copies to the OS trash. |
+| Group with vision | Build the optional semantic feature. Use a local vision model to group or classify media. |
+
+## Install
+
+Prebuilt archives support Linux x86_64, Linux arm64, macOS arm64, and Windows x86_64. macOS x86_64 builds from source.
+
+### Prebuilt archive
+
+1. Download the archive for your platform from [Releases](https://github.com/plgbrlism/sift/releases).
+2. Extract the archive.
+3. Add the extracted `sift` binary to `PATH`. Use `sift.exe` on Windows.
+4. Run `sift doctor`.
+
+Releases include `SHA256SUMS` and a Sigstore signature.
+
+### Build from source
+
+Install Rust 1.89 or newer. Install `ffmpeg` and `ffprobe` for video files. Install `libheif` for HEIC, HEIF, and AVIF files if your system does not provide it.
+
+Linux and macOS:
 
 ```sh
-cargo build --release
-./target/release/sift --help
+git clone https://github.com/plgbrlism/sift.git
+cd sift
+./install.sh
 ```
 
-Semantic tagging is opt-in:
+Windows PowerShell:
 
-```sh
-cargo build --release --features semantic
+```powershell
+git clone https://github.com/plgbrlism/sift.git
+cd sift
+.\install.ps1
 ```
 
-Install with `./install.sh [--prefix DIR] [--features FEATURES]`; pass `--features semantic` to install the semantic build.
+`install.sh` installs under `/usr/local` by default. Pass `--prefix DIR` to change the prefix. `install.ps1` installs under `%LOCALAPPDATA%\Programs\sift` by default. Add the printed directory to `PATH`.
 
-## Completions and man pages
+To install the optional vision model support on Linux or macOS, run `./install.sh --features semantic`. On Windows, run `cargo build --release --features semantic`.
 
-Generated from the clap CLI definition:
-
-```text
-docs/generated/completions/sift.bash
-docs/generated/completions/sift.zsh
-docs/generated/completions/sift.fish
-docs/generated/completions/sift.ps1
-docs/generated/man/sift*.1
-```
-
-Regenerate with `./scripts/gen_cli_docs.sh`; check drift with `./scripts/gen_cli_docs.sh --check`. Release archives include `completions/` and `man/`, and `install.sh` installs them under `share/`.
+Run `sift doctor` after installation. It checks tools, paths, models, and catalog state.
 
 ## Quick start
 
+Date sorting:
+
 ```sh
-# index media
 sift scan ~/Pictures/archive
+sift dates --granularity week
+sift dates --granularity week --apply
+sift undo --dry-run
+sift undo
+```
 
-# fast exact duplicates (default: hash only)
+`sift scan` indexes files and reads date metadata. `sift dates` previews buckets without moving files. Week is the default granularity. Use `--granularity month` or `--granularity year` for larger buckets. Add `--apply` to move files into date folders. Use `--layout preserve` to keep source folders below each bucket.
+
+The default output root is the platform Pictures folder plus `Sift`. Use `--out DIR` to set a different output root.
+
+Duplicate cleanup:
+
+```sh
 sift dedup plan
-
-# smart duplicate pass
-sift dedup plan --kinds all
-
-# review non-exact groups and choose decisions
 sift review list
-sift review remove g-0123456789ab
-sift review keep g-abcdef123456
-
-# dry-run then move approved duplicates to OS trash
 sift clean
 sift clean --apply
-
-# date sort preview then move (flat layout default)
-sift dates --granularity month
-sift dates --granularity month --apply
-sift dates --granularity week --apply
-sift dates --layout preserve --apply
-
-# undo journaled actions
-sift undo
-sift undo --dry-run
-sift undo --op <OP_ID>
 ```
 
-Use `--out` for media output, `--data-dir` for catalog/journal/reports, and `--cache-dir` for frames/indexes/models.
+`sift dedup plan` defaults to exact duplicates. Use `--kinds all` for extra match kinds. `sift clean` previews moves. Add `--apply` to move approved duplicate copies to the OS trash. Keepers and files with `keep` decisions stay in place.
 
-Default output root: platform Pictures folder `Sift`.
+Optional local vision model:
 
-`/path/to/Sift/Dates/2024-01-january/<file>` is the default flat date layout. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder.
-
-## Duplicate modes
-
-`sift dedup plan` defaults to `exact`: content hash only, fast and deterministic.
-
-Smart modes are explicit:
-
-```text
-sift dedup plan --kinds exact,creation,resized,similar,video
-sift dedup plan --kinds all
+```sh
+./install.sh --features semantic
+sift models fetch
+sift embed
+sift cluster
 ```
 
-- `exact`: same content hash.
-- `creation`: named edits/copies such as `photo-edited.jpg`; review-only.
-- `resized`: rescaled copied image; review-only.
-- `similar`: near-duplicate frame; review-only.
-- `video`: keyframe-confirmed video copies; review-only.
+The default build has no vision model support. `sift models fetch` is the only command that downloads files. Date sorting and deduplication do not use the model.
 
-Keeper rule: resized/similar prefer higher resolution, then larger file, older modified time, smaller path; exact/video prefer larger file, older modified time, smaller path.
+## AI agent onboarding
 
-Review decisions use one three-state policy (`keep`, `remove`, `undecided`) shared by `clean`, `dedup apply`, `dates`, and `organize`:
+Read `docs/12-ai-agent-onboarding.md` for the full contract. Use the rules below to run, inspect, and automate sift.
 
-- `exact` copy + `undecided` → removable, even if the same path also appears in a non-exact group.
-- Non-exact copy (`creation`, `resized`, `similar`, `video`) + `undecided` → keep.
-- A file that is a keeper in any group is protected; explicit `keep` also protects.
-- The latest `review keep`/`review remove` applies to every occurrence of the selected group's copy paths across all groups. If a decisions file itself contains conflicting states for one path, keep wins.
+### Scope
 
-`review list` shows groups, current states, keeper/copy resolution, and per-copy match distance (dHash bits + luma MAD; exact is 0; unknown when signatures are absent); stale/old/corrupt decisions warn and show undecided without changing the file. `review keep`/`review remove` back up stale/old/corrupt decisions to `review.decisions.json.bak.<timestamp>`, warn, and start fresh from the current plan. Mutating commands still refuse stale decisions and tell you how to recover. Keepers are never removed.
+- sift indexes and sorts local photos and videos by date metadata.
+- sift can plan, review, and clean duplicate files.
+- sift can group or classify media with an optional local vision model.
+- sift does not upload media, identify people, or sort files without explicit authorization.
+- Date buckets are the primary workflow. Duplicate cleanup and vision grouping support manual sorting.
 
-## Commands
+### Core commands
 
-```text
-sift scan <roots...>
-sift run <roots...> [--layout flat|preserve] [--apply]
-sift dates [--granularity month|year|week] [--layout flat|preserve] [--apply]
-sift dedup plan [--kinds ...]
-sift dedup apply [--plan FILE] [--apply]
-sift review list [--plan FILE]
-sift review keep <GROUP_ID...> [--plan FILE]
-sift review remove <GROUP_ID...> [--plan FILE]
-sift clean [--plan FILE] [--apply]
-sift undo
-sift undo --dry-run
-sift undo --op <OP_ID>
-sift audit [--format csv|html] [--file FILE]
-sift doctor [--model ID]
-sift eval --set <DIR>
-sift status
-```
+Use global flags before the command. `--out DIR`, `--data-dir DIR`, and `--cache-dir DIR` set paths. `--json` prints one JSON envelope on stdout. Logs and progress go to stderr. `--progress never` disables progress. `--no-input` disables prompts. It never authorizes a mutation.
 
-Semantic commands (`--features semantic`):
+| Command | Input | Output and behavior |
+|---|---|---|
+| `sift scan <roots...>` | Source directories | Indexes metadata, hashes, and dates. Does not move media. |
+| `sift dates [--granularity year\|month\|week] [--layout flat\|preserve] [--apply]` | Current catalog | Previews date buckets by default. Week is the default. `--apply` moves files into `<out>/Dates/`. |
+| `sift dedup plan [--kinds exact,creation,resized,similar,video,all]` | Current catalog | Writes a duplicate plan. Default is exact only. |
+| `sift review list [--plan FILE]` | Duplicate plan and decisions | Shows groups, keepers, copies, and current decisions. |
+| `sift review keep\|remove <GROUP_ID...> [--plan FILE]` | Group IDs | Changes decisions for copies in every matching group. |
+| `sift clean [--plan FILE] [--apply]` | Plan and review decisions | Previews cleanup by default. `--apply` moves approved copies to the OS trash. |
+| `sift undo [--op ID] [--dry-run]` | Journal history | Previews with `--dry-run`. Restores all history by default. `--op` limits the undo to one operation. |
+| `sift status` | Catalog | Shows catalog counts. Does not change files. |
+| `sift audit [--format csv\|html] [--file FILE]` | Journal and manifests | Writes an audit report. |
+| `sift doctor` | Local setup | Checks tools, paths, models, and catalog state. |
+
+Add `--json` to any command for automation. Exit codes are `0` for success, `1` for a fatal error, `2` for invalid input, `3` for partial item errors, `4` for a conflict or stale plan, and `130` for cancellation.
+
+### Directory layout
 
 ```text
-sift models fetch [--model ID]
-sift embed [--model ID] [--limit N] [--batch-size N]
-sift cluster [--model ID] [--threshold 0.80] [--k 10]
-sift taxonomy init [--file FILE] [--force]
-sift classify --taxonomy <FILE> [--model ID]
-sift organize --taxonomy <FILE> [--model ID] [--apply]
-```
-
-`sift organize --apply` copies accepted tags into `Tags/<tag>/<folder-name>/<relative-path>` and unmatched into `Tags/Unknown/`.
-
-All commands support `--json` for automation: one versioned JSON envelope on stdout, schemas in `docs/schemas/v1/`, progress and logs on stderr. Human output is colorized on a TTY; use `--color auto|always|never`, `NO_COLOR=1`, or `TERM=dumb`. JSON output is never colored. Exit codes: `0` success, `1` fatal error, `2` usage, `3` partial item errors, `4` conflict/stale plan, `130` cancelled. `--no-input` never prompts and never authorizes mutation. `Ctrl+C` cancels cleanly and rerunning resumes from the catalog. See `docs/07-cli-and-config.md`.
-
-## Output layout
-
-New outputs use readable folder names and flat date folders by default:
-
-```text
-<Sift output root>/
-  Dates/2024-01-january/<file>
-  Dates/2024-01-january/week-01/<file>
+<out>/
+  Dates/YYYY/<file>              # --granularity year
+  Dates/YYYY-MM/<file>           # --granularity month
+  Dates/YYYY-MM/week-N/<file>    # default week
   Dates/Undated/<file>
-  # --layout preserve instead uses <date-label>/<source-folder>/<relative-path>
   Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
-  Tags/<tag>/<source-folder>/<relative-path>
+  Tags/<category>/<source-folder>/<relative-path>
   Tags/Unknown/<source-folder>/<relative-path>
   Groups/<group-id>/<source-folder>/<relative-path>
 ```
 
-Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoable.
+Week granularity uses month-local weeks. Week numbers reset each month. Days 1 to 7 are `week-1`, days 8 to 14 are `week-2`, days 15 to 21 are `week-3`, days 22 to 28 are `week-4`, and days 29 to 31 are `week-5`. The month folder comes from the capture date. Files without a trusted date go to `Dates/Undated/`.
 
-## Safety
+`--layout flat` is the default. It places each file directly in the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Flat name collisions get a deterministic `-<8-char-source-hash>` suffix. Identical existing files are skipped. Different existing files are never overwritten.
 
-- sift never overwrites a file.
-- sift checks content before a move or restore.
-- Every mutation writes a journal intent first.
-- Dedup plans carry schema/policy/algorithm versions, roots, thresholds, file hashes, and a BLAKE3 digest. `dedup apply` and `clean` are dry-run unless `--apply`; they refuse edited or stale plans; rerun `sift dedup plan`.
-- Review decisions are schema v4 with per-copy `keep`/`remove`/`undecided` states bound to the plan digest; replanning requires new review decisions.
-- `clean --apply` moves verified duplicates to OS trash only.
-- Undo restores only unchanged journaled files. Plain `undo` reverts all journaled history; `undo --dry-run` previews planned restores/removals without changes; `undo --op <ID>` limits undo to one operation. Find operation ids in the `op_id` column of `sift audit --format csv` or `manifests/journal.jsonl`.
-- Rescan prunes deleted files from the catalog only inside fully scanned roots; offline roots, unreadable folders, and cancelled scans never prune. Journal history is kept.
-- `sift doctor` writes a bounded redacted support bundle under `<data-dir>/doctor/` (no media, credentials, env values, or private taxonomy examples); review before sharing.
+Media goes to `--out`. Catalog, manifests, journal, and review decisions go to `--data-dir`. Frames, indexes, and models go to `--cache-dir`.
 
-See `docs/roadmap.md` for current CLI direction.
+### Safety rules
+
+- Preview every plan before you apply it. `dates`, `dedup apply`, and `clean` are dry-run by default.
+- Get explicit operator approval before a mutating command. Mutating commands include `--apply`, `review keep`, `review remove`, and `undo` without `--dry-run`.
+- Never work around a stale plan, stale decision file, or changed source file. Regenerate the plan or decisions.
+- Treat `exact` duplicates as removable only when they have no `keep` decision. Keep non-exact copies unless the operator marks them `remove`.
+- Never remove a keeper. A keeper in any group stays protected.
+- Run `sift undo --dry-run` first. Use `sift undo --op ID` to limit the rollback.
+- `sift clean --apply` moves files to the OS trash. It does not permanently erase them. Emptying the trash is outside sift.
+- Do not add `--no-input` as authorization. It never permits mutation.
+- Use `--json` and `--progress never` in scripts. Read stdout as the JSON envelope and stderr as diagnostics.
+
+### Automation workflow
+
+1. Run `sift --json doctor` and inspect `ok`, paths, and warnings.
+2. Run `sift --json scan <roots...>` and inspect counts and errors.
+3. Preview date buckets with `sift --json dates --granularity week`. Inspect every bucket and error.
+4. Ask the operator for approval before `sift --json dates --granularity week --apply`.
+5. Verify the result with `sift --json status`. If needed, preview undo with `sift --json undo --dry-run`.
+6. For cleanup, plan first, review second, and apply only after approval. Inspect exit code `4` as a stale plan or decision conflict.
+
+Do not guess a flag or path. Run `sift <command> --help` or read `docs/07-cli-and-config.md` first.
+
+## Documentation
+
+- `docs/01-scope.md`: Product scope and primary workflow.
+- `docs/07-cli-and-config.md`: CLI, JSON output, and configuration contract.
+- `docs/12-ai-agent-onboarding.md`: Complete agent operating guide.
+- `docs/02-architecture.md`: Pipeline, storage, and output layout.
+- `docs/roadmap.md`: Implementation roadmap.
+
+Shell completions and man pages are generated under `docs/generated/`. Run `./scripts/gen_cli_docs.sh` to regenerate them. Run `./scripts/gen_cli_docs.sh --check` to check for drift.

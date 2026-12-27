@@ -5,8 +5,9 @@
 > files and produced broad buckets: people 5,193 (51%), memes 3,209 (32%),
 > screenshots 1,989 (20%), unknown 293, documents 240, food 161, scenery 110.
 > Visual clusters mostly collected same-meme/screenshot templates and burst shots;
-> 950/1,298 clusters were already in one source folder. Default product path is
-> dedup plus the dated-folder sorter (`05` kept as reference for reuse).
+> 950/1,298 clusters were already in one source folder. The primary product workflow
+> is date-bucket sorting. Deduplication supports cleanup. Local vision grouping is
+> an optional aid for manual sorting (`05` kept as reference for reuse).
 
 ## Objective
 Group and categorize deduplicated photos and videos using local CPU vision embeddings with zero cloud calls.

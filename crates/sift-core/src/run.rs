@@ -46,7 +46,7 @@ pub struct RunOptions {
     pub layout: Layout,
 }
 
-/// One-command workflow: scan -> dedup plan -> month date sort (dry-run unless apply).
+/// One-command workflow: scan -> dedup plan -> week date sort (dry-run unless apply).
 pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<RunReport> {
     let start = Instant::now();
     progress.check_cancel()?;
@@ -82,7 +82,7 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         cat,
         &opts.out,
         &opts.data_dir,
-        Granularity::Month,
+        Granularity::Week,
         opts.layout,
         opts.apply,
         progress,
@@ -198,11 +198,11 @@ mod tests {
         assert!(
             placed[0]
                 .path()
-                .starts_with(out.join("Dates").join("2024-01-january"))
+                .starts_with(out.join("Dates").join("2024-01").join("week-1"))
         );
         assert_eq!(
             placed[0].path().parent(),
-            Some(out.join("Dates").join("2024-01-january").as_path())
+            Some(out.join("Dates").join("2024-01").join("week-1").as_path())
         );
         assert_eq!(fs::read(placed[0].path()).unwrap(), b"x");
         assert!(!out.join("manifests").exists());

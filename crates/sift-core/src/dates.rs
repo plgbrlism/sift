@@ -241,35 +241,6 @@ pub fn unix_date(secs: u64) -> Option<String> {
         .then(|| format!("{y:04}-{m:02}-{d:02}"))
 }
 
-pub const MONTH_NAMES: [&str; 12] = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-];
-
-pub fn month_name(month: u32) -> Option<&'static str> {
-    MONTH_NAMES.get(month.saturating_sub(1) as usize).copied()
-}
-
-pub fn month_label(year: i64, month: u32) -> Option<String> {
-    let name = month_name(month)?;
-    Some(format!("{year:04}-{month:02}-{name}"))
-}
-
-pub fn month_label_for_date(date: &str) -> Option<String> {
-    let (year, month, _) = parse_ymd(date)?;
-    month_label(year, month)
-}
-
 /// ISO week parts: ISO week-year, week number, and month of the week's Thursday.
 pub fn iso_week_parts(date: &str) -> Option<(i64, u32, u32)> {
     let (y, m, d) = parse_ymd(date)?;
@@ -351,30 +322,6 @@ mod tests {
         assert_eq!(iso_week("2024-12-30").as_deref(), Some("2025-W01"));
         assert_eq!(iso_week("2023-01-01").as_deref(), Some("2022-W52"));
         assert_eq!(iso_week("2025-04-07").as_deref(), Some("2025-W15"));
-    }
-
-    #[test]
-    fn month_labels_are_stable() {
-        let expected = [
-            "2026-01-january",
-            "2026-02-february",
-            "2026-03-march",
-            "2026-04-april",
-            "2026-05-may",
-            "2026-06-june",
-            "2026-07-july",
-            "2026-08-august",
-            "2026-09-september",
-            "2026-10-october",
-            "2026-11-november",
-            "2026-12-december",
-        ];
-        for (index, label) in expected.iter().enumerate() {
-            let month = index as u32 + 1;
-            let date = format!("2026-{month:02}-15");
-            assert_eq!(month_label_for_date(&date).as_deref(), Some(*label));
-        }
-        assert_eq!(month_label(2026, 13), None);
     }
 
     #[test]

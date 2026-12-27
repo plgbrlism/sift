@@ -1,43 +1,60 @@
 # Project Scope
 
 ## Problem
-Manually sorting thousands of accumulated photos and videos takes too much time. Cloud AI/LLM sorting consumes tokens, runs slowly, and sends private media off-device. Real-archive testing showed that automatic categories are slow and collapse into broad buckets, while users mainly manage media by date.
+
+Large mixed photo and video archives are hard to sort by hand. A single pass over thousands of files is slow and loses context. Automatic categories also tend to collapse into broad buckets and do not replace user judgement.
 
 ## Goal
-Build a fast, local, CLI-driven Rust sorter that:
-1. Cuts down the total volume of files by isolating duplicates first.
-2. Recovers trusted capture dates (EXIF, video creation time, validated filename dates) and moves media into year/month/week folders with reversible journaled moves.
-3. Keeps semantic grouping and classification as experimental, opt-in commands, not part of the default workflow.
 
-## In Scope
-- **Phase 1 (Deduplication):** Recursive scan, exact duplicate detection (images and videos), near-duplicate detection (images), automatic keeper selection, and reversible move of duplicate copies into `<out>/Duplicates/Staged/<plan-hash>/` (JSON manifest + journal).
-- **Date Sorter (Default):** Capture date extraction stored in catalog `taken_at`/`taken_src`; dry-run grouping by year, month (default), or ISO week; `--apply` moves files into `<out>/Dates/<label>/` flat by default (`--layout preserve` keeps `<folder-name>/<relative-path>`); readable month labels and nested week folders; undated bucket; no model. Moves revalidate content hash, never overwrite, and are reversible via undo.
-- **Path Split:** `--out` holds media only. Reports/catalog/journal/review/doctor go to platform data dir; frames/indices/models go to platform cache dir.
-- **Phase 2 (Experimental Semantic Grouping, `--features semantic`):** Video keyframe extraction, local CPU vision embedding generation, incremental on-disk vector caching, HNSW similarity indexing, visual clustering, and taxonomy-driven zero-shot classification. Kept opt-in after real-archive results showed broad categories and heavy runtime.
-- **CLI Workflow:** Headless, scriptable, composable commands with JSON output. Dry-run defaults.
-- **Configurable taxonomy:** User-supplied categories from prompts and/or example media, defined in an external TOML file.
-- **Reversible move output:** Default is dry-run. Apply moves originals with durable intent/status journal, hash revalidation, no-overwrite, and undo back to source. No permanent deletion.
+Give people a fast local CLI that turns a large archive into small date-based review batches. The user sorts those batches. Deduplication and an optional local vision model reduce noise and help the user find related files.
 
-## Out of Scope (Do Not Build Yet)
-- Cloud API calls or LLM token usage during normal operation.
-- Permanent automatic file deletion. No `unlink`/`remove_file` in normal paths.
+## Primary Workflow
+
+1. Scan local media once and recover capture dates from EXIF metadata, video metadata, and validated filename dates.
+2. Group files into flexible date buckets by year, month, or week of month.
+3. Keep week buckets small so manual sorting keeps its context.
+4. Preview every bucket before moving files.
+5. Move files into date folders with explicit `--apply`.
+6. Restore changes with the journal and `undo`.
+
+The date sorter is the primary workflow. It needs no model and no network.
+
+## Supporting Features
+
+- **Duplicate cleanup:** Plan exact and optional non-exact duplicate groups, review decisions, and move approved copies to the OS trash. Deduplication supports sorting and is not the primary purpose.
+- **Local vision grouping:** Optional, opt-in commands for embeddings, clusters, taxonomy classification, and tagged copies. The default build excludes this feature. It supports manual sorting and does not make sorting decisions for the user.
+- **Path split:** `--out` holds media only. Catalog, reports, journal, and decisions go to the data directory. Frames, indexes, and models go to the cache directory.
+- **Automation:** Stable JSON output, typed errors, exit codes, dry-run defaults, and explicit apply authorization.
+- **Reversible moves:** No-overwrite placement, hash revalidation, durable journal, and undo.
+
+## Out of Scope
+
+- Cloud API calls or LLM token use during normal operation.
+- Automatic permanent deletion. The normal path uses reversible moves, undo, and OS trash.
+- Face recognition, person identification, or family identification.
+- Fully autonomous sorting without user review and explicit approval.
 - Frame-by-frame video comparison.
-- Blur detection, pocket-shot detection, or aesthetic scoring (may be revisited later).
+- Blur detection, pocket-shot detection, and aesthetic scoring.
 - Non-CLI interfaces. Headless CLI and JSON only.
 
 ## Scale Target
+
 - Current local archive basis: 11,196 files (9,143 images, 1,053 videos).
 - Design target: 3x current volume, about 33,600 files, with headroom to 50,000 files.
-- Structures chosen for this target: content-hash keyed SQLite catalog, `rayon` parallel hashing, multi-index banding perceptual lookup, f16 embedding storage, `usearch` HNSW index.
+- Structures chosen for this target: content-hash keyed SQLite catalog, parallel hashing, multi-index perceptual lookup, f16 embedding storage, and HNSW indexing for optional semantic work.
 
 ## Output
-- Default media output root: platform pictures directory + `Sift` (for example `~/Pictures/Sift`), overridable with `--out` or `SIFT_OUT`. Data and cache dirs use platform `ProjectDirs` (`sift`) with `--data-dir`/`SIFT_DATA_DIR` and `--cache-dir`/`SIFT_CACHE_DIR` overrides.
-- Plan first; explicit `--apply` moves files into the output tree with undo. Source files change only on apply and can be restored.
+
+- Default media output root: platform pictures directory plus `Sift` (for example `~/Pictures/Sift`). Override it with `--out` or `SIFT_OUT`.
+- Data and cache directories use platform `ProjectDirs` (`sift`). Override them with `--data-dir`, `SIFT_DATA_DIR`, `--cache-dir`, and `SIFT_CACHE_DIR`.
+- Preview first. Explicit `--apply` moves files into the output tree. The journal can restore them.
 - Layout is defined in `02-architecture.md`.
 
 ## Success Criteria
+
 - Runs completely offline on the target CPU-only laptop without exhausting RAM.
-- Never modifies or deletes original files without explicit confirmation.
-- Re-running against an already-scanned archive skips unchanged cached files.
-- Produces deterministic JSON manifests for every planning and apply step.
-- Completes full processing of ~34k mixed photo/video files with resumable checkpoints.
+- Never changes media without explicit confirmation.
+- Re-running against an already scanned archive skips unchanged cached files.
+- Produces deterministic JSON manifests for planning and apply steps.
+- Completes full processing of about 34k mixed photo and video files with resumable checkpoints.
+- Makes manual sorting of thousands of files practical through small date buckets and reversible moves.

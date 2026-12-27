@@ -131,7 +131,7 @@ fn collision_never_overwrites_existing_destination() {
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dates", "--apply"]);
     assert!(!src.exists(), "move should remove source");
-    let dst = only_file(&s.out.join("Dates").join("2024-01-january"));
+    let dst = only_file(&s.out.join("Dates").join("2024-01").join("week-1"));
     assert_eq!(fs::read(&dst).unwrap(), b"first");
 
     fs::write(&src, b"second").unwrap();
@@ -162,16 +162,16 @@ fn collision_never_overwrites_existing_destination() {
 }
 
 #[test]
-fn week_sort_nests_under_readable_month_and_undo_restores() {
+fn week_sort_uses_numeric_month_and_undo_restores() {
     let s = Sandbox::new("week");
     let src = write_dated(&s.root, "IMG_20240101_011233.jpg", b"week");
     s.ok(&["scan", &s.root_arg()]);
-    s.ok(&["dates", "--granularity", "week", "--apply"]);
+    s.ok(&["dates", "--apply"]);
     let dst = s
         .out
         .join("Dates")
-        .join("2024-01-january")
-        .join("week-01")
+        .join("2024-01")
+        .join("week-1")
         .join("IMG_20240101_011233.jpg");
     assert!(!src.exists());
     assert_eq!(fs::read(&dst).unwrap(), b"week");
@@ -190,14 +190,14 @@ fn week_sort_resets_per_month_with_week_five() {
     let jan = s
         .out
         .join("Dates")
-        .join("2026-01-january")
-        .join("week-05")
+        .join("2026-01")
+        .join("week-5")
         .join("IMG_20260131_120000.jpg");
     let feb = s
         .out
         .join("Dates")
-        .join("2026-02-february")
-        .join("week-01")
+        .join("2026-02")
+        .join("week-1")
         .join("IMG_20260201_120000.jpg");
     assert_eq!(fs::read(&jan).unwrap(), b"jan31");
     assert_eq!(fs::read(&feb).unwrap(), b"feb01");
@@ -216,7 +216,8 @@ fn flat_layout_defaults_and_preserve_keeps_source_tree() {
     let flat = s
         .out
         .join("Dates")
-        .join("2024-05-may")
+        .join("2024-05")
+        .join("week-1")
         .join("IMG_20240505_140000.jpg");
     assert_eq!(fs::read(&flat).unwrap(), b"layout");
     assert!(!src.exists());
@@ -227,7 +228,8 @@ fn flat_layout_defaults_and_preserve_keeps_source_tree() {
     let preserved = s
         .out
         .join("Dates")
-        .join("2024-05-may")
+        .join("2024-05")
+        .join("week-1")
         .join("root")
         .join("nested")
         .join("IMG_20240505_140000.jpg");
@@ -247,7 +249,7 @@ fn flat_layout_disambiguates_same_name_in_one_bucket() {
     fs::write(b_dir.join("IMG_20240101_011233.jpg"), b"b").unwrap();
     s.ok(&["scan", &s.root_arg()]);
     s.ok(&["dates", "--apply"]);
-    let placed = files(&s.out.join("Dates").join("2024-01-january"));
+    let placed = files(&s.out.join("Dates").join("2024-01").join("week-1"));
     assert_eq!(placed.len(), 2, "{placed:?}");
     let mut contents: Vec<Vec<u8>> = placed.iter().map(|p| fs::read(p).unwrap()).collect();
     contents.sort();
@@ -325,7 +327,8 @@ fn out_inside_root_is_allowed_with_exclusion() {
     };
     let expected = out
         .join("Dates")
-        .join("2024-04-april")
+        .join("2024-04")
+        .join("week-1")
         .join("IMG_20240404_130000.jpg");
     run(&["scan", &s.root_arg()]);
     run(&["dates", "--apply"]);
@@ -409,7 +412,8 @@ fn symlinked_out_path_canonicalizes_consistently() {
     let real_out = s.root.join("sorted");
     let expected = real_out
         .join("Dates")
-        .join("2024-04-april")
+        .join("2024-04")
+        .join("week-1")
         .join("IMG_20240404_130000.jpg");
     assert_eq!(files(&real_out), vec![expected.clone()]);
     run(&["scan", &s.root_arg()]);
@@ -523,8 +527,8 @@ fn crash_between_db_commit_and_jsonl_append_repairs_on_startup() {
     assert_eq!(text.lines().count(), 1, "{text}");
     let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
     assert_eq!(line["status"], "ok");
-    assert_eq!(line["op"], "move:dates:2024-01");
-    assert_eq!(line["kind"], "2024-01");
+    assert_eq!(line["op"], "move:dates:2024-01-W01");
+    assert_eq!(line["kind"], "2024-01-W01");
 
     s.ok(&["undo"]);
     assert_eq!(fs::read(&src).unwrap(), b"journal-data");

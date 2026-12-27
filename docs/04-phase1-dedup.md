@@ -1,7 +1,7 @@
-# Phase 1: Safe Deduplication
+# Supporting Feature: Safe Deduplication
 
 ## Objective
-Reduce total file volume before semantic processing, without touching originals.
+Reduce file noise in large archives without touching originals. Deduplication supports the primary date-bucket sorting workflow. It is not the primary purpose.
 
 ## Supported Media
 - Images: `jpg`, `jpeg`, `png`, `webp`, `heic`, `gif`, `bmp`, `tiff`, `avif`
