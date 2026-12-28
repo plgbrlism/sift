@@ -142,6 +142,28 @@ fn move_path_inner(
     fsutil::create_parent(dst)?;
 
     if !force_copy {
+        // On Windows, concurrent MoveFileExW calls without REPLACE_EXISTING can
+        // both report success in a tight race. CreateHardLinkW is an atomic
+        // no-replace create on NTFS, so use link+unlink first there.
+        #[cfg(target_os = "windows")]
+        {
+            match fs::hard_link(src, dst) {
+                Ok(()) => {
+                    if let Err(e) = fs::remove_file(src) {
+                        let _ = fs::remove_file(dst);
+                        return Err(e).with_context(|| format!("remove {}", src.display()));
+                    }
+                    return Ok(MoveVia::Link);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(coded(
+                        ErrorCode::Conflict,
+                        format!("destination exists: {}", dst.display()),
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
         match fsutil::rename_no_replace(src, dst) {
             Ok(()) => return Ok(MoveVia::Rename),
             Err(e) if fsutil::is_exists_error(&e) => {
