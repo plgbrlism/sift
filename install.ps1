@@ -37,7 +37,7 @@ if (Test-Path $completion) {
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath -notlike "*$binDir*") {
     Write-Host "note: add $binDir to your user PATH, then open a new terminal:"
-    Write-Host "  setx PATH \"$userPath;$binDir\""
+    Write-Host "  setx PATH `"$userPath;$binDir`""
 }
 foreach ($tool in @("ffmpeg", "ffprobe")) {
     if (Get-Command $tool -ErrorAction SilentlyContinue) {
