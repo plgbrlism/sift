@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-28
 
 ### Added
 
@@ -18,6 +18,11 @@
 - Unowned existing `<root>/Sift/` fails with conflict exit `4`; legacy trees require journal ownership proof.
 - Undo handles chained moves and multi-output histories.
 - Human dry-run previews show bounded bucket samples, plan manifest, and next command.
+- CI smoke tests cover in-place sorting, hidden managed-tree exclusion, re-bucketing, undo, state/config separation, and the semantic taxonomy config default.
+
+### Fixed
+
+- Chained undo (date sort followed by re-bucketing) restores original paths newest-first.
 
 ## [0.2.0] - 2026-12-27
 
