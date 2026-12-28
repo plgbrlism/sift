@@ -20,7 +20,7 @@ default = []
 semantic = ["sift-media-core/semantic"]
 
 [dependencies]
-sift-media-core = { path = "../sift-media-core", version = "0.2.0" }
+sift-media-core = { path = "../sift-media-core", version = "0.3.0" }
 anstream.workspace = true
 anstyle.workspace = true
 anyhow.workspace = true

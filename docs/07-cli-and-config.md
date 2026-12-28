@@ -163,7 +163,7 @@ Schema version 1 (`docs/schemas/v1/<command>.schema.json`):
 ```json
 {
   "schema_version": 1,
-  "cli_version": "0.2.0",
+  "cli_version": "0.3.0",
   "command": "dedup apply",
   "operation_id": "op-1234-...",
   "ok": true,
