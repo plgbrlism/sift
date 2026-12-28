@@ -1,6 +1,6 @@
 # Sift CLI-First Roadmap
 
-Status: 2026-12-26. This is the implementation roadmap for a local-first CLI.
+Status: 2026-12-28. This is the implementation roadmap for a local-first CLI.
 The primary workflow is fast date-bucket sorting for manual review. Deduplication
 and optional local vision grouping support that workflow. Current product scope
 lives in `01-scope.md` and `12-ai-agent-onboarding.md`. Workspace members are
@@ -545,93 +545,84 @@ whether it means recall, review precision or automatic-action precision.
 8. Tested quickstarts, completions, man pages, and redacted support-bundle
    disclosure (done 2026-12-26).
 
-## 15. Open Design Research: In-place Date Sorting Default
+## 15. Resolved Design Research: In-place Date Sorting Default
 
-**Status:** Open. Not implemented or decided.
+**Status:** Decision implemented 2026-12-28.
 
-Current behavior writes date-sorted media under the platform `Pictures/Sift`
-tree by default. `--out` may point elsewhere, but sift rejects an output root
-that covers a scan root. State already lives in OS data directories.
+Decision: date sorting is in-place per library root by default. Sorted media goes to
+`<root>/Sift/Dates/YYYY-MM/week-N/`. Catalog, journal, manifests, decisions, and
+cache remain in OS state/config/cache directories. `--out` remains an explicit
+external destination with the traditional `Dates/`, `Duplicates/`, `Tags/`, and
+`Groups/` tree.
 
-Proposal: make in-place sorting the default. A named root writes sorted media
-to `<root>/Dates/YYYY-MM/week-N/`. Catalog, journal, manifests, and cache stay
-in OS data directories. Keep `--out` for an explicit external destination.
+Resolved contract:
 
-Questions to resolve:
+- One reserved managed tree per root: `<root>/Sift/` holding `Dates/`,
+  `Duplicates/Staged/`, `Tags/`, and `Groups/`. No other root children are
+  reserved; a user folder named `Dates/` remains ordinary media input.
+- Sift records ownership of each managed dir in the catalog. An existing unowned
+  `<root>/Sift/` fails with `conflict` exit `4`; rename it or pass `--out`.
+  Legacy sift output under `<root>/Sift/` is accepted when journal history proves
+  ownership. Case-insensitive collisions are rejected.
+- `sift sort <root>` is the primary command (`run` remains an alias). It scans,
+  plans exact duplicates, and previews date buckets. In-place sort accepts one
+  root per invocation; multiple roots use separate runs or explicit `--out`.
+- `sift dates` selects one root. A single-root catalog infers it; multiple roots
+  require `--root DIR`. Dedup planning and dates planning scope to the selected
+  root; scans may index multiple roots.
+- Owned managed trees are excluded from scans, prune, dates input, and dedup
+  candidates while catalog rows and journal history remain.
+- Changing `--granularity` or `--layout` previews and applies re-bucketing for
+  catalog-known files already under managed `Dates/`. Hash-checked moves are
+  journaled; unknown or edited files under managed `Dates/` remain untouched.
+  Undo processes chained moves newest-first and restores original paths.
+- `dates` preview writes `dates.plan.json` with a BLAKE3 digest binding root,
+  output, granularity, layout, managed mode, and planned items. `dates --plan
+  FILE --apply` verifies the digest before creating a managed dir or moving files;
+  stale plans exit `4`.
+- Human previews show bounded bucket labels with counts and sample destinations,
+  then the plan manifest and exact apply command.
+- Legacy date folders, `_staging`, `_quarantine`, `sorted`, and `_review`
+  journals remain readable for undo and reconcile.
 
-- Which direct children are managed and excluded from scans: `Dates/`,
-  `Duplicates/`, `Tags/`, `Groups/`, or one reserved prefix?
-- How do `dates` and `run` select one root or several roots without merging
-  unrelated archives?
-- How does a user change granularity after files are under `Dates/`? Require
-  undo and reapply, or add an explicit re-bucket command?
-- How should scans treat a pre-existing user folder named `Dates`?
-- What migration and compatibility rules apply to existing `Sift` output trees?
-- How do case-insensitive filesystems and root-level name collisions affect
-  managed folders?
+## 16. Resolved Design Research: Separate Config and State from Media
 
-Constraints:
+**Status:** Decision implemented 2026-12-28.
 
-- Dry-run remains the default.
-- Hash revalidation, no-overwrite placement, journaling, and undo remain.
-- State never moves into the media archive.
-- Repeated scans must not re-sort managed output.
-
-Exit criteria: documented CLI contract, tests for same-root output, managed-dir
-exclusion, repeat scans, granularity changes, collisions, multi-root behavior,
-and undo; README and agent onboarding updated.
-
-## 16. Open Design Research: Separate Config and State from Media
-
-**Status:** Proposed. Not implemented.
-
-Current `taxonomy init` writes `taxonomy.toml` in the current working directory.
-Older versions could place it in `<out>`. Media outputs remain in `--out`.
-State and cache already use OS directories.
-
-Decision: define four storage classes. No command writes config, state, or cache
-files into `--out` or the current working directory.
+Four storage classes are enforced:
 
 | Class | Contents | Default location |
 |---|---|---|
-| Config | User-edited files such as `taxonomy.toml` | OS config directory |
-| State | Catalog, manifests, journal, undo, decisions, progress, lock, doctor | OS state directory |
-| Cache | Frames, indexes, models | OS cache directory |
-| Media | `Dates/`, `Duplicates/Staged/`, `Tags/`, `Groups/` | `--out` only |
+| Config | User-edited files such as `taxonomy.toml` | OS config dir (`sift/config` layout) |
+| State | Catalog, manifests, journal, undo, decisions, progress, lock, doctor | OS state dir |
+| Cache | Frames, indexes, models | OS cache dir |
+| Media | `Sift/Dates/`, `Sift/Duplicates/Staged/`, `Sift/Tags/`, `Sift/Groups/` | `<root>/Sift/` or explicit `--out` |
 
-Platform paths:
+Platform defaults follow the roadmap table (Linux XDG config/state/cache; macOS
+Application Support `config`/`state` and Caches; Windows APPDATA config and
+LOCALAPPDATA state/cache). CLI rules:
 
-| OS | Config | State | Cache |
-|---|---|---|---|
-| Linux | `$XDG_CONFIG_HOME/sift` or `~/.config/sift` | `$XDG_STATE_HOME/sift` or `~/.local/state/sift` | `$XDG_CACHE_HOME/sift` or `~/.cache/sift` |
-| macOS | `~/Library/Application Support/sift/config` | `~/Library/Application Support/sift/state` | `~/Library/Caches/sift` |
-| Windows | `%APPDATA%\sift\config` | `%LOCALAPPDATA%\sift\state` | `%LOCALAPPDATA%\sift\cache` |
+- Normal use needs no path flags.
+- `sift taxonomy init` writes `<config-dir>/taxonomy.toml`, never cwd or media.
+- `classify`/`organize` use the config taxonomy when `--taxonomy` is omitted; a
+  missing file returns a `sift taxonomy init` hint.
+- `--config-dir`/`SIFT_CONFIG_DIR` and canonical `--state-dir`/`SIFT_STATE_DIR`
+  exist. `--data-dir`/`SIFT_DATA_DIR` remain compatibility aliases; differing
+  values for both fail closed as invalid input.
+- `doctor` reports out mode, state dir, config dir, catalog, and each root's
+  managed dir.
+- Legacy `<out>/taxonomy.toml` is read with a warning only when no config
+  taxonomy exists; it is not moved automatically.
+- Existing legacy state under the old data dir remains usable until new state
+  exists; `doctor` shows a migration hint. State is never silently moved.
+- No command writes config, state, or cache files under media roots or cwd.
+- `undo` and startup reconcile accept recorded managed dirs, `<root>/Sift`, and
+  the legacy output root.
 
-CLI rules:
-
-- Normal use needs no path flags. Defaults resolve automatically.
-- `sift taxonomy init` writes to the config directory, never the current
-  directory.
-- `sift classify` uses the config taxonomy by default. A missing file returns a
-  clear `sift taxonomy init` hint. It does not create a file in the archive.
-- `sift doctor` reports every resolved path.
-- `--out` contains media only.
-- Add `--config-dir` and `SIFT_CONFIG_DIR`. Add canonical `--state-dir` and
-  `SIFT_STATE_DIR`. Keep `--data-dir` and `SIFT_DATA_DIR` as compatibility
-  aliases for the state directory.
-
-Migration:
-
-- Never scan the archive for configuration files.
-- Explicit `--taxonomy FILE` always wins.
-- A legacy `<out>/taxonomy.toml` may be read with a warning when no config
-  exists. Do not move it automatically.
-- Existing state under the old data directory remains usable. Do not silently
-  move the catalog or journal. New installs use the state directory. `doctor`
-  shows a migration hint.
-
-Exit criteria: documented path contract, tests for every command that writes a
-file, path precedence tests, legacy lookup warnings, and updated onboarding.
+Exit criteria tests are in `crates/sift-media/tests/contract.rs` (in-place sort,
+managed exclusion, re-bucketing, chained undo, unowned tree conflict, multi-root
+selection, dates plan staleness, `--state-dir` conflict, taxonomy config dir)
+and `tests/move_safety.rs`; docs and agent onboarding are updated.
 
 ## 17. Explicitly Out of Scope
 

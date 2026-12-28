@@ -101,9 +101,38 @@
         "roots",
         "models",
         "classifications",
-        "progress"
+        "progress",
+        "libraries"
       ],
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "path",
+              "managed_dir"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "managed_dir": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -1,9 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::fs;
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
@@ -23,6 +21,7 @@ pub struct RootCheck {
     pub id: String,
     pub path: String,
     pub available: bool,
+    pub managed_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -32,7 +31,10 @@ pub struct DoctorReport {
     pub arch: String,
     pub semantic_feature: bool,
     pub out: String,
+    pub out_mode: String,
     pub data_dir: String,
+    pub state_dir: String,
+    pub config_dir: String,
     pub catalog: String,
     pub lock_path: String,
     pub lock_held: bool,
@@ -74,11 +76,14 @@ fn tool_version(program: &str) -> ToolCheck {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn diagnose(
     cat: &Catalog,
     catalog_path: &Path,
     out: &Path,
     state: &Path,
+    config_dir: &Path,
+    out_explicit: bool,
     model: &str,
     model_dir_base: &Path,
     lock_held: bool,
@@ -86,6 +91,7 @@ pub fn diagnose(
     let start = Instant::now();
     let out_abs = fsutil::resolve_existing(out);
     let state_abs = fsutil::resolve_existing(state);
+    let config_abs = fsutil::resolve_existing(config_dir);
     let catalog = catalog_path.to_string_lossy().into_owned();
 
     let ffmpeg = tool_version("ffmpeg");
@@ -109,18 +115,20 @@ pub fn diagnose(
 
     let mut warnings = Vec::new();
     let mut roots = Vec::new();
-    for (id, path) in cat.roots()? {
-        let available = Path::new(&path).is_dir();
+    for rec in cat.root_records()? {
+        let available = Path::new(&rec.path).is_dir();
         if !available {
             warnings.push(format!(
                 "root offline or unmounted: {} ({id}); reconnect it and rescan",
-                path
+                rec.path,
+                id = rec.id
             ));
         }
         roots.push(RootCheck {
-            id,
-            path,
+            id: rec.id,
+            path: rec.path,
             available,
+            managed_dir: rec.managed_dir,
         });
     }
     for t in &tools {
@@ -170,15 +178,31 @@ pub fn diagnose(
         .collect();
 
     let stats = cat.stats()?;
-    let disk = fsutil::disk_space(&out_abs).or_else(|| fsutil::disk_space(&state_abs));
+    let disk_base = if out_explicit {
+        out_abs.clone()
+    } else {
+        roots
+            .iter()
+            .map(|r| PathBuf::from(&r.path))
+            .find(|p| p.is_dir())
+            .unwrap_or_else(|| state_abs.clone())
+    };
+    let disk = fsutil::disk_space(&disk_base).or_else(|| fsutil::disk_space(&state_abs));
     let bundle_dir = state_abs.join("doctor");
     let mut report = DoctorReport {
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         semantic_feature: cfg!(feature = "semantic"),
-        out: out_abs.to_string_lossy().into_owned(),
+        out: if out_explicit {
+            out_abs.to_string_lossy().into_owned()
+        } else {
+            "<in-place per root>".into()
+        },
+        out_mode: if out_explicit { "external" } else { "in_place" }.into(),
         data_dir: state_abs.to_string_lossy().into_owned(),
+        state_dir: state_abs.to_string_lossy().into_owned(),
+        config_dir: config_abs.to_string_lossy().into_owned(),
         catalog,
         lock_path: state_abs.join(".sift.lock").to_string_lossy().into_owned(),
         lock_held,
@@ -201,6 +225,7 @@ pub fn diagnose(
     for (raw, alias) in [
         (out, "<out>"),
         (state, "<data>"),
+        (config_dir, "<config>"),
         (catalog_path, "<catalog>"),
         (model_dir_base, "<cache>/models"),
     ] {
@@ -219,6 +244,7 @@ fn redaction_mappings(report: &DoctorReport) -> Vec<(String, String)> {
     let mut mappings = vec![
         (report.out.clone(), "<out>".to_string()),
         (report.data_dir.clone(), "<data>".to_string()),
+        (report.config_dir.clone(), "<config>".to_string()),
         (report.catalog.clone(), "<catalog>".to_string()),
         (report.lock_path.clone(), "<data>/.sift.lock".to_string()),
         (report.model_dir.clone(), "<model-dir>".to_string()),
@@ -227,7 +253,10 @@ fn redaction_mappings(report: &DoctorReport) -> Vec<(String, String)> {
     for (i, root) in report.roots.iter().enumerate() {
         let alias = format!("root-{}", i + 1);
         mappings.push((root.path.clone(), format!("<{alias}>")));
-        mappings.push((root.id.clone(), alias));
+        mappings.push((root.id.clone(), alias.clone()));
+        if let Some(managed) = &root.managed_dir {
+            mappings.push((managed.clone(), format!("<{alias}>/Sift")));
+        }
     }
     mappings.retain(|(from, _)| !from.is_empty());
     mappings.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
@@ -244,8 +273,14 @@ fn redact_text(text: &str, mappings: &[(String, String)]) -> String {
 
 fn redact_report(report: &DoctorReport, mappings: &[(String, String)]) -> DoctorReport {
     let mut r = report.clone();
-    r.out = "<out>".into();
+    r.out = if r.out_mode == "external" {
+        "<out>".into()
+    } else {
+        "<in-place per root>".into()
+    };
     r.data_dir = "<data>".into();
+    r.state_dir = "<data>".into();
+    r.config_dir = "<config>".into();
     r.catalog = "<catalog>".into();
     r.lock_path = "<data>/.sift.lock".into();
     r.model_dir = "<model-dir>".into();
@@ -253,6 +288,9 @@ fn redact_report(report: &DoctorReport, mappings: &[(String, String)]) -> Doctor
     for (i, root) in r.roots.iter_mut().enumerate() {
         root.id = format!("root-{}", i + 1);
         root.path = format!("<root-{}>", i + 1);
+        if let Some(managed) = &root.managed_dir {
+            root.managed_dir = Some(redact_text(managed, mappings));
+        }
     }
     for t in &mut r.tools {
         t.version = redact_text(&t.version, mappings);
@@ -266,13 +304,15 @@ fn redact_report(report: &DoctorReport, mappings: &[(String, String)]) -> Doctor
 fn summary_text(r: &DoctorReport) -> String {
     let mut s = String::new();
     s.push_str(&format!(
-        "sift {} ({}/{})\nsemantic feature: {}\nout: {}\ndata: {}\ncatalog: {}\nlock: {} (held: {})\nmodel: {}\n  dir: {} installed: {}\n",
+        "sift {} ({}/{})\nsemantic feature: {}\nout: {} ({})\ndata: {}\nconfig: {}\ncatalog: {}\nlock: {} (held: {})\nmodel: {}\n  dir: {} installed: {}\n",
         r.version,
         r.os,
         r.arch,
         r.semantic_feature,
         r.out,
+        r.out_mode,
         r.data_dir,
+        r.config_dir,
         r.catalog,
         r.lock_path,
         r.lock_held,
@@ -302,12 +342,21 @@ fn summary_text(r: &DoctorReport) -> String {
         s.push_str("  (none)\n");
     }
     for root in &r.roots {
-        s.push_str(&format!(
-            "  {} {} ({})\n",
-            if root.available { "ok" } else { "OFFLINE" },
-            root.path,
-            root.id
-        ));
+        match &root.managed_dir {
+            Some(managed) => s.push_str(&format!(
+                "  {} {} ({}) managed: {}\n",
+                if root.available { "ok" } else { "OFFLINE" },
+                root.path,
+                root.id,
+                managed
+            )),
+            None => s.push_str(&format!(
+                "  {} {} ({})\n",
+                if root.available { "ok" } else { "OFFLINE" },
+                root.path,
+                root.id
+            )),
+        }
     }
     s.push_str(&format!(
         "catalog: {} files ({} images, {} videos), {} unique hashes\nmanifests: {}\n",
@@ -423,6 +472,8 @@ mod tests {
             &catalog_path,
             &out,
             &state,
+            &dir.join("config"),
+            true,
             models::default_model,
             &dir.join("models"),
             true,
@@ -493,6 +544,8 @@ mod tests {
             &catalog_path,
             &out,
             &state,
+            &dir.join("secret-config"),
+            true,
             models::default_model,
             &dir.join("secret-models"),
             true,

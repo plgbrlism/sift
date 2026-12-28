@@ -21,8 +21,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
 
     $completions = @(switch ($command) {
         'sift' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -42,7 +45,8 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('doctor', 'doctor', [CompletionResultType]::ParameterValue, 'write a support diagnostics bundle and print environment/root/model checks')
             [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'move media into dated folders; dry-run unless --apply; default week')
             [CompletionResult]::new('audit', 'audit', [CompletionResultType]::ParameterValue, 'export audit report (CSV or HTML) from journal and manifests')
-            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, week date sort (dry-run unless --apply)')
+            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, date sort (dry-run unless --apply)')
+            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'primary workflow alias for run: scan, exact dedup plan, date sort')
             [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
             [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
             [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
@@ -50,8 +54,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;scan' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -65,8 +72,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;status' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -80,8 +90,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;dedup' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -99,8 +112,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;dedup;plan' {
             [CompletionResult]::new('--kinds', '--kinds', [CompletionResultType]::ParameterName, 'comma or space separated: exact, creation, resized, similar, video, all')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -115,8 +131,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;dedup;apply' {
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -146,8 +165,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;review' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -166,8 +188,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;review;list' {
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -182,8 +207,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;review;keep' {
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -198,8 +226,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;review;remove' {
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -233,8 +264,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;doctor' {
             [CompletionResult]::new('--model', '--model', [CompletionResultType]::ParameterName, 'optional model id to check')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -250,8 +284,12 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         'sift;dates' {
             [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
             [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'apply a reviewed dates plan; fails if the plan is stale')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -268,8 +306,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         'sift;audit' {
             [CompletionResult]::new('--format', '--format', [CompletionResultType]::ParameterName, 'output format')
             [CompletionResult]::new('--file', '--file', [CompletionResultType]::ParameterName, 'output file; defaults to <data-dir>/manifests/audit.<csv|html>')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -283,9 +324,13 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;run' {
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
             [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -299,10 +344,34 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
             break
         }
+        'sift;sort' {
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
+            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
+            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
+            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into the managed date tree; dry-run by default')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
+            break
+        }
         'sift;clean' {
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -318,8 +387,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;eval' {
             [CompletionResult]::new('--set', '--set', [CompletionResultType]::ParameterName, 'directory with media files and labels.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -334,8 +406,11 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
         }
         'sift;undo' {
             [CompletionResult]::new('--op', '--op', [CompletionResultType]::ParameterName, 'only undo journal entries for this operation id (list ids with `sift audit --format csv`)')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'media output root only, for dated moves (default: platform Pictures/Sift)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform data dir)')
+            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
+            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
+            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
+            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
             [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
             [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
             [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
@@ -357,7 +432,8 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             [CompletionResult]::new('doctor', 'doctor', [CompletionResultType]::ParameterValue, 'write a support diagnostics bundle and print environment/root/model checks')
             [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'move media into dated folders; dry-run unless --apply; default week')
             [CompletionResult]::new('audit', 'audit', [CompletionResultType]::ParameterValue, 'export audit report (CSV or HTML) from journal and manifests')
-            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, week date sort (dry-run unless --apply)')
+            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, date sort (dry-run unless --apply)')
+            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'primary workflow alias for run: scan, exact dedup plan, date sort')
             [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
             [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
             [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
@@ -406,6 +482,9 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
             break
         }
         'sift;help;run' {
+            break
+        }
+        'sift;help;sort' {
             break
         }
         'sift;help;clean' {

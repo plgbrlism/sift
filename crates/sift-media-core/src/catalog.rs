@@ -13,6 +13,13 @@ pub struct VideoFrameSig {
     pub sig: crate::signature::Signature,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RootRecord {
+    pub id: String,
+    pub path: String,
+    pub managed_dir: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct JournalEntry {
     pub id: i64,
@@ -217,6 +224,7 @@ impl Catalog {
                 path TEXT NOT NULL UNIQUE
             );",
         )?;
+        self.ensure_column("roots", "managed_dir", "TEXT")?;
         self.ensure_column("files", "taken_at", "TEXT")?;
         self.ensure_column("files", "taken_src", "TEXT NOT NULL DEFAULT ''")?;
         self.ensure_column("journal", "op_id", "TEXT NOT NULL DEFAULT ''")?;
@@ -340,15 +348,69 @@ impl Catalog {
     }
 
     pub fn roots(&self) -> Result<Vec<(String, String)>> {
+        Ok(self
+            .root_records()?
+            .into_iter()
+            .map(|r| (r.id, r.path))
+            .collect())
+    }
+
+    pub fn root_records(&self) -> Result<Vec<RootRecord>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, path FROM roots ORDER BY id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            .prepare("SELECT id, path, managed_dir FROM roots ORDER BY id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RootRecord {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                managed_dir: r.get(2)?,
+            })
+        })?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    pub fn set_managed_dir(&mut self, root_id: &str, managed: &Path) -> Result<()> {
+        self.conn.execute(
+            "UPDATE roots SET managed_dir = ?1 WHERE id = ?2",
+            params![managed.to_string_lossy(), root_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn managed_dirs(&self) -> Result<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        for rec in self.root_records()? {
+            if let Some(dir) = rec.managed_dir
+                && !dir.is_empty()
+            {
+                out.push(PathBuf::from(dir));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn journal_has_dst_under(&self, dir: &Path) -> Result<bool> {
+        let dir = crate::fsutil::resolve_existing(dir);
+        let mut prefix = dir
+            .to_string_lossy()
+            .trim_end_matches(['/', '\\'])
+            .to_string();
+        prefix.push(std::path::MAIN_SEPARATOR);
+        let escaped = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("{escaped}%");
+        let hit: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM journal WHERE dst LIKE ?1 ESCAPE '\\'",
+            [pattern],
+            |r| r.get(0),
+        )?;
+        Ok(hit > 0)
     }
 
     pub fn insert_journal(
@@ -741,12 +803,12 @@ impl Catalog {
     }
 
     /// Delete catalog rows under a successfully scanned root that were not seen.
-    /// Never touches rows under the output tree or outside `root`; journal/history untouched.
+    /// Never touches rows under excluded output trees or outside `root`; journal/history untouched.
     pub fn prune_missing_under(
         &mut self,
         root: &Path,
         seen: &std::collections::HashSet<String>,
-        out: Option<&Path>,
+        exclude: &[PathBuf],
     ) -> Result<usize> {
         let root_text = root.to_string_lossy();
         let mut prefix = root_text.trim_end_matches(['/', '\\']).to_string();
@@ -767,7 +829,7 @@ impl Catalog {
             if !p.starts_with(root) {
                 continue;
             }
-            if out.is_some_and(|o| p.starts_with(o)) {
+            if exclude.iter().any(|o| p.starts_with(o)) {
                 continue;
             }
             if !seen.contains(&path) {

@@ -15,8 +15,11 @@ _sift() {
 
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -40,8 +43,11 @@ _sift() {
         case $line[1] in
             (scan)
 _arguments "${_arguments_options[@]}" : \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -57,8 +63,11 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (status)
 _arguments "${_arguments_options[@]}" : \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -73,8 +82,11 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (dedup)
 _arguments "${_arguments_options[@]}" : \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -98,8 +110,11 @@ _arguments "${_arguments_options[@]}" : \
             (plan)
 _arguments "${_arguments_options[@]}" : \
 '*--kinds=[comma or space separated\: exact, creation, resized, similar, video, all]:KINDS:_default' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -115,8 +130,11 @@ _arguments "${_arguments_options[@]}" : \
 (apply)
 _arguments "${_arguments_options[@]}" : \
 '--plan=[plan manifest; defaults to <data-dir>/manifests/dedup.plan.json]:PLAN:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -164,8 +182,11 @@ esac
 ;;
 (review)
 _arguments "${_arguments_options[@]}" : \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -189,8 +210,11 @@ _arguments "${_arguments_options[@]}" : \
             (list)
 _arguments "${_arguments_options[@]}" : \
 '--plan=[dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json]:PLAN:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -206,8 +230,11 @@ _arguments "${_arguments_options[@]}" : \
 (keep)
 _arguments "${_arguments_options[@]}" : \
 '--plan=[]:PLAN:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -224,8 +251,11 @@ _arguments "${_arguments_options[@]}" : \
 (remove)
 _arguments "${_arguments_options[@]}" : \
 '--plan=[]:PLAN:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -278,8 +308,11 @@ esac
 (doctor)
 _arguments "${_arguments_options[@]}" : \
 '--model=[optional model id to check]:MODEL:_default' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -297,8 +330,12 @@ _arguments "${_arguments_options[@]}" : \
 '--granularity=[group granularity]:GRANULARITY:(year month week)' \
 '--layout=[destination layout under the date folder]:LAYOUT:((flat\:"place files directly in the date folder"
 preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--plan=[apply a reviewed dates plan; fails if the plan is stale]:PLAN:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -316,8 +353,11 @@ preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 _arguments "${_arguments_options[@]}" : \
 '--format=[output format]:FORMAT:(csv html)' \
 '--file=[output file; defaults to <data-dir>/manifests/audit.<csv|html>]:FILE:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -332,10 +372,14 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (run)
 _arguments "${_arguments_options[@]}" : \
+'--granularity=[group granularity]:GRANULARITY:(year month week)' \
 '--layout=[destination layout under the date folder]:LAYOUT:((flat\:"place files directly in the date folder"
 preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -350,11 +394,38 @@ preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
 '*::roots:_files' \
 && ret=0
 ;;
+(sort)
+_arguments "${_arguments_options[@]}" : \
+'--granularity=[group granularity]:GRANULARITY:(year month week)' \
+'--layout=[destination layout under the date folder]:LAYOUT:((flat\:"place files directly in the date folder"
+preserve\:"keep <source-folder>/<relative-path> below the date folder"))' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
+'--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
+'--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
+'--jobs=[worker threads]:JOBS:_default' \
+'--model-dir=[local model directory (default\: <cache-dir>/models)]:MODEL_DIR:_files' \
+'--progress=[progress display on stderr (stdout json stays clean)]:PROGRESS:(auto always never)' \
+'--color=[colorize human output (never affects --json)]:COLOR:(auto always never)' \
+'--apply[move files into the managed date tree; dry-run by default]' \
+'--json[machine-readable json on stdout]' \
+'--no-input[never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'*::roots:_files' \
+&& ret=0
+;;
 (clean)
 _arguments "${_arguments_options[@]}" : \
 '--plan=[dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json]:PLAN:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -371,8 +442,11 @@ _arguments "${_arguments_options[@]}" : \
 (eval)
 _arguments "${_arguments_options[@]}" : \
 '--set=[directory with media files and labels.json]:SET:_files' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -388,8 +462,11 @@ _arguments "${_arguments_options[@]}" : \
 (undo)
 _arguments "${_arguments_options[@]}" : \
 '--op=[only undo journal entries for this operation id (list ids with \`sift audit --format csv\`)]:OP:_default' \
-'--out=[media output root only, for dated moves (default\: platform Pictures/Sift)]:OUT:_files' \
-'--data-dir=[state directory for catalog, manifests, journal, doctor (default\: platform data dir)]:DATA_DIR:_files' \
+'--out=[explicit media output root; default sorts in place under <root>/Sift]:OUT:_files' \
+'--root=[library root selector when the catalog has multiple roots]:ROOT:_files' \
+'--config-dir=[config directory for taxonomy.toml (default\: platform config dir)]:CONFIG_DIR:_files' \
+'--state-dir=[state directory for catalog, manifests, journal, doctor (default\: platform state dir)]:STATE_DIR:_files' \
+'--data-dir=[compatibility alias for --state-dir (default\: platform state dir)]:DATA_DIR:_files' \
 '--cache-dir=[cache directory for frames and indices (default\: platform cache dir)]:CACHE_DIR:_files' \
 '--catalog=[catalog sqlite path (overrides <data-dir>/catalog.sqlite)]:CATALOG:_files' \
 '--jobs=[worker threads]:JOBS:_default' \
@@ -491,6 +568,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(sort)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (clean)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -526,7 +607,8 @@ _sift_commands() {
 'doctor:write a support diagnostics bundle and print environment/root/model checks' \
 'dates:move media into dated folders; dry-run unless --apply; default week' \
 'audit:export audit report (CSV or HTML) from journal and manifests' \
-'run:one-command workflow\: scan, dedup plan, week date sort (dry-run unless --apply)' \
+'run:one-command workflow\: scan, dedup plan, date sort (dry-run unless --apply)' \
+'sort:primary workflow alias for run\: scan, exact dedup plan, date sort' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
 'undo:undo journaled moves/removals; all history by default, or one op_id' \
@@ -612,7 +694,8 @@ _sift__subcmd__help_commands() {
 'doctor:write a support diagnostics bundle and print environment/root/model checks' \
 'dates:move media into dated folders; dry-run unless --apply; default week' \
 'audit:export audit report (CSV or HTML) from journal and manifests' \
-'run:one-command workflow\: scan, dedup plan, week date sort (dry-run unless --apply)' \
+'run:one-command workflow\: scan, dedup plan, date sort (dry-run unless --apply)' \
+'sort:primary workflow alias for run\: scan, exact dedup plan, date sort' \
 'clean:move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)' \
 'eval:measure dedup false-positive and miss rates against a labeled set' \
 'undo:undo journaled moves/removals; all history by default, or one op_id' \
@@ -702,6 +785,11 @@ _sift__subcmd__help__subcmd__scan_commands() {
     local commands; commands=()
     _describe -t commands 'sift help scan commands' commands "$@"
 }
+(( $+functions[_sift__subcmd__help__subcmd__sort_commands] )) ||
+_sift__subcmd__help__subcmd__sort_commands() {
+    local commands; commands=()
+    _describe -t commands 'sift help sort commands' commands "$@"
+}
 (( $+functions[_sift__subcmd__help__subcmd__status_commands] )) ||
 _sift__subcmd__help__subcmd__status_commands() {
     local commands; commands=()
@@ -776,6 +864,11 @@ _sift__subcmd__run_commands() {
 _sift__subcmd__scan_commands() {
     local commands; commands=()
     _describe -t commands 'sift scan commands' commands "$@"
+}
+(( $+functions[_sift__subcmd__sort_commands] )) ||
+_sift__subcmd__sort_commands() {
+    local commands; commands=()
+    _describe -t commands 'sift sort commands' commands "$@"
 }
 (( $+functions[_sift__subcmd__status_commands] )) ||
 _sift__subcmd__status_commands() {

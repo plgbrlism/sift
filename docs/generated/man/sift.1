@@ -4,19 +4,34 @@
 .SH NAME
 sift \- Local zero\-token photo and video sorter
 .SH SYNOPSIS
-\fBsift\fR [\fB\-\-out\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-\-color\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBsift\fR [\fB\-\-out\fR] [\fB\-\-root\fR] [\fB\-\-config\-dir\fR] [\fB\-\-state\-dir\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-\-color\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Local zero\-token photo and video sorter
 .SH OPTIONS
 .TP
 \fB\-\-out\fR \fI<OUT>\fR
-media output root only, for dated moves (default: platform Pictures/Sift)
+explicit media output root; default sorts in place under <root>/Sift
 .RS
 May also be specified with the \fBSIFT_OUT\fR environment variable. 
 .RE
 .TP
+\fB\-\-root\fR \fI<ROOT>\fR
+library root selector when the catalog has multiple roots
+.TP
+\fB\-\-config\-dir\fR \fI<CONFIG_DIR>\fR
+config directory for taxonomy.toml (default: platform config dir)
+.RS
+May also be specified with the \fBSIFT_CONFIG_DIR\fR environment variable. 
+.RE
+.TP
+\fB\-\-state\-dir\fR \fI<STATE_DIR>\fR
+state directory for catalog, manifests, journal, doctor (default: platform state dir)
+.RS
+May also be specified with the \fBSIFT_STATE_DIR\fR environment variable. 
+.RE
+.TP
 \fB\-\-data\-dir\fR \fI<DATA_DIR>\fR
-state directory for catalog, manifests, journal, doctor (default: platform data dir)
+compatibility alias for \-\-state\-dir (default: platform state dir)
 .RS
 May also be specified with the \fBSIFT_DATA_DIR\fR environment variable. 
 .RE
@@ -104,7 +119,10 @@ sift\-audit(1)
 export audit report (CSV or HTML) from journal and manifests
 .TP
 sift\-run(1)
-one\-command workflow: scan, dedup plan, week date sort (dry\-run unless \-\-apply)
+one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
+.TP
+sift\-sort(1)
+primary workflow alias for run: scan, exact dedup plan, date sort
 .TP
 sift\-clean(1)
 move verified duplicate copies to the OS trash/recycle bin (dry\-run unless \-\-apply)

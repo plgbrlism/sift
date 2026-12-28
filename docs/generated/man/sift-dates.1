@@ -4,7 +4,7 @@
 .SH NAME
 dates \- move media into dated folders; dry\-run unless \-\-apply; default week
 .SH SYNOPSIS
-\fBdates\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdates\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-plan\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 move media into dated folders; dry\-run unless \-\-apply; default week
 .SH OPTIONS
@@ -36,6 +36,9 @@ flat: place files directly in the date folder
 .IP \(bu 2
 preserve: keep <source\-folder>/<relative\-path> below the date folder
 .RE
+.TP
+\fB\-\-plan\fR \fI<PLAN>\fR
+apply a reviewed dates plan; fails if the plan is stale
 .TP
 \fB\-\-apply\fR
 move files into <out>/Dates/<date\-label>/ (flat) or <out>/Dates/<date\-label>/<folder\-name>/<relative\-path> (preserve)

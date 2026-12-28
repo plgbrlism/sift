@@ -1,0 +1,47 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH sort 1  "sort " 
+.SH NAME
+sort \- primary workflow alias for run: scan, exact dedup plan, date sort
+.SH SYNOPSIS
+\fBsort\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+.SH DESCRIPTION
+primary workflow alias for run: scan, exact dedup plan, date sort
+.SH OPTIONS
+.TP
+\fB\-\-granularity\fR \fI<GRANULARITY>\fR [default: week]
+group granularity
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+year
+.IP \(bu 2
+month
+.IP \(bu 2
+week
+.RE
+.TP
+\fB\-\-layout\fR \fI<LAYOUT>\fR [default: flat]
+destination layout under the date folder
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+flat: place files directly in the date folder
+.IP \(bu 2
+preserve: keep <source\-folder>/<relative\-path> below the date folder
+.RE
+.TP
+\fB\-\-apply\fR
+move files into the managed date tree; dry\-run by default
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIROOTS\fR>
+

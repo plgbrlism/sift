@@ -13,6 +13,7 @@ use crate::timeline::{self, Granularity, Layout};
 #[derive(Debug, Serialize)]
 pub struct RunReport {
     pub applied: bool,
+    pub granularity: String,
     pub layout: String,
     pub out: String,
     pub roots: Vec<String>,
@@ -33,7 +34,11 @@ pub struct RunReport {
     pub hardlinked: usize,
     pub skipped: usize,
     pub skipped_dedup: usize,
+    pub rebucketed: usize,
+    pub already_sorted: usize,
     pub dates_manifest: String,
+    pub plan_manifest: String,
+    pub plan_digest: String,
     pub elapsed_ms: u128,
 }
 
@@ -43,7 +48,10 @@ pub struct RunOptions {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub apply: bool,
+    pub granularity: Granularity,
     pub layout: Layout,
+    pub managed_out: bool,
+    pub root_filter: Option<PathBuf>,
 }
 
 /// One-command workflow: scan -> dedup plan -> week date sort (dry-run unless apply).
@@ -78,18 +86,24 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         format!("{}\n", serde_json::to_string_pretty(&plan)?).as_bytes(),
     )?;
 
-    let dates = timeline::build(
+    let dates = timeline::build_with_options(
         cat,
-        &opts.out,
-        &opts.data_dir,
-        Granularity::Week,
-        opts.layout,
-        opts.apply,
+        &timeline::TimelineOptions {
+            out: &opts.out,
+            state: &opts.data_dir,
+            granularity: opts.granularity,
+            layout: opts.layout,
+            apply: opts.apply,
+            root_filter: opts.root_filter.as_deref(),
+            managed_out: opts.managed_out,
+            expected_digest: None,
+        },
         progress,
     )?;
 
     let report = RunReport {
         applied: opts.apply,
+        granularity: opts.granularity.as_str().into(),
         layout: dates.layout.clone(),
         out: opts.out.to_string_lossy().into_owned(),
         roots: opts.roots.iter().map(|r| r.display().to_string()).collect(),
@@ -110,7 +124,11 @@ pub fn run(cat: &mut Catalog, opts: &RunOptions, progress: &Progress) -> Result<
         hardlinked: dates.hardlinked,
         skipped: dates.skipped,
         skipped_dedup: dates.skipped_dedup,
+        rebucketed: dates.rebucketed,
+        already_sorted: dates.already_sorted,
         dates_manifest: dates.manifest,
+        plan_manifest: dates.plan_manifest,
+        plan_digest: dates.plan_digest,
         elapsed_ms: start.elapsed().as_millis(),
     };
     let manifest = opts.data_dir.join("manifests").join("run.json");
@@ -155,7 +173,10 @@ mod tests {
             data_dir: state.clone(),
             cache_dir: cache,
             apply: false,
+            granularity: Granularity::Week,
             layout: Layout::Flat,
+            managed_out: false,
+            root_filter: None,
         };
         let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
         assert_eq!(report.files_scanned, 1);
@@ -185,7 +206,10 @@ mod tests {
             data_dir: state.clone(),
             cache_dir: cache,
             apply: true,
+            granularity: Granularity::Week,
             layout: Layout::Flat,
+            managed_out: false,
+            root_filter: None,
         };
         let report = run(&mut cat, &opts, &Progress::noop()).unwrap();
         assert_eq!(report.placed, 1);
@@ -225,7 +249,10 @@ mod tests {
             data_dir: dir.join("state"),
             cache_dir: dir.join("cache"),
             apply: true,
+            granularity: Granularity::Week,
             layout: Layout::Flat,
+            managed_out: false,
+            root_filter: None,
         };
         let err = run(&mut cat, &opts, &Progress::noop())
             .unwrap_err()

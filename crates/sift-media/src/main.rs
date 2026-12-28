@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use sift_media_core::catalog::{Catalog, default_catalog_path};
 use sift_media_core::error::{ErrorCode, ErrorRecord, error_code};
 use sift_media_core::progress::{CancelToken, Progress, ProgressMode};
-use sift_media_core::service::{CoreConfig, Engine};
+use sift_media_core::service::{CoreConfig, Engine, allowed_outputs};
 
 const ENVELOPE_SCHEMA_VERSION: u32 = 1;
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -101,6 +101,7 @@ impl Cli {
             Command::Dates { .. } => "dates",
             Command::Audit { .. } => "audit",
             Command::Run { .. } => "run",
+            Command::Sort { .. } => "sort",
             Command::Clean { .. } => "clean",
             Command::Eval { .. } => "eval",
             #[cfg(feature = "semantic")]
@@ -124,6 +125,7 @@ impl Cli {
 struct StatusData {
     #[serde(flatten)]
     catalog: sift_media_core::catalog::Stats,
+    libraries: Vec<sift_media_core::catalog::RootRecord>,
     progress: Option<serde_json::Value>,
 }
 
@@ -289,10 +291,55 @@ fn default_out() -> Result<PathBuf> {
     Ok(Path::new("Sift").to_path_buf())
 }
 
-fn default_data_dir() -> PathBuf {
+fn legacy_data_dir() -> PathBuf {
     ProjectDirs::from("", "", "sift")
         .map(|p| p.data_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("sift-data"))
+}
+
+fn default_config_dir() -> PathBuf {
+    let base = ProjectDirs::from("", "", "sift")
+        .map(|p| p.config_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("sift-config"));
+    #[cfg(target_os = "macos")]
+    {
+        base.join("config")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        base
+    }
+}
+
+fn default_state_dir() -> PathBuf {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("sift");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("sift");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(proj) = ProjectDirs::from("", "", "sift") {
+            return proj.data_dir().join("state");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(proj) = ProjectDirs::from("", "", "sift") {
+            if let Some(base) = proj.data_local_dir().parent() {
+                return base.join("state");
+            }
+            return proj.data_local_dir().join("state");
+        }
+    }
+    legacy_data_dir()
 }
 
 fn default_cache_dir() -> PathBuf {
@@ -301,11 +348,80 @@ fn default_cache_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("sift-cache"))
 }
 
-fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> Result<()> {
+fn resolve_state_dir(cli: &Cli) -> Result<PathBuf> {
+    match (&cli.state_dir, &cli.data_dir) {
+        (Some(state), Some(data)) => {
+            if state != data {
+                return Err(sift_media_core::error::coded(
+                    ErrorCode::InvalidInput,
+                    "--state-dir and --data-dir name different directories; use --state-dir",
+                ));
+            }
+            Ok(state.clone())
+        }
+        (Some(state), None) => Ok(state.clone()),
+        (None, Some(data)) => Ok(data.clone()),
+        (None, None) => {
+            let state = default_state_dir();
+            let legacy = legacy_data_dir();
+            if !state.join("catalog.sqlite").exists() && legacy.join("catalog.sqlite").exists() {
+                Ok(legacy)
+            } else {
+                Ok(state)
+            }
+        }
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn resolve_taxonomy_path(
+    explicit: Option<PathBuf>,
+    config_dir: &Path,
+    out: &Path,
+) -> Result<(PathBuf, Option<String>)> {
+    if let Some(path) = explicit {
+        return Ok((path, None));
+    }
+    let configured = config_dir.join("taxonomy.toml");
+    if configured.is_file() {
+        return Ok((configured, None));
+    }
+    let legacy = out.join("taxonomy.toml");
+    if legacy.is_file() {
+        return Ok((
+            legacy.clone(),
+            Some(format!(
+                "reading legacy taxonomy {}; move it to {} or run `sift taxonomy init`",
+                legacy.display(),
+                configured.display()
+            )),
+        ));
+    }
+    Err(sift_media_core::error::coded(
+        ErrorCode::InvalidInput,
+        format!(
+            "no taxonomy found at {}; run `sift taxonomy init` first",
+            configured.display()
+        ),
+    ))
+}
+
+fn run_status(
+    json: bool,
+    data_dir: &Path,
+    catalog_path: &Path,
+    out: &Path,
+    out_explicit: bool,
+) -> Result<()> {
     let data_lock = lock::DataDirLock::try_acquire(data_dir)?;
     let mut cat = Catalog::open(catalog_path)?;
     if data_lock.is_some() {
-        match apply::reconcile(&mut cat, out) {
+        let outs = allowed_outputs(
+            &cat,
+            out_explicit.then_some(out),
+            (!out_explicit).then_some(out),
+        )?;
+        match apply::reconcile_with_outs(&mut cat, &outs) {
             Ok(r) if r.adopted + r.failed + r.tmp_removed > 0 => {
                 errln!(
                     "{}: {} journal intents adopted, {} failed, {} temp files removed",
@@ -323,8 +439,10 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
         }
         apply::repair_journal_jsonl(&cat, data_dir)?;
     }
+    let libraries = cat.root_records()?;
     let data = StatusData {
         catalog: cat.stats()?,
+        libraries,
         progress: progress::read_state(data_dir),
     };
     let env = Envelope::new("status", data, Vec::new());
@@ -339,6 +457,20 @@ fn run_status(json: bool, data_dir: &Path, catalog_path: &Path, out: &Path) -> R
             s.catalog.media_hashes,
             s.catalog.roots
         );
+        for lib in &s.libraries {
+            let managed = lib
+                .managed_dir
+                .as_deref()
+                .map(|m| format!(" managed: {m}"))
+                .unwrap_or_default();
+            outln!(
+                "  {}: {} ({}){}",
+                style::label("library"),
+                style::paint(style::DIM, &lib.path),
+                lib.id,
+                managed
+            );
+        }
         for m in &s.catalog.models {
             outln!(
                 "  {} {}: {} done, {} frames, {} pending",
@@ -412,8 +544,11 @@ fn run(cli: Cli) -> Result<i32> {
             .num_threads(jobs)
             .build_global()?;
     }
+    let out_explicit = cli.out.is_some();
     let out = cli.out.clone().map(Ok).unwrap_or_else(default_out)?;
-    let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
+    let state_dir = resolve_state_dir(&cli)?;
+    let data_dir = state_dir.clone();
+    let config_dir = cli.config_dir.clone().unwrap_or_else(default_config_dir);
     let cache_dir = cli.cache_dir.clone().unwrap_or_else(default_cache_dir);
     let catalog_path = cli
         .catalog
@@ -431,13 +566,16 @@ fn run(cli: Cli) -> Result<i32> {
         signal_cancel.cancel();
     });
     if matches!(cli.command, Command::Status) {
-        run_status(cli.json, &data_dir, &catalog_path, &out)?;
+        run_status(cli.json, &data_dir, &catalog_path, &out, out_explicit)?;
         return Ok(EXIT_OK);
     }
     let config = CoreConfig {
         data_dir: data_dir.clone(),
         cache_dir: cache_dir.clone(),
+        config_dir: Some(config_dir.clone()),
         out_dir: out.clone(),
+        out_explicit,
+        root: cli.root.clone(),
         roots: Vec::new(),
         catalog: Some(catalog_path.clone()),
         model_dir: Some(model_base.clone()),
@@ -458,6 +596,7 @@ fn run(cli: Cli) -> Result<i32> {
         }
     }
 
+    let command_name = cli.command_name();
     match cli.command {
         Command::Scan { roots } => {
             let progress =
@@ -719,11 +858,18 @@ fn run(cli: Cli) -> Result<i32> {
         Command::Dates {
             granularity,
             layout,
+            plan,
             apply,
         } => {
             let progress =
                 Progress::new_with_cancel("dates", &data_dir, progress_mode, cancel.clone());
-            let report = engine.dates(granularity.into(), layout.into(), apply, &progress)?;
+            let report = engine.dates_with_plan(
+                granularity.into(),
+                layout.into(),
+                apply,
+                plan.as_deref(),
+                &progress,
+            )?;
             progress.finish();
             let errors = report.errors.clone();
             if !errors.is_empty() {
@@ -737,7 +883,7 @@ fn run(cli: Cli) -> Result<i32> {
                     style::paint(style::WARN, "dry-run")
                 };
                 outln!(
-                    "{status}: dates ({}/{}) {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped, {} errors -> {}",
+                    "{status}: dates ({}/{}) {} files, {} dated, {} undated, {} groups, {} moved ({} copied cross-volume, {} linked), {} rebucketed, {} already sorted, {} skipped, {} dedup skipped, {} errors -> {}",
                     style::paint(style::BOLD, &r.granularity),
                     style::paint(style::BOLD, &r.layout),
                     r.total_files,
@@ -747,23 +893,57 @@ fn run(cli: Cli) -> Result<i32> {
                     r.placed,
                     r.copied,
                     r.hardlinked,
+                    r.rebucketed,
+                    r.already_sorted,
                     r.skipped,
                     r.skipped_dedup,
                     r.errors.len(),
                     style::paint(style::DIM, &r.manifest)
                 );
                 if !r.applied {
+                    let shown = r.groups.len().min(10);
+                    for g in r.groups.iter().take(shown) {
+                        let sample = g
+                            .items
+                            .iter()
+                            .find(|i| i.action == "planned")
+                            .or_else(|| g.items.first())
+                            .map(|i| i.dst.as_str())
+                            .unwrap_or("");
+                        outln!(
+                            "  {}: {} files, e.g. {}",
+                            style::paint(style::BOLD, &g.label),
+                            g.count,
+                            style::paint(style::DIM, sample)
+                        );
+                    }
+                    if r.groups.len() > shown {
+                        outln!(
+                            "  ... {} more groups in {}",
+                            r.groups.len() - shown,
+                            r.manifest
+                        );
+                    }
                     outln!(
-                        "  {}: rerun with {} to move files into {}",
+                        "  {}: plan {}; rerun with {} to move files into {}",
                         style::paint(style::ACCENT, "next"),
+                        style::paint(style::DIM, &r.plan_manifest),
                         style::paint(style::BOLD, "--apply"),
-                        style::paint(style::DIM, out.display())
+                        style::paint(style::DIM, &r.out)
                     );
                 }
             })?;
         }
         Command::Doctor { model } => {
-            let report = engine.doctor(model.as_deref())?;
+            let mut report = engine.doctor(model.as_deref())?;
+            let default_state = default_state_dir();
+            if data_dir == legacy_data_dir() && default_state != data_dir {
+                report.warnings.push(format!(
+                    "using legacy state directory {}; new default is {}; move state when no sift process is running",
+                    data_dir.display(),
+                    default_state.display()
+                ));
+            }
             let warnings = report.warnings.clone();
             let env = Envelope::new("doctor", report, Vec::new()).with_warnings(warnings);
             emit(cli.json, &env, |r| {
@@ -783,14 +963,20 @@ fn run(cli: Cli) -> Result<i32> {
                     )
                 );
                 outln!(
-                    "  {}: {}",
+                    "  {}: {} ({})",
                     style::label("output"),
-                    style::paint(style::DIM, &r.out)
+                    style::paint(style::DIM, &r.out),
+                    r.out_mode
                 );
                 outln!(
                     "  {}: {}",
-                    style::label("data"),
-                    style::paint(style::DIM, &r.data_dir)
+                    style::label("state"),
+                    style::paint(style::DIM, &r.state_dir)
+                );
+                outln!(
+                    "  {}: {}",
+                    style::label("config"),
+                    style::paint(style::DIM, &r.config_dir)
                 );
                 outln!(
                     "  {}: {}",
@@ -859,11 +1045,17 @@ fn run(cli: Cli) -> Result<i32> {
                     } else {
                         style::paint(style::ERROR, "OFFLINE")
                     };
+                    let managed = root
+                        .managed_dir
+                        .as_deref()
+                        .map(|m| format!(", managed: {m}"))
+                        .unwrap_or_default();
                     outln!(
-                        "  {}: {status}: {} ({})",
+                        "  {}: {status}: {} ({}{})",
                         style::label("root"),
                         style::paint(style::DIM, &root.path),
-                        root.id
+                        root.id,
+                        managed
                     );
                 }
                 outln!(
@@ -901,14 +1093,28 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Command::Run {
             roots,
+            granularity,
+            layout,
+            apply,
+        }
+        | Command::Sort {
+            roots,
+            granularity,
             layout,
             apply,
         } => {
+            let command = command_name;
             let progress =
-                Progress::new_with_cancel("run", &data_dir, progress_mode, cancel.clone());
-            let report = engine.run(&roots, layout.into(), apply, &progress)?;
+                Progress::new_with_cancel(command, &data_dir, progress_mode, cancel.clone());
+            let report = engine.run_with_granularity(
+                &roots,
+                granularity.into(),
+                layout.into(),
+                apply,
+                &progress,
+            )?;
             progress.finish();
-            let env = Envelope::new("run", report, Vec::new());
+            let env = Envelope::new(command, report, Vec::new());
             emit(cli.json, &env, |r| {
                 let status = if r.applied {
                     style::paint(style::SUCCESS, "ok")
@@ -916,9 +1122,10 @@ fn run(cli: Cli) -> Result<i32> {
                     style::paint(style::WARN, "dry-run")
                 };
                 outln!(
-                    "{status}: run ({}/{}): {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} moved ({} copied cross-volume, {} linked), {} skipped, {} dedup skipped",
+                    "{status}: {} ({}/{}): {} files scanned ({} images, {} videos), {} duplicate groups / {} copies ({} bytes reclaimable), dates {} files ({} dated, {} undated, {} groups), {} moved ({} copied cross-volume, {} linked), {} rebucketed, {} already sorted, {} skipped, {} dedup skipped -> {}",
+                    command,
+                    style::paint(style::BOLD, &r.granularity),
                     style::paint(style::BOLD, &r.layout),
-                    style::paint(style::BOLD, "month"),
                     r.files_scanned,
                     r.images,
                     r.videos,
@@ -932,15 +1139,19 @@ fn run(cli: Cli) -> Result<i32> {
                     r.placed,
                     r.copied,
                     r.hardlinked,
+                    r.rebucketed,
+                    r.already_sorted,
                     r.skipped,
-                    r.skipped_dedup
+                    r.skipped_dedup,
+                    style::paint(style::DIM, &r.out)
                 );
                 if !r.applied {
                     outln!(
-                        "  {}: rerun with {} to move files into {}",
+                        "  {}: rerun with {} to apply {} (plan {})",
                         style::paint(style::ACCENT, "next"),
                         style::paint(style::BOLD, "--apply"),
-                        style::paint(style::DIM, &r.out)
+                        command,
+                        style::paint(style::DIM, &r.plan_manifest)
                     );
                 }
                 outln!(
@@ -1011,7 +1222,7 @@ fn run(cli: Cli) -> Result<i32> {
         Command::Taxonomy {
             command: TaxonomyCommand::Init { file, force },
         } => {
-            let path = file.unwrap_or_else(|| PathBuf::from("taxonomy.toml"));
+            let path = file.unwrap_or_else(|| config_dir.join("taxonomy.toml"));
             let written = engine.taxonomy_init(&path, force)?;
             let bytes = std::fs::metadata(&written)?.len();
             let data = serde_json::json!({"path": written.to_string_lossy(), "bytes": bytes});
@@ -1026,6 +1237,13 @@ fn run(cli: Cli) -> Result<i32> {
         }
         #[cfg(feature = "semantic")]
         Command::Classify { taxonomy, model } => {
+            let (taxonomy, legacy_warning) = resolve_taxonomy_path(taxonomy, &config_dir, &out)?;
+            let warnings: Vec<String> = legacy_warning.into_iter().collect();
+            if !cli.json {
+                for w in &warnings {
+                    style::warning(w);
+                }
+            }
             let progress =
                 Progress::new_with_cancel("classify", &data_dir, progress_mode, cancel.clone());
             let report = engine.classify(taxonomy, model.as_deref(), &progress)?;
@@ -1034,7 +1252,7 @@ fn run(cli: Cli) -> Result<i32> {
             if !errors.is_empty() {
                 exit_code = EXIT_PARTIAL;
             }
-            let env = Envelope::new("classify", report, errors);
+            let env = Envelope::new("classify", report, errors).with_warnings(warnings);
             emit(cli.json, &env, |r| {
                 let accepted: usize = r
                     .counts
@@ -1061,6 +1279,13 @@ fn run(cli: Cli) -> Result<i32> {
             model,
             apply,
         } => {
+            let (taxonomy, legacy_warning) = resolve_taxonomy_path(taxonomy, &config_dir, &out)?;
+            let warnings: Vec<String> = legacy_warning.into_iter().collect();
+            if !cli.json {
+                for w in &warnings {
+                    style::warning(w);
+                }
+            }
             let progress =
                 Progress::new_with_cancel("organize", &data_dir, progress_mode, cancel.clone());
             let report = engine.organize(taxonomy, model.as_deref(), apply, &progress)?;
@@ -1069,7 +1294,7 @@ fn run(cli: Cli) -> Result<i32> {
             if !errors.is_empty() {
                 exit_code = EXIT_PARTIAL;
             }
-            let env = Envelope::new("organize", report, errors);
+            let env = Envelope::new("organize", report, errors).with_warnings(warnings);
             emit(cli.json, &env, |r| {
                 let status = if r.applied {
                     style::paint(style::SUCCESS, "ok")

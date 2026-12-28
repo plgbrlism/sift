@@ -108,7 +108,12 @@
         "groups",
         "errors",
         "manifest",
-        "elapsed_ms"
+        "elapsed_ms",
+        "out",
+        "rebucketed",
+        "already_sorted",
+        "plan_manifest",
+        "plan_digest"
       ],
       "additionalProperties": true
     }

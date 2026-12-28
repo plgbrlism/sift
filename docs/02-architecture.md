@@ -9,7 +9,8 @@ sift is a local Rust CLI for fast, reversible date-bucket sorting. Deduplication
 
 ```text
 scan -> catalog (SQLite + content hashes + capture dates)
-  ├─ dates -> dates.json -> apply moves into Dates/<label>/ (flat default; preserve keeps <folder>/<rel>)
+  ├─ sort/run -> scan + exact dedup plan + dates preview/apply (primary)
+  ├─ dates -> dates.plan.json (digest) + dates.json -> apply moves into <managed>/Dates/<label>/ (flat default; preserve keeps <folder>/<rel>)
   ├─ dedup plan -> dedup.plan.json -> review decisions -> clean --apply (OS trash) / dedup apply (staged moves)
   └─ semantic opt-in -> embeddings -> clusters/taxonomy -> Tags/<tag>/<folder>/<rel>
 
@@ -18,10 +19,12 @@ The date sorter is the primary workflow. Deduplication supports cleanup before o
 
 ## Storage
 
-- Media output (`--out`, default platform Pictures `Sift`) contains media only.
-- State lives in platform data dir (`sift`): `catalog.sqlite`, `.sift.lock`, `progress.json`, `manifests/`, `doctor/` (bounded, path-redacted support bundle).
-- Cache lives in platform cache dir (`sift`): frames, indexes, models.
-- Data/cache dirs are separate from output.
+- Media output: `<root>/Sift/` per library root by default, or explicit `--out DIR`. Contains media only.
+- One reserved managed directory name per root, `Sift/`, with `Dates/`, `Duplicates/Staged/`, `Tags/`, and `Groups/`.
+- State lives in the platform state dir (`sift`): `catalog.sqlite`, `.sift.lock`, `progress.json`, `manifests/` (including `dates.plan.json`), `doctor/` (bounded, path-redacted support bundle).
+- Config lives in the platform config dir (`sift`): user-edited `taxonomy.toml`.
+- Cache lives in the platform cache dir (`sift`): frames, indexes, models.
+- Config, state, and cache are separate from media.
 
 ## Moves and journal
 
@@ -36,7 +39,7 @@ The date sorter is the primary workflow. Deduplication supports cleanup before o
 ## Output tree
 
 ```text
-<out>/
+<root>/Sift/  (or <out>/ with --out)
   Dates/YYYY/<file>
   Dates/YYYY-MM/<file>
   Dates/YYYY-MM/week-N/<file>
@@ -48,10 +51,11 @@ The date sorter is the primary workflow. Deduplication supports cleanup before o
   Groups/<group-id>/<folder-name>/<relative-path>
 ```
 
-Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoable.
+Owned managed trees are excluded from scans and planning, and catalog rows stay intact. Unknown existing `<root>/Sift/` conflicts. Re-bucketing moves catalog-known files already under managed `Dates/` when granularity or layout changes. Legacy `_staging`, `_quarantine`, `sorted`, and `_review` journals remain undoable.
 
 ## Review decisions
 
+- `dates.plan.json` carries schema v1, granularity, layout, managed mode, selected root, output root, per-file items (source path, hash, destination, action/status), and a BLAKE3 `digest`. Apply verifies it before mutation.
 - `dedup.plan.json` carries schema v2, policy v1, algorithm v2, sorted scan roots, match thresholds, per-file content hashes, and a BLAKE3 `digest`. Groups carry `kind`, `keeper`, `copies`, `review_only`. Only `exact` groups have `review_only=false`; `creation`, `resized`, `similar`, and `video` are review-only.
 - `apply` and `clean` validate plan versions, thresholds, digest, roots, catalog file hashes/size/mtime, and policy consistency before mutation; edited or stale plans fail closed.
 - `review list` prints groups with stable ids, keeper/copy resolution, per-copy states, and match distance against the keeper (dHash bits and luma MAD; `null`/unknown without signatures). `review keep|remove` writes schema v4 `keep`/`remove`/`undecided` states with `plan_digest`; old versions (v3 and earlier), digest mismatches, stale groups, invalid paths, or changed kind/keeper/copies fail validation.

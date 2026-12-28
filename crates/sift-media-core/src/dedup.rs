@@ -8,7 +8,7 @@ use crate::catalog::{Catalog, VideoFrameSig};
 use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::progress::Progress;
 use crate::signature::{Signature, compute};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const resized_max_bits: u32 = 4;
 pub const resized_max_mad: f32 = 0.5;
@@ -903,7 +903,7 @@ pub fn plan(
     frames_dir: &Path,
     progress: &Progress,
 ) -> Result<Plan> {
-    plan_inner(cat, kinds, frames_dir, None, progress)
+    plan_with_options(cat, kinds, frames_dir, &[], None, progress)
 }
 
 pub fn plan_excluding_out(
@@ -914,14 +914,38 @@ pub fn plan_excluding_out(
     progress: &Progress,
 ) -> Result<Plan> {
     let out = crate::fsutil::resolve_existing(out);
-    plan_inner(cat, kinds, frames_dir, Some(&out), progress)
+    plan_with_options(cat, kinds, frames_dir, &[out], None, progress)
+}
+
+pub fn plan_with_options(
+    cat: &mut Catalog,
+    kinds: &[String],
+    frames_dir: &Path,
+    excludes: &[PathBuf],
+    root_filter: Option<&Path>,
+    progress: &Progress,
+) -> Result<Plan> {
+    let excludes: Vec<PathBuf> = excludes
+        .iter()
+        .map(|p| crate::fsutil::resolve_existing(p))
+        .collect();
+    let root_filter = root_filter.map(crate::fsutil::resolve_existing);
+    plan_inner(
+        cat,
+        kinds,
+        frames_dir,
+        &excludes,
+        root_filter.as_deref(),
+        progress,
+    )
 }
 
 fn plan_inner(
     cat: &mut Catalog,
     kinds: &[String],
     frames_dir: &Path,
-    out: Option<&Path>,
+    excludes: &[PathBuf],
+    root_filter: Option<&Path>,
     progress: &Progress,
 ) -> Result<Plan> {
     progress.check_cancel()?;
@@ -950,13 +974,13 @@ fn plan_inner(
     });
 
     let keep = |rows: Vec<Row>| -> Vec<Row> {
-        match out {
-            Some(out) => rows
-                .into_iter()
-                .filter(|r| !Path::new(&r.path).starts_with(out))
-                .collect(),
-            None => rows,
-        }
+        rows.into_iter()
+            .filter(|r| {
+                let p = Path::new(&r.path);
+                !excludes.iter().any(|out| p.starts_with(out))
+                    && root_filter.is_none_or(|root| p.starts_with(root))
+            })
+            .collect()
     };
     let all_rows = keep(cat.dedup_rows()?);
     let image_rows = keep(cat.image_rows()?);

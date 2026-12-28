@@ -47,14 +47,17 @@ struct RootScan {
 
 fn walk_roots(
     roots: &[PathBuf],
-    out: Option<&Path>,
+    excludes: &[PathBuf],
     progress: &Progress,
 ) -> (Vec<Entry>, usize, Vec<ScanError>, Vec<RootScan>) {
     let mut entries = Vec::new();
     let mut skipped = 0usize;
     let mut errors = Vec::new();
     let mut scans = Vec::new();
-    let out_canon = out.map(fsutil::resolve_existing);
+    let excludes: Vec<PathBuf> = excludes
+        .iter()
+        .map(|p| fsutil::resolve_existing(p))
+        .collect();
     for root in roots {
         if progress.is_cancelled() {
             break;
@@ -79,16 +82,20 @@ fn walk_roots(
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(root));
         let mut complete = true;
-        let out_filter = out_canon.clone();
-        let iter: Box<dyn Iterator<Item = walkdir::Result<walkdir::DirEntry>>> = match out_filter {
-            Some(oc) => Box::new(
-                WalkDir::new(&scan_root)
-                    .follow_links(false)
-                    .into_iter()
-                    .filter_entry(move |e| !e.path().starts_with(&oc)),
-            ),
-            None => Box::new(WalkDir::new(&scan_root).follow_links(false).into_iter()),
-        };
+        let exclude_filter = excludes.clone();
+        let iter: Box<dyn Iterator<Item = walkdir::Result<walkdir::DirEntry>>> =
+            if exclude_filter.is_empty() {
+                Box::new(WalkDir::new(&scan_root).follow_links(false).into_iter())
+            } else {
+                Box::new(
+                    WalkDir::new(&scan_root)
+                        .follow_links(false)
+                        .into_iter()
+                        .filter_entry(move |e| {
+                            !exclude_filter.iter().any(|ex| e.path().starts_with(ex))
+                        }),
+                )
+            };
         for item in iter {
             if progress.is_cancelled() {
                 complete = false;
@@ -228,7 +235,7 @@ pub fn scan(
     jobs: Option<usize>,
     progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
-    scan_impl(cat, roots, None, jobs, progress)
+    scan_impl(cat, roots, &[], jobs, progress)
 }
 
 /// Scan while skipping the output directory, even if it sits under a root.
@@ -239,21 +246,35 @@ pub fn scan_with_out(
     jobs: Option<usize>,
     progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
-    scan_impl(cat, roots, Some(out), jobs, progress)
+    scan_impl(cat, roots, &[out.to_path_buf()], jobs, progress)
+}
+
+/// Scan while skipping any number of sift-managed output directories.
+pub fn scan_with_excludes(
+    cat: &mut Catalog,
+    roots: &[PathBuf],
+    excludes: &[PathBuf],
+    jobs: Option<usize>,
+    progress: &Progress,
+) -> Result<(ScanReport, Vec<ScanError>)> {
+    scan_impl(cat, roots, excludes, jobs, progress)
 }
 
 fn scan_impl(
     cat: &mut Catalog,
     roots: &[PathBuf],
-    out: Option<&Path>,
+    excludes: &[PathBuf],
     _jobs: Option<usize>,
     progress: &Progress,
 ) -> Result<(ScanReport, Vec<ScanError>)> {
     progress.check_cancel()?;
     cat.add_roots(roots)?;
     progress.set_phase("walk", 0, "files");
-    let out_canon = out.map(fsutil::resolve_existing);
-    let (entries, skipped, mut errors, scans) = walk_roots(roots, out, progress);
+    let excludes_canon: Vec<PathBuf> = excludes
+        .iter()
+        .map(|p| fsutil::resolve_existing(p))
+        .collect();
+    let (entries, skipped, mut errors, scans) = walk_roots(roots, excludes, progress);
     progress.check_cancel()?;
     let cached = cat.cached_files()?;
     let mut report = ScanReport {
@@ -458,8 +479,7 @@ fn scan_impl(
         if !scan.complete {
             continue;
         }
-        report.pruned +=
-            cat.prune_missing_under(Path::new(&scan.path), &seen, out_canon.as_deref())?;
+        report.pruned += cat.prune_missing_under(Path::new(&scan.path), &seen, &excludes_canon)?;
     }
     report.unique_hashes = cat.stats()?.unique_hashes as usize;
     Ok((report, errors))

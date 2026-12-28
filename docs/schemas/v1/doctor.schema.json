@@ -114,7 +114,10 @@
         "lock_held",
         "disk_free_bytes",
         "disk_total_bytes",
-        "bundle_redacted"
+        "bundle_redacted",
+        "out_mode",
+        "state_dir",
+        "config_dir"
       ],
       "additionalProperties": true
     }

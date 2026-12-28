@@ -43,11 +43,23 @@ pub enum CliAuditFormat {
     about = "Local zero-token photo and video sorter"
 )]
 pub struct Cli {
-    /// media output root only, for dated moves (default: platform Pictures/Sift)
+    /// explicit media output root; default sorts in place under <root>/Sift
     #[arg(long, global = true, env = "SIFT_OUT")]
     pub out: Option<PathBuf>,
 
-    /// state directory for catalog, manifests, journal, doctor (default: platform data dir)
+    /// library root selector when the catalog has multiple roots
+    #[arg(long, global = true)]
+    pub root: Option<PathBuf>,
+
+    /// config directory for taxonomy.toml (default: platform config dir)
+    #[arg(long, global = true, env = "SIFT_CONFIG_DIR")]
+    pub config_dir: Option<PathBuf>,
+
+    /// state directory for catalog, manifests, journal, doctor (default: platform state dir)
+    #[arg(long, global = true, env = "SIFT_STATE_DIR")]
+    pub state_dir: Option<PathBuf>,
+
+    /// compatibility alias for --state-dir (default: platform state dir)
     #[arg(long, global = true, env = "SIFT_DATA_DIR")]
     pub data_dir: Option<PathBuf>,
 
@@ -120,6 +132,9 @@ pub enum Command {
         /// destination layout under the date folder
         #[arg(long, value_enum, default_value = "flat")]
         layout: CliLayout,
+        /// apply a reviewed dates plan; fails if the plan is stale
+        #[arg(long)]
+        plan: Option<PathBuf>,
         /// move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)
         #[arg(long)]
         apply: bool,
@@ -133,14 +148,31 @@ pub enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// one-command workflow: scan, dedup plan, week date sort (dry-run unless --apply)
+    /// one-command workflow: scan, dedup plan, date sort (dry-run unless --apply)
     Run {
         #[arg(required = true)]
         roots: Vec<PathBuf>,
+        /// group granularity
+        #[arg(long, value_enum, default_value = "week")]
+        granularity: CliGranularity,
         /// destination layout under the date folder
         #[arg(long, value_enum, default_value = "flat")]
         layout: CliLayout,
         /// move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)
+        #[arg(long)]
+        apply: bool,
+    },
+    /// primary workflow alias for run: scan, exact dedup plan, date sort
+    Sort {
+        #[arg(required = true)]
+        roots: Vec<PathBuf>,
+        /// group granularity
+        #[arg(long, value_enum, default_value = "week")]
+        granularity: CliGranularity,
+        /// destination layout under the date folder
+        #[arg(long, value_enum, default_value = "flat")]
+        layout: CliLayout,
+        /// move files into the managed date tree; dry-run by default
         #[arg(long)]
         apply: bool,
     },
@@ -175,7 +207,7 @@ pub enum Command {
     /// experimental: classify embedded media against a taxonomy using prompts/examples
     Classify {
         #[arg(long)]
-        taxonomy: PathBuf,
+        taxonomy: Option<PathBuf>,
         #[arg(long)]
         model: Option<String>,
     },
@@ -183,7 +215,7 @@ pub enum Command {
     /// experimental: copy classified media into Tags/<category>/ and Tags/Unknown/
     Organize {
         #[arg(long)]
-        taxonomy: PathBuf,
+        taxonomy: Option<PathBuf>,
         #[arg(long)]
         model: Option<String>,
         /// actually create files and journal entries; default is dry-run plan

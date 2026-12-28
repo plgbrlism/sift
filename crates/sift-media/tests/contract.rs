@@ -74,6 +74,36 @@ impl Sandbox {
     fn root_arg(&self) -> String {
         self.root.to_string_lossy().into_owned()
     }
+
+    fn cmd_in_place(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sift"));
+        c.arg("--state-dir")
+            .arg(&self.data)
+            .arg("--config-dir")
+            .arg(self.dir.join("config"))
+            .arg("--cache-dir")
+            .arg(&self.cache)
+            .args(["--progress", "never"])
+            .args(args);
+        c
+    }
+
+    fn run_in_place(&self, args: &[&str]) -> Output {
+        self.cmd_in_place(args).output().unwrap()
+    }
+
+    fn ok_json_in_place(&self, args: &[&str]) -> Value {
+        let out = self.run_in_place(args);
+        assert!(
+            out.status.success(),
+            "sift {:?} exit {:?}: {}\n{}",
+            args,
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        parse_one_json(&out.stdout)
+    }
 }
 
 impl Drop for Sandbox {
@@ -381,6 +411,8 @@ fn command_schemas_validate_representative_outputs() {
     assert_schema("doctor", &v);
     let v = s.ok_json(&["run", &s.root_arg(), "--json"]);
     assert_schema("run", &v);
+    let v = s.ok_json(&["sort", &s.root_arg(), "--json"]);
+    assert_schema("sort", &v);
     let v = s.ok_json(&["dedup", "apply", "--json"]);
     assert_schema("dedup apply", &v);
 }
@@ -467,8 +499,8 @@ fn help_and_generated_artifacts_match_cli() {
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
     for cmd in [
-        "scan", "status", "dedup", "review", "doctor", "dates", "audit", "run", "clean", "eval",
-        "undo",
+        "scan", "status", "dedup", "review", "doctor", "dates", "audit", "run", "sort", "clean",
+        "eval", "undo",
     ] {
         assert!(help.contains(cmd), "help missing command {cmd}");
     }
@@ -483,6 +515,7 @@ fn help_and_generated_artifacts_match_cli() {
         "sift dates",
         "sift audit",
         "sift run",
+        "sift sort",
         "sift clean",
         "sift eval",
         "sift undo",
@@ -508,4 +541,268 @@ fn help_and_generated_artifacts_match_cli() {
     assert!(bash.contains("dedup"));
     let man = fs::read_to_string(generated.join("man/sift.1")).unwrap();
     assert!(man.contains(".TH sift 1"));
+}
+
+#[test]
+fn in_place_sort_rebuckets_in_place_and_undo_restores_originals() {
+    let s = Sandbox::new("inplace");
+    let a = s.root.join("IMG_20240101_011233.jpg");
+    let b_dir = s.root.join("nested");
+    fs::create_dir_all(&b_dir).unwrap();
+    let b = b_dir.join("IMG_20240215_120000.jpg");
+    fs::write(&a, b"one").unwrap();
+    fs::write(&b, b"two").unwrap();
+
+    let v = s.ok_json_in_place(&["sort", &s.root_arg(), "--json"]);
+    assert_schema("sort", &v);
+    assert_eq!(v["data"]["applied"], false);
+    assert_eq!(
+        v["data"]["out"],
+        s.root.join("Sift").to_string_lossy().as_ref()
+    );
+    assert_eq!(v["data"]["placed"], 0);
+    assert!(
+        !s.root.join("Sift").exists(),
+        "dry-run must not create Sift"
+    );
+
+    let v = s.ok_json_in_place(&["sort", &s.root_arg(), "--apply", "--json"]);
+    assert_eq!(v["data"]["placed"], 2);
+    let week_a = s
+        .root
+        .join("Sift/Dates/2024-01/week-1/IMG_20240101_011233.jpg");
+    let week_b = s
+        .root
+        .join("Sift/Dates/2024-02/week-3/IMG_20240215_120000.jpg");
+    assert!(week_a.is_file() && week_b.is_file());
+    assert!(!a.exists() && !b.exists());
+
+    let v = s.ok_json_in_place(&["scan", &s.root_arg(), "--json"]);
+    assert_eq!(v["data"]["files_found"], 0, "managed tree must be excluded");
+    assert_eq!(v["data"]["pruned"], 0);
+
+    let v = s.ok_json_in_place(&["sort", &s.root_arg(), "--apply", "--json"]);
+    assert_eq!(v["data"]["placed"], 0);
+    assert_eq!(v["data"]["already_sorted"], 2);
+
+    let v = s.ok_json_in_place(&["dates", "--granularity", "month", "--apply", "--json"]);
+    assert_schema("dates", &v);
+    assert_eq!(v["data"]["rebucketed"], 2);
+    let month_a = s.root.join("Sift/Dates/2024-01/IMG_20240101_011233.jpg");
+    let month_b = s.root.join("Sift/Dates/2024-02/IMG_20240215_120000.jpg");
+    assert!(month_a.is_file() && month_b.is_file());
+
+    let v = s.ok_json_in_place(&["undo", "--json"]);
+    assert_schema("undo", &v);
+    assert_eq!(v["data"]["restored"], 4);
+    assert!(
+        a.is_file() && b.is_file(),
+        "undo must restore original paths"
+    );
+    assert!(!month_a.exists() && !month_b.exists());
+}
+
+#[test]
+fn in_place_unknown_sift_directory_conflicts_without_touching_media() {
+    let s = Sandbox::new("siftcollision");
+    let dir = s.root.join("Sift");
+    fs::create_dir_all(&dir).unwrap();
+    let user_file = dir.join("IMG_20240101_011233.jpg");
+    fs::write(&user_file, b"user").unwrap();
+    s.ok_json_in_place(&["scan", &s.root_arg(), "--json"]);
+    let out = s.run_in_place(&["sort", &s.root_arg(), "--apply", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_one_json(&out.stdout);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["errors"][0]["code"], "conflict");
+    assert_eq!(fs::read(&user_file).unwrap(), b"user");
+}
+
+#[test]
+fn multi_root_in_place_requires_root_selector_and_rejects_shared_run() {
+    let s = Sandbox::new("multiroot");
+    let r1 = s.root.join("a");
+    let r2 = s.root.join("b");
+    fs::create_dir_all(&r1).unwrap();
+    fs::create_dir_all(&r2).unwrap();
+    fs::write(r1.join("IMG_20240101_011233.jpg"), b"a").unwrap();
+    fs::write(r2.join("IMG_20240202_011233.jpg"), b"b").unwrap();
+    let r1s = r1.to_string_lossy().into_owned();
+    let r2s = r2.to_string_lossy().into_owned();
+    let v = s.ok_json_in_place(&["scan", &r1s, &r2s, "--json"]);
+    assert_schema("scan", &v);
+
+    let out = s.run_in_place(&["dates", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let v = parse_one_json(&out.stdout);
+    assert_eq!(v["errors"][0]["code"], "invalid_input");
+
+    let v = s.ok_json_in_place(&["dates", "--root", &r1s, "--json"]);
+    assert_schema("dates", &v);
+    assert_eq!(v["data"]["total_files"], 1);
+    assert_eq!(v["data"]["out"], r1.join("Sift").to_string_lossy().as_ref());
+
+    let out = s.run_in_place(&["sort", &r1s, &r2s, "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn dates_plan_digest_is_bound_and_stale_plan_refused_without_mutation() {
+    let s = Sandbox::new("datesplan");
+    let a = s.root.join("IMG_20240101_011233.jpg");
+    fs::write(&a, b"a").unwrap();
+    s.ok_json_in_place(&["scan", &s.root_arg(), "--json"]);
+    let v = s.ok_json_in_place(&["dates", "--json"]);
+    let plan_path = v["data"]["plan_manifest"].as_str().unwrap().to_string();
+    assert!(
+        fs::read_to_string(&plan_path)
+            .unwrap()
+            .contains(&v["data"]["plan_digest"].as_str().unwrap().to_string())
+    );
+
+    let b = s.root.join("IMG_20240404_011233.jpg");
+    fs::write(&b, b"b").unwrap();
+    s.ok_json_in_place(&["scan", &s.root_arg(), "--json"]);
+    let out = s.run_in_place(&["dates", "--plan", &plan_path, "--apply", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_one_json(&out.stdout);
+    assert_eq!(v["errors"][0]["code"], "source_changed");
+    assert!(a.is_file() && b.is_file(), "stale plan must not move media");
+    assert!(
+        !s.root.join("Sift").exists(),
+        "stale apply must not create managed tree"
+    );
+
+    let v = s.ok_json_in_place(&["dates", "--json"]);
+    let plan_path = v["data"]["plan_manifest"].as_str().unwrap().to_string();
+    let v = s.ok_json_in_place(&["dates", "--plan", &plan_path, "--apply", "--json"]);
+    assert_eq!(v["data"]["placed"], 2);
+}
+
+#[test]
+fn state_dir_alias_and_conflicting_flags_fail_closed() {
+    let s = Sandbox::new("statedir");
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .arg("--state-dir")
+        .arg(&s.data)
+        .arg("--config-dir")
+        .arg(s.dir.join("config"))
+        .arg("--cache-dir")
+        .arg(&s.cache)
+        .args(["--progress", "never", "status", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = parse_one_json(&out.stdout);
+    assert_schema("status", &v);
+    assert!(s.data.join("catalog.sqlite").is_file());
+
+    let other = s.dir.join("other-state");
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .arg("--state-dir")
+        .arg(&s.data)
+        .arg("--data-dir")
+        .arg(&other)
+        .args(["--progress", "never", "status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let v = parse_one_json(&out.stdout);
+    assert_eq!(v["errors"][0]["code"], "invalid_input");
+    assert!(!other.exists());
+}
+
+#[cfg(feature = "semantic")]
+#[test]
+fn taxonomy_init_uses_config_dir_and_missing_taxonomy_has_hint() {
+    let s = Sandbox::new("configtax");
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .current_dir(&s.dir)
+        .arg("--state-dir")
+        .arg(&s.data)
+        .arg("--config-dir")
+        .arg(s.dir.join("config"))
+        .arg("--cache-dir")
+        .arg(&s.cache)
+        .args(["--progress", "never", "taxonomy", "init", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.dir.join("config").join("taxonomy.toml").is_file());
+    assert!(!s.dir.join("taxonomy.toml").exists(), "must not write cwd");
+    assert!(
+        !s.out.join("taxonomy.toml").exists(),
+        "must not write media root"
+    );
+
+    let s2 = Sandbox::new("configtaxmissing");
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .current_dir(&s2.dir)
+        .arg("--state-dir")
+        .arg(&s2.data)
+        .arg("--config-dir")
+        .arg(s2.dir.join("config"))
+        .arg("--cache-dir")
+        .arg(&s2.cache)
+        .args(["--progress", "never", "classify", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("sift taxonomy init"), "{text}");
+}
+
+#[test]
+fn in_place_preserve_rebucket_keeps_relative_path_without_nesting_managed_tree() {
+    let s = Sandbox::new("preserverebucket");
+    let nested = s.root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let src = nested.join("IMG_20240505_140000.jpg");
+    fs::write(&src, b"preserve").unwrap();
+    let v = s.ok_json_in_place(&[
+        "sort",
+        &s.root_arg(),
+        "--layout",
+        "preserve",
+        "--apply",
+        "--json",
+    ]);
+    assert_eq!(v["data"]["placed"], 1);
+    let week = s
+        .root
+        .join("Sift/Dates/2024-05/week-1/root/nested/IMG_20240505_140000.jpg");
+    assert!(week.is_file(), "missing {}", week.display());
+    let v = s.ok_json_in_place(&[
+        "dates",
+        "--granularity",
+        "month",
+        "--layout",
+        "preserve",
+        "--apply",
+        "--json",
+    ]);
+    assert_eq!(v["data"]["rebucketed"], 1);
+    let month = s
+        .root
+        .join("Sift/Dates/2024-05/root/nested/IMG_20240505_140000.jpg");
+    assert!(month.is_file(), "missing {}", month.display());
+    assert!(!week.exists());
 }

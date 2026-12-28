@@ -66,7 +66,9 @@ jobs:
 
       - name: semantic feature tests
         if: runner.os != 'macOS'
-        run: cargo test --locked --features semantic -p sift-media-core
+        run: |
+          cargo test --locked --features semantic -p sift-media-core
+          cargo test --locked --features semantic -p sift-media --test contract
 
       - name: smoke test (unix)
         if: runner.os != 'Windows'
@@ -74,7 +76,8 @@ jobs:
           ./target/release/sift --version
           ./target/release/sift --help
           d="$(mktemp -d)"
-          ./target/release/sift --out "$d/media" --data-dir "$d/data" --cache-dir "$d/cache" status
+          ./target/release/sift --state-dir "$d/state" --config-dir "$d/config" --cache-dir "$d/cache" status
+          test -f "$d/state/catalog.sqlite"
           rm -rf "$d"
 
       - name: smoke test (windows)
@@ -84,7 +87,8 @@ jobs:
           .\target\release\sift.exe --version
           .\target\release\sift.exe --help
           $d = Join-Path $env:RUNNER_TEMP ("sift-smoke-" + [guid]::NewGuid().ToString("N"))
-          .\target\release\sift.exe --out (Join-Path $d "media") --data-dir (Join-Path $d "data") --cache-dir (Join-Path $d "cache") status
+          .\target\release\sift.exe --state-dir (Join-Path $d "state") --config-dir (Join-Path $d "config") --cache-dir (Join-Path $d "cache") status
+          if (-not (Test-Path (Join-Path $d "state\catalog.sqlite"))) { throw "catalog missing in state dir" }
           Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 
       - name: functional smoke (unix)
@@ -122,6 +126,30 @@ jobs:
           "$bin" "${common[@]}" undo >/dev/null
           test -z "$(find "$out/Dates/2024-01/week-1" -type f 2>/dev/null | head -1)"
           test -f "$root/IMG_20240101_011233.jpg"
+
+          # In-place library workflow
+          inroot="$d/library"
+          istate="$d/state-in"
+          iconfig="$d/config-in"
+          icache="$d/cache-in"
+          mkdir -p "$inroot/nested"
+          printf one > "$inroot/IMG_20240101_011233.jpg"
+          printf two > "$inroot/nested/IMG_20240215_120000.jpg"
+          in_common=(--state-dir "$istate" --config-dir "$iconfig" --cache-dir "$icache" --progress never)
+          "$bin" "${in_common[@]}" sort "$inroot" --json >/dev/null
+          test ! -e "$inroot/Sift"
+          "$bin" "${in_common[@]}" sort "$inroot" --apply --json >/dev/null
+          test -f "$inroot/Sift/Dates/2024-01/week-1/IMG_20240101_011233.jpg"
+          test -f "$inroot/Sift/Dates/2024-02/week-3/IMG_20240215_120000.jpg"
+          "$bin" "${in_common[@]}" scan "$inroot" --json >/dev/null
+          "$bin" "${in_common[@]}" dates --granularity month --apply --json >/dev/null
+          test -f "$inroot/Sift/Dates/2024-01/IMG_20240101_011233.jpg"
+          "$bin" "${in_common[@]}" undo --json >/dev/null
+          test -f "$inroot/IMG_20240101_011233.jpg"
+          test -f "$inroot/nested/IMG_20240215_120000.jpg"
+          test -f "$istate/catalog.sqlite"
+          test ! -e "$inroot/manifests"
+          test ! -e "$inroot/Sift/manifests"
           rm -rf "$d"
 
       - name: functional smoke (windows)
@@ -160,6 +188,30 @@ jobs:
           Run-Sift @common undo
           if (Get-ChildItem -Recurse -File (Join-Path $out "Dates\2024-01\week-1") -ErrorAction SilentlyContinue | Select-Object -First 1) { throw "dated file still present after undo" }
           if (-not (Test-Path (Join-Path $root "IMG_20240101_011233.jpg"))) { throw "source missing after undo" }
+
+          # In-place library workflow
+          $inroot = Join-Path $d "library"
+          $istate = Join-Path $d "state-in"
+          $iconfig = Join-Path $d "config-in"
+          $icache = Join-Path $d "cache-in"
+          New-Item -ItemType Directory -Force -Path (Join-Path $inroot "nested") | Out-Null
+          [IO.File]::WriteAllText((Join-Path $inroot "IMG_20240101_011233.jpg"), "one")
+          [IO.File]::WriteAllText((Join-Path $inroot "nested\IMG_20240215_120000.jpg"), "two")
+          $in_common = @("--state-dir", $istate, "--config-dir", $iconfig, "--cache-dir", $icache, "--progress", "never")
+          Run-Sift @in_common sort $inroot --json | Out-Null
+          if (Test-Path (Join-Path $inroot "Sift")) { throw "dry-run created Sift" }
+          Run-Sift @in_common sort $inroot --apply --json | Out-Null
+          if (-not (Test-Path (Join-Path $inroot "Sift\Dates\2024-01\week-1\IMG_20240101_011233.jpg"))) { throw "in-place week date missing" }
+          if (-not (Test-Path (Join-Path $inroot "Sift\Dates\2024-02\week-3\IMG_20240215_120000.jpg"))) { throw "in-place nested week date missing" }
+          Run-Sift @in_common scan $inroot --json | Out-Null
+          Run-Sift @in_common dates --granularity month --apply --json | Out-Null
+          if (-not (Test-Path (Join-Path $inroot "Sift\Dates\2024-01\IMG_20240101_011233.jpg"))) { throw "month rebucket missing" }
+          Run-Sift @in_common undo --json | Out-Null
+          if (-not (Test-Path (Join-Path $inroot "IMG_20240101_011233.jpg"))) { throw "original missing after undo" }
+          if (-not (Test-Path (Join-Path $inroot "nested\IMG_20240215_120000.jpg"))) { throw "nested original missing after undo" }
+          if (-not (Test-Path (Join-Path $istate "catalog.sqlite"))) { throw "state catalog missing" }
+          if (Test-Path (Join-Path $inroot "manifests")) { throw "manifests leaked into library" }
+          if (Test-Path (Join-Path $inroot "Sift\manifests")) { throw "manifests leaked into managed tree" }
           Remove-Item -Recurse -Force $d
 
   msrv:

@@ -344,8 +344,13 @@ pub struct ReconcileReport {
 /// Startup recovery: settle journal intents left by a crash and remove orphan
 /// temp files. Never deletes user files.
 pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
+    reconcile_with_outs(cat, &[out.to_path_buf()])
+}
+
+pub fn reconcile_with_outs(cat: &mut Catalog, outs: &[PathBuf]) -> Result<ReconcileReport> {
     let mut report = ReconcileReport::default();
-    let out_canon = fsutil::resolve_existing(out);
+    let outs_canon: Vec<PathBuf> = outs.iter().map(|o| fsutil::resolve_existing(o)).collect();
+    let in_outs = |path: &Path| outs_canon.iter().any(|o| path.starts_with(o));
     for entry in cat.journal_intents()? {
         if entry.op.starts_with("clean:") {
             let src = resolve_journal_path(&entry.src);
@@ -418,7 +423,7 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
             let dst_ok = dst_meta
                 .as_ref()
                 .is_some_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
-                && dst_canon.starts_with(&out_canon)
+                && in_outs(&dst_canon)
                 && hash_file(&dst).map(|h| h == entry.hash).unwrap_or(false);
             if !dst_ok {
                 cat.set_journal_status(entry.id, "failed")?;
@@ -471,7 +476,7 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
         }
         let resolved = resolve_journal_path(&entry.dst);
         let canon = fsutil::resolve_existing(&resolved);
-        let mut ok = resolved.is_file() && canon.starts_with(&out_canon);
+        let mut ok = resolved.is_file() && in_outs(&canon);
         if ok && !entry.hash.is_empty() {
             ok = hash_file(&resolved)
                 .map(|h| h == entry.hash)
@@ -485,19 +490,21 @@ pub fn reconcile(cat: &mut Catalog, out: &Path) -> Result<ReconcileReport> {
             report.failed += 1;
         }
     }
-    if out.is_dir() {
-        for item in walkdir::WalkDir::new(out).follow_links(false) {
-            let Ok(e) = item else {
-                continue;
-            };
-            if !e.file_type().is_file() {
-                continue;
-            }
-            let name = e.file_name().to_string_lossy();
-            if fsutil::is_tmp_name(&name) {
-                match fs::remove_file(e.path()) {
-                    Ok(()) => report.tmp_removed += 1,
-                    Err(err) => report.errors.push(format!("{}: {err}", e.path().display())),
+    for out in outs_canon {
+        if out.is_dir() {
+            for item in walkdir::WalkDir::new(&out).follow_links(false) {
+                let Ok(e) = item else {
+                    continue;
+                };
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy();
+                if fsutil::is_tmp_name(&name) {
+                    match fs::remove_file(e.path()) {
+                        Ok(()) => report.tmp_removed += 1,
+                        Err(err) => report.errors.push(format!("{}: {err}", e.path().display())),
+                    }
                 }
             }
         }

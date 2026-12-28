@@ -8,13 +8,13 @@ sift runs locally. It never uploads media. Dry-run is the default. Every file ch
 
 ## What sift does
 
-sift indexes local photos and videos. It groups them by capture date. You can sort by year, month, or week of month. Week buckets split a large archive into small review batches. You decide which files to keep. sift moves files only when you pass `--apply`.
+sift indexes local photos and videos. It groups them by capture date. You can sort by year, month, or week of month. Week buckets split a large archive into small review batches. You decide which files to keep. sift moves files only when you pass `--apply`. By default sift sorts each library root in place under `<root>/Sift/`.
 
 Date sorting is the main workflow. Deduplication is a supporting cleanup step. Semantic grouping with a local vision model is optional and experimental.
 
 | Task | Behavior |
 |---|---|
-| Sort by date | Group by capture date. Preview by default. Apply moves files into the output tree. |
+| Sort by date | Group by capture date. Preview by default. Apply moves files into `<root>/Sift/Dates/`. |
 | Clean duplicates | Plan duplicate groups. Review copies. Move approved copies to the OS trash. |
 | Group with vision | Build the optional semantic feature. Use a local vision model to group or classify media. |
 
@@ -70,16 +70,17 @@ Run `sift doctor` after installation. It checks tools, paths, models, and catalo
 Date sorting:
 
 ```sh
-sift scan ~/Pictures/archive
-sift dates --granularity week
-sift dates --granularity week --apply
+sift sort ~/Pictures/archive
+sift sort ~/Pictures/archive --apply
+sift dates --granularity month
+sift dates --granularity month --apply
 sift undo --dry-run
 sift undo
 ```
 
-`sift scan` indexes files and reads date metadata. `sift dates` previews buckets without moving files. Week is the default granularity. Use `--granularity month` or `--granularity year` for larger buckets. Add `--apply` to move files into date folders. Use `--layout preserve` to keep source folders below each bucket.
+`sift sort` scans, plans exact duplicates, and previews week date buckets without moving files. `sift sort` is the primary entry point and `sift run` remains a compatible alias. Week is the default granularity. Use `--granularity month` or `--granularity year` for larger buckets. Add `--apply` to move files. Use `--layout preserve` to keep source folders below each bucket.
 
-The default output root is the platform Pictures folder plus `Sift`. Use `--out DIR` to set a different output root.
+By default each library root sorts in place into `<root>/Sift/Dates/<date-label>/`. Existing media moves from the root into that managed tree. sift excludes `<root>/Sift/` from scans. Re-running `sift dates` with a different granularity or layout previews and applies moves within the managed date tree. Use `--out DIR` for an explicit external destination. sift refuses an existing `<root>/Sift/` that it did not create. Pass `--root DIR` when the catalog has multiple library roots.
 
 Duplicate cleanup:
 
@@ -117,18 +118,20 @@ Read `docs/12-ai-agent-onboarding.md` for the full contract. Use the rules below
 
 ### Core commands
 
-Use global flags before the command. `--out DIR`, `--data-dir DIR`, and `--cache-dir DIR` set paths. `--json` prints one JSON envelope on stdout. Logs and progress go to stderr. `--progress never` disables progress. `--no-input` disables prompts. It never authorizes a mutation.
+Use global flags before the command. `--out DIR`, `--root DIR`, `--state-dir DIR`, `--config-dir DIR`, and `--cache-dir DIR` set paths. `--data-dir DIR` remains a compatibility alias for `--state-dir`. `--json` prints one JSON envelope on stdout. Logs and progress go to stderr. `--progress never` disables progress. `--no-input` disables prompts. It never authorizes a mutation.
 
 | Command | Input | Output and behavior |
 |---|---|---|
 | `sift scan <roots...>` | Source directories | Indexes metadata, hashes, and dates. Does not move media. |
-| `sift dates [--granularity year\|month\|week] [--layout flat\|preserve] [--apply]` | Current catalog | Previews date buckets by default. Week is the default. `--apply` moves files into `<out>/Dates/`. |
+| `sift sort <root> [--granularity year\|month\|week] [--layout flat\|preserve] [--apply]` | One library root in place | Primary workflow: scan, exact dedup plan, and date sort preview. `--apply` moves files into `<root>/Sift/Dates/`. |
+| `sift run <roots...>` | Source directories | Compatible alias for `sort`. |
+| `sift dates [--root DIR] [--granularity year\|month\|week] [--layout flat\|preserve] [--plan FILE] [--apply]` | Current catalog | Previews date buckets and writes a digest-bound `dates.plan.json`. Week is the default. `--apply --plan FILE` refuses stale plans. Re-sorts files already in managed `Sift/Dates/`. |
 | `sift dedup plan [--kinds exact,creation,resized,similar,video,all]` | Current catalog | Writes a duplicate plan. Default is exact only. |
 | `sift review list [--plan FILE]` | Duplicate plan and decisions | Shows groups, keepers, copies, and current decisions. |
 | `sift review keep\|remove <GROUP_ID...> [--plan FILE]` | Group IDs | Changes decisions for copies in every matching group. |
 | `sift clean [--plan FILE] [--apply]` | Plan and review decisions | Previews cleanup by default. `--apply` moves approved copies to the OS trash. |
 | `sift undo [--op ID] [--dry-run]` | Journal history | Previews with `--dry-run`. Restores all history by default. `--op` limits the undo to one operation. |
-| `sift status` | Catalog | Shows catalog counts. Does not change files. |
+| `sift status` | Catalog | Shows catalog counts and library roots. Does not change files. |
 | `sift audit [--format csv\|html] [--file FILE]` | Journal and manifests | Writes an audit report. |
 | `sift doctor` | Local setup | Checks tools, paths, models, and catalog state. |
 
@@ -136,29 +139,35 @@ Add `--json` to any command for automation. Exit codes are `0` for success, `1` 
 
 ### Directory layout
 
+Each library root contains one reserved managed tree:
+
 ```text
-<out>/
-  Dates/YYYY/<file>              # --granularity year
-  Dates/YYYY-MM/<file>           # --granularity month
-  Dates/YYYY-MM/week-N/<file>    # default week
-  Dates/Undated/<file>
-  Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
-  Tags/<category>/<source-folder>/<relative-path>
-  Tags/Unknown/<source-folder>/<relative-path>
-  Groups/<group-id>/<source-folder>/<relative-path>
+<root>/
+  Sift/
+    Dates/YYYY/<file>              # --granularity year
+    Dates/YYYY-MM/<file>           # --granularity month
+    Dates/YYYY-MM/week-N/<file>    # default week
+    Dates/Undated/<file>
+    Duplicates/Staged/<plan-hash>/<source-folder>/<relative-path>
+    Tags/<category>/<source-folder>/<relative-path>
+    Tags/Unknown/<source-folder>/<relative-path>
+    Groups/<group-id>/<source-folder>/<relative-path>
 ```
+
+With explicit `--out DIR`, the same `Dates/`, `Duplicates/`, `Tags/`, and `Groups/` tree lives directly under `DIR`. sift excludes the managed tree from scans. An existing `<root>/Sift/` not recorded as sift-owned is a conflict; rename it or pass `--out`. A user folder named `Dates/` outside `Sift/` remains ordinary media input.
 
 Week granularity uses month-local weeks. Week numbers reset each month. Days 1 to 7 are `week-1`, days 8 to 14 are `week-2`, days 15 to 21 are `week-3`, days 22 to 28 are `week-4`, and days 29 to 31 are `week-5`. The month folder comes from the capture date. Files without a trusted date go to `Dates/Undated/`.
 
 `--layout flat` is the default. It places each file directly in the date folder. `--layout preserve` keeps `<source-folder>/<relative-path>` below the date folder. Flat name collisions get a deterministic `-<8-char-source-hash>` suffix. Identical existing files are skipped. Different existing files are never overwritten.
 
-Media goes to `--out`. Catalog, manifests, journal, and review decisions go to `--data-dir`. Frames, indexes, and models go to `--cache-dir`.
+Media goes to the managed tree or `--out`. Catalog, manifests, journal, and review decisions go to the platform state directory or `--state-dir`. Taxonomy config goes to the platform config directory or `--config-dir`. Frames, indexes, and models go to the platform cache directory or `--cache-dir`.
 
 ### Safety rules
 
-- Preview every plan before you apply it. `dates`, `dedup apply`, and `clean` are dry-run by default.
+- Preview every plan before you apply it. `sort`, `run`, `dates`, `dedup apply`, and `clean` are dry-run by default.
 - Get explicit operator approval before a mutating command. Mutating commands include `--apply`, `review keep`, `review remove`, and `undo` without `--dry-run`.
 - Never work around a stale plan, stale decision file, or changed source file. Regenerate the plan or decisions.
+- Preview `dates` writes a digest-bound `dates.plan.json`. Apply with `--plan FILE` to refuse stale or changed plans. A conflicting unowned `<root>/Sift/` exits `4`.
 - Treat `exact` duplicates as removable only when they have no `keep` decision. Keep non-exact copies unless the operator marks them `remove`.
 - Never remove a keeper. A keeper in any group stays protected.
 - Run `sift undo --dry-run` first. Use `sift undo --op ID` to limit the rollback.
@@ -168,12 +177,12 @@ Media goes to `--out`. Catalog, manifests, journal, and review decisions go to `
 
 ### Automation workflow
 
-1. Run `sift --json doctor` and inspect `ok`, paths, and warnings.
-2. Run `sift --json scan <roots...>` and inspect counts and errors.
-3. Preview date buckets with `sift --json dates --granularity week`. Inspect every bucket and error.
-4. Ask the operator for approval before `sift --json dates --granularity week --apply`.
+1. Run `sift --json doctor` and inspect `ok`, paths, libraries, and warnings.
+2. Run `sift --json scan <roots...>` and inspect counts and errors. Pass `--root DIR` for operations when the catalog has multiple roots.
+3. Preview date buckets with `sift --json dates --granularity week`. Inspect `plan_digest`, `plan_manifest`, buckets, and errors.
+4. Ask the operator for approval before `sift --json dates --plan FILE --apply`.
 5. Verify the result with `sift --json status`. If needed, preview undo with `sift --json undo --dry-run`.
-6. For cleanup, plan first, review second, and apply only after approval. Inspect exit code `4` as a stale plan or decision conflict.
+6. For cleanup, plan first, review second, and apply only after approval. Inspect exit code `4` as a stale plan, decision conflict, or unowned managed-directory conflict.
 
 Do not guess a flag or path. Run `sift <command> --help` or read `docs/07-cli-and-config.md` first.
 

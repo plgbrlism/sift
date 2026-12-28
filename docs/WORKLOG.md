@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-28 - In-place libraries, storage separation, sort workflow, dates plan binding
+
+- Date sorting now defaults in place under `<root>/Sift/Dates/...`; `--out` remains explicit external output. One reserved `Sift/` managed tree per root holds Dates, Duplicates/Staged, Tags, and Groups. Owned managed trees are excluded from scan/dedup/dates/prune while catalog and journal remain.
+- Unowned existing `<root>/Sift/` fails with `conflict` exit `4`; case-insensitive collisions rejected; legacy trees accepted only when journal history proves ownership.
+- `sift sort` is the primary workflow command; `run` remains alias. In-place run/sort accepts one root; multiple roots require separate runs or `--out`. `--root DIR` selects a library when the catalog has multiple roots; dates and in-place dedup require one selected root.
+- Re-bucketing works on catalog-known files already under managed `Dates/` when granularity or layout changes. Undo handles chained moves newest-first and restores original paths.
+- `dates` previews write digest-bound `manifests/dates.plan.json`; `dates --plan FILE --apply` refuses stale/changed plans with exit `4` before creating a managed dir or moving media. Reports add `plan_digest`, `plan_manifest`, `rebucketed`, `already_sorted`, and `out`.
+- Human date/sort previews list up to 10 buckets with counts and sample destinations, plan path, and exact next command.
+- Storage classes split: config dir for taxonomy, canonical `--state-dir`/`SIFT_STATE_DIR` with `--data-dir`/`SIFT_DATA_DIR` aliases, cache dir, media. `taxonomy init` defaults to config dir; classify/organize resolve config taxonomy by default and warn on legacy `<out>/taxonomy.toml`. `doctor`/`status` report config/state/out mode and root managed dirs; legacy state dir produces migration hint; no auto-move.
+- Undo/reconcile accept recorded managed dirs, `<root>/Sift`, and legacy default output root.
+- Tests added in `crates/sift-media/tests/contract.rs`: in-place sort/re-bucket/chained undo, unowned `Sift/` conflict, multi-root selection, stale dates plan no-mutation, `--state-dir` alias/conflict, semantic taxonomy config-dir default and missing hint. Schemas updated; `sort.schema.json` added; docs/completions/man pages regenerated.
+
 ## 2026-12-27 - Numeric week buckets and week default
 
 - Date folders now use `Dates/YYYY-MM` for months and `Dates/YYYY-MM/week-N` for month-local weeks, with `week-1` through `week-5`.

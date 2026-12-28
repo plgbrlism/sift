@@ -115,7 +115,12 @@
         "skipped",
         "skipped_dedup",
         "dates_manifest",
-        "elapsed_ms"
+        "elapsed_ms",
+        "granularity",
+        "rebucketed",
+        "already_sorted",
+        "plan_manifest",
+        "plan_digest"
       ],
       "additionalProperties": true
     }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::{self, ApplyReport, ReconcileReport};
 use crate::audit::{self, AuditFormat, AuditReport};
-use crate::catalog::{Catalog, HistoryEntry, Stats};
+use crate::catalog::{Catalog, HistoryEntry, RootRecord, Stats};
 use crate::clean::{self, CleanOptions, CleanReport};
 use crate::dedup::{self, Plan};
 use crate::doctor::{self, DoctorReport};
@@ -28,7 +28,12 @@ use crate::undo::{self, UndoReport};
 pub struct CoreConfig {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub config_dir: Option<PathBuf>,
     pub out_dir: PathBuf,
+    /// False means in-place date sorting under each library root's `Sift/` tree.
+    pub out_explicit: bool,
+    /// Optional library root selector for multi-root catalogs.
+    pub root: Option<PathBuf>,
     pub roots: Vec<PathBuf>,
     pub catalog: Option<PathBuf>,
     pub model_dir: Option<PathBuf>,
@@ -44,12 +49,24 @@ impl CoreConfig {
         Self {
             data_dir: data_dir.into(),
             cache_dir: cache_dir.into(),
+            config_dir: None,
             out_dir: out_dir.into(),
+            out_explicit: true,
+            root: None,
             roots: Vec::new(),
             catalog: None,
             model_dir: None,
             jobs: None,
         }
+    }
+
+    pub fn config_dir(&self) -> PathBuf {
+        self.config_dir.clone().unwrap_or_else(|| {
+            self.data_dir
+                .parent()
+                .map(|p| p.join("config"))
+                .unwrap_or_else(|| self.data_dir.clone())
+        })
     }
 
     pub fn catalog_path(&self) -> PathBuf {
@@ -109,12 +126,46 @@ pub struct Engine {
     recovery: ReconcileReport,
 }
 
+/// Output roots that may contain sift-created files for undo/reconcile.
+pub fn allowed_outputs(
+    cat: &Catalog,
+    explicit_out: Option<&Path>,
+    legacy_out: Option<&Path>,
+) -> Result<Vec<PathBuf>> {
+    if let Some(out) = explicit_out {
+        return Ok(vec![fsutil::resolve_existing(out)]);
+    }
+    let mut outs = cat.managed_dirs()?;
+    for (_, root) in cat.roots()? {
+        let candidate = fsutil::resolve_existing(&PathBuf::from(&root).join("Sift"));
+        if cat.journal_has_dst_under(&candidate)? {
+            outs.push(candidate);
+        }
+    }
+    // Legacy default/custom output root remains undoable from in-place default
+    // only when journal history points under it.
+    if let Some(out) = legacy_out {
+        let candidate = fsutil::resolve_existing(out);
+        if cat.journal_has_dst_under(&candidate)? {
+            outs.push(candidate);
+        }
+    }
+    outs.sort();
+    outs.dedup();
+    Ok(outs)
+}
+
 impl Engine {
     pub fn open(mut config: CoreConfig) -> Result<Self> {
         config.out_dir = fsutil::resolve_existing(&config.out_dir);
         let lock = DataDirLock::acquire(&config.data_dir)?;
         let mut catalog = Catalog::open(&config.catalog_path())?;
-        let recovery = apply::reconcile(&mut catalog, &config.out_dir)?;
+        let allowed = allowed_outputs(
+            &catalog,
+            config.out_explicit.then_some(config.out_dir.as_path()),
+            (!config.out_explicit).then_some(config.out_dir.as_path()),
+        )?;
+        let recovery = apply::reconcile_with_outs(&mut catalog, &allowed)?;
         apply::repair_journal_jsonl(&catalog, &config.data_dir)?;
         Ok(Self {
             config,
@@ -146,6 +197,155 @@ impl Engine {
 
     pub fn roots(&self) -> Result<Vec<(String, String)>> {
         self.catalog.roots()
+    }
+
+    pub fn root_records(&self) -> Result<Vec<RootRecord>> {
+        self.catalog.root_records()
+    }
+
+    fn root_arg_record(&self) -> Result<Option<RootRecord>> {
+        let Some(arg) = &self.config.root else {
+            return Ok(None);
+        };
+        let want = fsutil::resolve_existing(arg);
+        let records = self.catalog.root_records()?;
+        let found = records.into_iter().find(|r| {
+            let rp = fsutil::resolve_existing(Path::new(&r.path));
+            rp == want
+        });
+        match found {
+            Some(record) => Ok(Some(record)),
+            None => Err(coded(
+                ErrorCode::InvalidInput,
+                format!(
+                    "root {} is not in the catalog; run `sift scan {}` first",
+                    want.display(),
+                    arg.display()
+                ),
+            )),
+        }
+    }
+
+    fn default_root_record(&self) -> Result<Option<RootRecord>> {
+        if self.config.root.is_some() {
+            return self.root_arg_record();
+        }
+        let records = self.catalog.root_records()?;
+        match records.len() {
+            0 => Ok(None),
+            1 => Ok(Some(records[0].clone())),
+            _ => {
+                let list = records
+                    .iter()
+                    .map(|r| r.path.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(coded(
+                    ErrorCode::InvalidInput,
+                    format!("catalog has multiple roots ({list}); pass --root DIR"),
+                ))
+            }
+        }
+    }
+
+    fn resolve_managed_output(&mut self, record: &RootRecord, mutate: bool) -> Result<PathBuf> {
+        if let Some(existing) = &record.managed_dir
+            && !existing.is_empty()
+        {
+            return Ok(fsutil::resolve_existing(Path::new(existing)));
+        }
+        let root = PathBuf::from(&record.path);
+        let candidate = root.join("Sift");
+        let mut case_collision = None;
+        if root.is_dir() {
+            for entry in fs::read_dir(&root)
+                .with_context(|| format!("read root {}", root.display()))?
+                .flatten()
+            {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("Sift")
+                {
+                    case_collision = Some(entry.path());
+                    break;
+                }
+            }
+        }
+        if let Some(found) = case_collision {
+            let meta = fs::symlink_metadata(&found).ok();
+            let is_real_dir = meta
+                .as_ref()
+                .is_some_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink());
+            let found_res = fsutil::resolve_existing(&found);
+            let cand_res = fsutil::resolve_existing(&candidate);
+            let legacy_owned = found_res == cand_res
+                && is_real_dir
+                && self.catalog.journal_has_dst_under(&candidate)?;
+            if !legacy_owned {
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!(
+                        "managed directory collision: {} exists and is not owned by sift; rename it or pass --out DIR",
+                        found.display()
+                    ),
+                ));
+            }
+            if mutate {
+                self.catalog.set_managed_dir(&record.id, &candidate)?;
+                fs::create_dir_all(&candidate)
+                    .with_context(|| format!("create {}", candidate.display()))?;
+            }
+            return Ok(fsutil::resolve_existing(&candidate));
+        }
+        if mutate {
+            self.catalog.set_managed_dir(&record.id, &candidate)?;
+            fs::create_dir_all(&candidate)
+                .with_context(|| format!("create {}", candidate.display()))?;
+        }
+        Ok(fsutil::resolve_existing(&candidate))
+    }
+
+    fn output_context(&mut self, mutate: bool) -> Result<(Option<RootRecord>, PathBuf)> {
+        if self.config.out_explicit {
+            let rec = self.root_arg_record()?;
+            return Ok((rec, fsutil::resolve_existing(&self.config.out_dir)));
+        }
+        let record = self.default_root_record()?.ok_or_else(|| {
+            coded(
+                ErrorCode::InvalidInput,
+                "no library roots in catalog; run `sift scan <root>` first",
+            )
+        })?;
+        let out = self.resolve_managed_output(&record, mutate)?;
+        Ok((Some(record), out))
+    }
+
+    fn scan_excludes(&self) -> Result<Vec<PathBuf>> {
+        let mut excludes = self.catalog.managed_dirs()?;
+        if self.config.out_explicit {
+            excludes.push(fsutil::resolve_existing(&self.config.out_dir));
+        }
+        excludes.sort();
+        excludes.dedup();
+        Ok(excludes)
+    }
+
+    fn allowed_outputs(&self) -> Result<Vec<PathBuf>> {
+        allowed_outputs(
+            &self.catalog,
+            self.config
+                .out_explicit
+                .then_some(self.config.out_dir.as_path()),
+            (!self.config.out_explicit).then_some(self.config.out_dir.as_path()),
+        )
+    }
+
+    fn check_external_out(&self, out: &Path, roots: &[PathBuf]) -> Result<()> {
+        if self.config.out_explicit {
+            fsutil::ensure_out_not_covering_roots(out, roots)?;
+        }
+        Ok(())
     }
 
     fn manifest_value(&self, name: &str) -> Option<serde_json::Value> {
@@ -207,11 +407,14 @@ impl Engine {
                 "scan needs at least one scan root",
             ));
         }
-        fsutil::ensure_out_not_covering_roots(&self.config.out_dir, roots)?;
-        let (report, errors) = scan::scan_with_out(
+        if self.config.out_explicit {
+            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, roots)?;
+        }
+        let excludes = self.scan_excludes()?;
+        let (report, errors) = scan::scan_with_excludes(
             &mut self.catalog,
             roots,
-            &self.config.out_dir,
+            &excludes,
             self.config.jobs,
             progress,
         )?;
@@ -231,11 +434,18 @@ impl Engine {
 
     pub fn plan_dedup(&mut self, kinds: &[String], progress: &Progress) -> Result<Plan> {
         progress.check_cancel()?;
-        let plan = dedup::plan_excluding_out(
+        let (root_rec, out) = self.output_context(false)?;
+        let mut excludes = vec![out];
+        excludes.extend(self.catalog.managed_dirs()?);
+        excludes.sort();
+        excludes.dedup();
+        let root_filter = root_rec.as_ref().map(|r| PathBuf::from(&r.path));
+        let plan = dedup::plan_with_options(
             &mut self.catalog,
             kinds,
             &self.config.frames_dir(),
-            &self.config.out_dir,
+            &excludes,
+            root_filter.as_deref(),
             progress,
         )?;
         fsutil::atomic_write(
@@ -252,6 +462,7 @@ impl Engine {
         progress: &Progress,
     ) -> Result<ApplyReport> {
         progress.check_cancel()?;
+        let (_, preview_out) = self.output_context(false)?;
         let roots: Vec<PathBuf> = self
             .catalog
             .roots()?
@@ -259,7 +470,7 @@ impl Engine {
             .map(|(_, path)| PathBuf::from(path))
             .collect();
         if !roots.is_empty() {
-            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+            self.check_external_out(&preview_out, &roots)?;
         }
         let plan_path = self.config.plan_path(plan);
         let text = fs::read_to_string(&plan_path)
@@ -267,10 +478,14 @@ impl Engine {
         let parsed: Plan = serde_json::from_str(&text)
             .with_context(|| format!("parse plan {}", plan_path.display()))?;
         if apply {
+            dedup::validate_plan(&parsed, &self.catalog)?;
+        }
+        let (_, out) = self.output_context(apply)?;
+        if apply {
             apply::apply(
                 &mut self.catalog,
                 &parsed,
-                &self.config.out_dir,
+                &out,
                 &self.config.data_dir,
                 progress,
             )
@@ -278,7 +493,7 @@ impl Engine {
             apply::preview(
                 &mut self.catalog,
                 &parsed,
-                &self.config.out_dir,
+                &out,
                 &self.config.data_dir,
                 progress,
             )
@@ -292,14 +507,84 @@ impl Engine {
         apply: bool,
         progress: &Progress,
     ) -> Result<TimelineReport> {
+        self.dates_with_plan(granularity, layout, apply, None, progress)
+    }
+
+    pub fn dates_with_plan(
+        &mut self,
+        granularity: Granularity,
+        layout: Layout,
+        apply: bool,
+        plan: Option<&Path>,
+        progress: &Progress,
+    ) -> Result<TimelineReport> {
         progress.check_cancel()?;
-        timeline::build(
+        let expected = match plan {
+            Some(path) => {
+                let text = fs::read_to_string(path)
+                    .with_context(|| format!("read dates plan {}", path.display()))?;
+                let value: serde_json::Value = serde_json::from_str(&text)
+                    .with_context(|| format!("parse dates plan {}", path.display()))?;
+                let digest = value
+                    .get("digest")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        coded(
+                            ErrorCode::InvalidInput,
+                            format!("dates plan {} has no digest", path.display()),
+                        )
+                    })?;
+                Some(digest.to_string())
+            }
+            None => None,
+        };
+        let (root_rec, mut out) = self.output_context(false)?;
+        let roots: Vec<PathBuf> = self
+            .catalog
+            .roots()?
+            .into_iter()
+            .map(|(_, path)| PathBuf::from(path))
+            .collect();
+        if !roots.is_empty() {
+            self.check_external_out(&out, &roots)?;
+        }
+        let root_filter = root_rec.as_ref().map(|r| PathBuf::from(&r.path));
+        if apply && !self.config.out_explicit && expected.is_some() {
+            // Validate the reviewed plan and compute the digest before creating or
+            // recording a managed output directory.
+            timeline::build_with_options(
+                &mut self.catalog,
+                &timeline::TimelineOptions {
+                    out: &out,
+                    state: &self.config.data_dir,
+                    granularity,
+                    layout,
+                    apply: false,
+                    root_filter: root_filter.as_deref(),
+                    managed_out: !self.config.out_explicit,
+                    expected_digest: expected.as_deref(),
+                },
+                progress,
+            )?;
+            let (_, managed) = self.output_context(true)?;
+            out = managed;
+        } else if apply && !self.config.out_explicit {
+            let (_, managed) = self.output_context(true)?;
+            out = managed;
+        }
+        timeline::build_with_options(
             &mut self.catalog,
-            &self.config.out_dir,
-            &self.config.data_dir,
-            granularity,
-            layout,
-            apply,
+            &timeline::TimelineOptions {
+                out: &out,
+                state: &self.config.data_dir,
+                granularity,
+                layout,
+                apply,
+                root_filter: root_filter.as_deref(),
+                managed_out: !self.config.out_explicit,
+                expected_digest: expected.as_deref(),
+            },
             progress,
         )
     }
@@ -336,7 +621,7 @@ impl Engine {
             .map(|(_, path)| PathBuf::from(path))
             .collect();
         if !roots.is_empty() {
-            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+            self.check_external_out(&self.config.out_dir, &roots)?;
         }
         let plan = self.config.plan_path(plan);
         clean::clean(
@@ -352,17 +637,24 @@ impl Engine {
 
     pub fn undo(&mut self, progress: &Progress) -> Result<UndoReport> {
         progress.check_cancel()?;
-        undo::undo(
-            &mut self.catalog,
-            &self.config.out_dir,
-            &self.config.data_dir,
-            progress,
-        )
+        let outs = self.allowed_outputs()?;
+        undo::undo_with_outs(&mut self.catalog, &outs, &self.config.data_dir, progress)
     }
 
     pub fn run(
         &mut self,
         roots: &[PathBuf],
+        layout: Layout,
+        apply: bool,
+        progress: &Progress,
+    ) -> Result<RunReport> {
+        self.run_with_granularity(roots, Granularity::Week, layout, apply, progress)
+    }
+
+    pub fn run_with_granularity(
+        &mut self,
+        roots: &[PathBuf],
+        granularity: Granularity,
         layout: Layout,
         apply: bool,
         progress: &Progress,
@@ -379,16 +671,44 @@ impl Engine {
                 "run needs at least one scan root",
             ));
         }
-        fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+        let (out, root_filter, managed_out) = if self.config.out_explicit {
+            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+            (self.config.out_dir.clone(), None, false)
+        } else {
+            if roots.len() != 1 {
+                return Err(coded(
+                    ErrorCode::InvalidInput,
+                    "in-place sort supports one root per run; pass one root or --out DIR for a shared destination",
+                ));
+            }
+            self.catalog.add_roots(&roots)?;
+            let want = fsutil::resolve_existing(&roots[0]);
+            let record = self
+                .catalog
+                .root_records()?
+                .into_iter()
+                .find(|r| fsutil::resolve_existing(Path::new(&r.path)) == want)
+                .ok_or_else(|| {
+                    coded(
+                        ErrorCode::InvalidInput,
+                        format!("root {} is not in the catalog", roots[0].display()),
+                    )
+                })?;
+            let out = self.resolve_managed_output(&record, apply)?;
+            (out, Some(PathBuf::from(&record.path)), true)
+        };
         run::run(
             &mut self.catalog,
             &RunOptions {
                 roots,
-                out: self.config.out_dir.clone(),
+                out,
                 data_dir: self.config.data_dir.clone(),
                 cache_dir: self.config.cache_dir.clone(),
                 apply,
+                granularity,
                 layout,
+                managed_out,
+                root_filter,
             },
             progress,
         )
@@ -475,9 +795,10 @@ impl Engine {
         progress: &Progress,
     ) -> Result<UndoReport> {
         progress.check_cancel()?;
-        undo::undo_options(
+        let outs = self.allowed_outputs()?;
+        undo::undo_options_with_outs(
             &mut self.catalog,
-            &self.config.out_dir,
+            &outs,
             &self.config.data_dir,
             op_id,
             dry_run,
@@ -487,9 +808,10 @@ impl Engine {
 
     pub fn undo_operation(&mut self, op_id: &str, progress: &Progress) -> Result<UndoReport> {
         progress.check_cancel()?;
-        undo::undo_operation(
+        let outs = self.allowed_outputs()?;
+        undo::undo_operation_with_outs(
             &mut self.catalog,
-            &self.config.out_dir,
+            &outs,
             &self.config.data_dir,
             op_id,
             progress,
@@ -507,10 +829,12 @@ impl Engine {
 
     pub fn eval(&self, set: &Path, progress: &Progress) -> Result<EvalReport> {
         progress.check_cancel()?;
-        fsutil::ensure_out_not_covering_roots(
-            &self.config.out_dir,
-            std::slice::from_ref(&set.to_path_buf()),
-        )?;
+        if self.config.out_explicit {
+            fsutil::ensure_out_not_covering_roots(
+                &self.config.out_dir,
+                std::slice::from_ref(&set.to_path_buf()),
+            )?;
+        }
         let report = eval::evaluate(set, progress)?;
         fsutil::atomic_write(
             &self.config.manifest("eval.json"),
@@ -522,11 +846,14 @@ impl Engine {
     pub fn doctor(&self, model: Option<&str>) -> Result<DoctorReport> {
         let model = model.unwrap_or(models::default_model);
         let catalog_path = self.config.catalog_path();
+        let config_dir = self.config.config_dir();
         doctor::diagnose(
             &self.catalog,
             &catalog_path,
             &self.config.out_dir,
             &self.config.data_dir,
+            &config_dir,
+            self.config.out_explicit,
             model,
             &self.config.model_dir(),
             true,
@@ -589,6 +916,7 @@ impl Engine {
         progress: &Progress,
     ) -> Result<crate::cluster::ClusterReport> {
         progress.check_cancel()?;
+        let (_, out) = self.output_context(true)?;
         let roots: Vec<PathBuf> = self
             .catalog
             .roots()?
@@ -596,14 +924,14 @@ impl Engine {
             .map(|(_, path)| PathBuf::from(path))
             .collect();
         if !roots.is_empty() {
-            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+            self.check_external_out(&out, &roots)?;
         }
         let model = model.unwrap_or(models::default_model).to_string();
         let opts = crate::cluster::ClusterOptions {
             model,
             k,
             threshold,
-            out: self.config.out_dir.clone(),
+            out,
             state: self.config.data_dir.clone(),
             cache_dir: self.config.cache_dir.clone(),
         };
@@ -624,7 +952,7 @@ impl Engine {
             .into_iter()
             .map(|(_, path)| PathBuf::from(path))
             .collect();
-        if !roots.is_empty() {
+        if !roots.is_empty() && self.config.out_explicit {
             fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
         }
         let model = model.unwrap_or(models::default_model).to_string();
@@ -647,6 +975,7 @@ impl Engine {
         progress: &Progress,
     ) -> Result<crate::organize::OrganizeReport> {
         progress.check_cancel()?;
+        let (_, out) = self.output_context(apply)?;
         let roots: Vec<PathBuf> = self
             .catalog
             .roots()?
@@ -654,13 +983,13 @@ impl Engine {
             .map(|(_, path)| PathBuf::from(path))
             .collect();
         if !roots.is_empty() {
-            fsutil::ensure_out_not_covering_roots(&self.config.out_dir, &roots)?;
+            self.check_external_out(&out, &roots)?;
         }
         let model = model.unwrap_or(models::default_model).to_string();
         let opts = crate::organize::OrganizeOptions {
             taxonomy,
             model,
-            out: self.config.out_dir.clone(),
+            out,
             state: self.config.data_dir.clone(),
             apply,
         };

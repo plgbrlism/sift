@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `sift sort` primary workflow command (`run` remains an alias) with `--granularity`.
+- In-place date sorting by default into `<root>/Sift/` managed libraries; `--out` remains explicit external output.
+- `--root DIR` library selector for multi-root catalogs.
+- Digest-bound `dates.plan.json`; `dates --plan FILE --apply` refuses stale plans.
+- `--config-dir`/`SIFT_CONFIG_DIR`, canonical `--state-dir`/`SIFT_STATE_DIR`; `--data-dir`/`SIFT_DATA_DIR` remain aliases.
+- `taxonomy init` defaults to the config directory; `classify`/`organize` resolve config taxonomy by default with legacy fallback warning.
+- `status` and `doctor` report library managed paths, config/state paths, and out mode.
+
+### Changed
+
+- Managed `<root>/Sift/` trees are excluded from scans and planning; re-bucketing moves managed date files when granularity or layout changes.
+- Unowned existing `<root>/Sift/` fails with conflict exit `4`; legacy trees require journal ownership proof.
+- Undo handles chained moves and multi-output histories.
+- Human dry-run previews show bounded bucket samples, plan manifest, and next command.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

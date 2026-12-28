@@ -2,12 +2,27 @@
 .el .ds Aq '
 .TH run 1  "run " 
 .SH NAME
-run \- one\-command workflow: scan, dedup plan, week date sort (dry\-run unless \-\-apply)
+run \- one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
 .SH SYNOPSIS
-\fBrun\fR [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+\fBrun\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
 .SH DESCRIPTION
-one\-command workflow: scan, dedup plan, week date sort (dry\-run unless \-\-apply)
+one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
 .SH OPTIONS
+.TP
+\fB\-\-granularity\fR \fI<GRANULARITY>\fR [default: week]
+group granularity
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+year
+.IP \(bu 2
+month
+.IP \(bu 2
+week
+.RE
 .TP
 \fB\-\-layout\fR \fI<LAYOUT>\fR [default: flat]
 destination layout under the date folder

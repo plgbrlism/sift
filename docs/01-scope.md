@@ -23,8 +23,8 @@ The date sorter is the primary workflow. It needs no model and no network.
 
 - **Duplicate cleanup:** Plan exact and optional non-exact duplicate groups, review decisions, and move approved copies to the OS trash. Deduplication supports sorting and is not the primary purpose.
 - **Local vision grouping:** Optional, opt-in commands for embeddings, clusters, taxonomy classification, and tagged copies. The default build excludes this feature. It supports manual sorting and does not make sorting decisions for the user.
-- **Path split:** `--out` holds media only. Catalog, reports, journal, and decisions go to the data directory. Frames, indexes, and models go to the cache directory.
-- **Automation:** Stable JSON output, typed errors, exit codes, dry-run defaults, and explicit apply authorization.
+- **Storage split:** media goes to `<root>/Sift/` (or explicit `--out`). Catalog, reports, journal, and decisions go to the state directory. Taxonomy config goes to the config directory. Frames, indexes, and models go to the cache directory.
+- **Automation:** Stable JSON output, typed errors, exit codes, dry-run defaults, digest-bound date plans, and explicit apply authorization.
 - **Reversible moves:** No-overwrite placement, hash revalidation, durable journal, and undo.
 
 ## Out of Scope
@@ -45,9 +45,9 @@ The date sorter is the primary workflow. It needs no model and no network.
 
 ## Output
 
-- Default media output root: platform pictures directory plus `Sift` (for example `~/Pictures/Sift`). Override it with `--out` or `SIFT_OUT`.
-- Data and cache directories use platform `ProjectDirs` (`sift`). Override them with `--data-dir`, `SIFT_DATA_DIR`, `--cache-dir`, and `SIFT_CACHE_DIR`.
-- Preview first. Explicit `--apply` moves files into the output tree. The journal can restore them.
+- Default media output: each sorted library root sorts in place under `<root>/Sift/Dates/`. `--out DIR` or `SIFT_OUT` selects an explicit external destination with the same `Dates/`, `Duplicates/`, `Tags/`, and `Groups/` layout.
+- Catalog, manifests, journal, and review decisions live in the platform state directory (`--state-dir`, `SIFT_STATE_DIR`; `--data-dir`/`SIFT_DATA_DIR` compatibility aliases). Taxonomy config lives in the platform config directory (`--config-dir`, `SIFT_CONFIG_DIR`). Frames, indexes, and models live in the cache directory (`--cache-dir`, `SIFT_CACHE_DIR`).
+- Preview first. Explicit `--apply` moves files into the managed date tree. The journal can restore them, including chained re-bucketing moves.
 - Layout is defined in `02-architecture.md`.
 
 ## Success Criteria

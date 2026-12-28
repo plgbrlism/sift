@@ -45,25 +45,115 @@ const UNDO_BATCH: usize = 256;
 #[allow(clippy::too_many_arguments)]
 fn undo_move_entries(
     cat: &mut Catalog,
-    out_canon: &Path,
+    outs_canon: &[PathBuf],
     state: &Path,
     entries: &[JournalEntry],
     progress: &Progress,
     dry_run: bool,
     report: &mut UndoReport,
 ) -> Result<()> {
-    for chunk in entries.chunks(UNDO_BATCH) {
-        progress.check_cancel()?;
-        struct Candidate<'a> {
-            entry: &'a JournalEntry,
-            dst: PathBuf,
-            src: PathBuf,
-            op_id: String,
-        }
-        let mut cands: Vec<Candidate<'_>> = Vec::new();
-        for entry in chunk {
+    if dry_run {
+        // Simulate restores newest-first so chained moves (for example a
+        // re-bucket after a date sort) preview every step.
+        let mut restored: std::collections::HashMap<PathBuf, String> =
+            std::collections::HashMap::new();
+        for entry in entries {
             progress.inc(1);
             if entry.src.is_empty() || entry.dst.is_empty() {
+                report.skipped += 1;
+                continue;
+            }
+            let dst = fsutil::resolve_existing(&resolve_journal_path(&entry.dst));
+            let src = fsutil::resolve_existing(&resolve_journal_path(&entry.src));
+            if !outs_canon.iter().any(|out| dst.starts_with(out)) {
+                report.errors.push(UndoError::new(
+                    ErrorCode::InvalidInput,
+                    "outside_out",
+                    entry.dst.clone(),
+                    "refusing to move path outside output root",
+                ));
+                continue;
+            }
+            let dst_exists = dst.exists() || restored.contains_key(&dst);
+            if !dst_exists {
+                report.skipped += 1;
+                continue;
+            }
+            let dst_is_file = dst.is_file() || restored.contains_key(&dst);
+            if !dst_is_file {
+                report.errors.push(UndoError::new(
+                    ErrorCode::InvalidInput,
+                    "not_file",
+                    entry.dst.clone(),
+                    "refusing to undo move of non-file",
+                ));
+                continue;
+            }
+            if fs::symlink_metadata(&src).is_ok() || restored.contains_key(&src) {
+                report.errors.push(UndoError::new(
+                    ErrorCode::Conflict,
+                    "restore_conflict",
+                    entry.src.clone(),
+                    "original path is occupied; refusing to overwrite",
+                ));
+                continue;
+            }
+            if !entry.hash.is_empty() {
+                if let Some(expected) = restored.get(&dst) {
+                    if expected != &entry.hash {
+                        report.errors.push(UndoError::new(
+                            ErrorCode::SourceChanged,
+                            "modified",
+                            entry.dst.clone(),
+                            "file content differs from journaled hash; refusing to move back",
+                        ));
+                        continue;
+                    }
+                } else {
+                    match hash_file(&dst) {
+                        Ok(h) if h == entry.hash => {}
+                        Ok(_) => {
+                            report.errors.push(UndoError::new(
+                                ErrorCode::SourceChanged,
+                                "modified",
+                                entry.dst.clone(),
+                                "file content differs from journaled hash; refusing to move back",
+                            ));
+                            continue;
+                        }
+                        Err(e) => {
+                            report.errors.push(UndoError::new(
+                                error_code(&e),
+                                "hash",
+                                entry.dst.clone(),
+                                format!("{e:#}"),
+                            ));
+                            continue;
+                        }
+                    }
+                }
+            }
+            restored.insert(src, entry.hash.clone());
+            report.planned_restore += 1;
+        }
+        return Ok(());
+    }
+
+    struct Candidate<'a> {
+        entry: &'a JournalEntry,
+        dst: PathBuf,
+        src: PathBuf,
+        op_id: String,
+    }
+
+    let mut pending: Vec<&JournalEntry> = entries.iter().collect();
+    while !pending.is_empty() {
+        progress.check_cancel()?;
+        let mut cands: Vec<Candidate<'_>> = Vec::new();
+        let mut deferred: Vec<&JournalEntry> = Vec::new();
+        for entry in pending {
+            if entry.src.is_empty() || entry.dst.is_empty() {
+                progress.inc(1);
                 report.skipped += 1;
                 continue;
             }
@@ -72,7 +162,8 @@ fn undo_move_entries(
             let dst_canon = dst
                 .canonicalize()
                 .unwrap_or_else(|_| fsutil::resolve_existing(&dst));
-            if !dst_canon.starts_with(out_canon) {
+            if !outs_canon.iter().any(|out| dst_canon.starts_with(out)) {
+                progress.inc(1);
                 report.errors.push(UndoError::new(
                     ErrorCode::InvalidInput,
                     "outside_out",
@@ -82,9 +173,11 @@ fn undo_move_entries(
                 continue;
             }
             if !dst.exists() {
-                report.skipped += 1;
+                // A newer chained move may restore this path in this pass.
+                deferred.push(entry);
                 continue;
             }
+            progress.inc(1);
             if !dst.is_file() {
                 report.errors.push(UndoError::new(
                     ErrorCode::InvalidInput,
@@ -111,149 +204,133 @@ fn undo_move_entries(
             });
         }
         if cands.is_empty() {
-            continue;
+            for entry in deferred {
+                progress.inc(1);
+                report.skipped += 1;
+                let _ = entry;
+            }
+            break;
         }
-        if dry_run {
-            for cand in &cands {
+        for chunk in cands.chunks(UNDO_BATCH) {
+            let dsts: Vec<String> = chunk.iter().map(|c| c.entry.dst.clone()).collect();
+            let srcs: Vec<String> = chunk.iter().map(|c| c.entry.src.clone()).collect();
+            let rows: Vec<(&str, &str, &str, &str, &str, &str)> = chunk
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    (
+                        c.op_id.as_str(),
+                        "undo:move",
+                        "undo",
+                        dsts[i].as_str(),
+                        srcs[i].as_str(),
+                        c.entry.hash.as_str(),
+                    )
+                })
+                .collect();
+            let ids = cat.insert_journal_intents(&rows)?;
+            let mut statuses: Vec<(i64, &'static str)> = Vec::new();
+            let mut path_updates: Vec<(String, String)> = Vec::new();
+            let mut jsonl: Vec<(usize, &'static str)> = Vec::new();
+            let mut synced: HashSet<PathBuf> = HashSet::new();
+            let mut prune_dirs: Vec<PathBuf> = Vec::new();
+            for (i, cand) in chunk.iter().enumerate() {
+                let mut hash_ok = true;
                 if !cand.entry.hash.is_empty() {
                     match hash_file(&cand.dst) {
                         Ok(h) if h == cand.entry.hash => {}
                         Ok(_) => {
+                            hash_ok = false;
                             report.errors.push(UndoError::new(
                                 ErrorCode::SourceChanged,
                                 "modified",
                                 cand.entry.dst.clone(),
                                 "file content differs from journaled hash; refusing to move back",
                             ));
-                            continue;
                         }
                         Err(e) => {
+                            hash_ok = false;
                             report.errors.push(UndoError::new(
                                 error_code(&e),
                                 "hash",
                                 cand.entry.dst.clone(),
                                 format!("{e:#}"),
                             ));
-                            continue;
                         }
                     }
                 }
-                report.planned_restore += 1;
-            }
-            continue;
-        }
-        let dsts: Vec<String> = cands.iter().map(|c| c.entry.dst.clone()).collect();
-        let srcs: Vec<String> = cands.iter().map(|c| c.entry.src.clone()).collect();
-        let rows: Vec<(&str, &str, &str, &str, &str, &str)> = cands
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                (
-                    c.op_id.as_str(),
-                    "undo:move",
-                    "undo",
-                    dsts[i].as_str(),
-                    srcs[i].as_str(),
-                    c.entry.hash.as_str(),
-                )
-            })
-            .collect();
-        let ids = cat.insert_journal_intents(&rows)?;
-        let mut statuses: Vec<(i64, &'static str)> = Vec::new();
-        let mut path_updates: Vec<(String, String)> = Vec::new();
-        let mut jsonl: Vec<(usize, &'static str)> = Vec::new();
-        let mut synced: HashSet<PathBuf> = HashSet::new();
-        let mut prune_dirs: Vec<PathBuf> = Vec::new();
-        for (i, cand) in cands.iter().enumerate() {
-            let mut hash_ok = true;
-            if !cand.entry.hash.is_empty() {
-                match hash_file(&cand.dst) {
-                    Ok(h) if h == cand.entry.hash => {}
+                if !hash_ok {
+                    statuses.push((ids[i], "failed"));
+                    jsonl.push((i, "failed"));
+                    continue;
+                }
+                match crate::mover::move_path_preverified(
+                    &cand.dst,
+                    &cand.src,
+                    &cand.entry.hash,
+                    false,
+                    None,
+                ) {
                     Ok(_) => {
-                        hash_ok = false;
-                        report.errors.push(UndoError::new(
-                            ErrorCode::SourceChanged,
-                            "modified",
-                            cand.entry.dst.clone(),
-                            "file content differs from journaled hash; refusing to move back",
-                        ));
+                        report.restored += 1;
+                        statuses.push((cand.entry.id, "restored"));
+                        statuses.push((ids[i], "ok"));
+                        path_updates.push((cand.entry.dst.clone(), cand.entry.src.clone()));
+                        if let Some(parent) = cand.dst.parent() {
+                            synced.insert(parent.to_path_buf());
+                        }
+                        if let Some(parent) = cand.src.parent() {
+                            synced.insert(parent.to_path_buf());
+                        }
+                        prune_dirs.push(cand.dst.clone());
+                        jsonl.push((i, "ok"));
                     }
                     Err(e) => {
-                        hash_ok = false;
+                        statuses.push((ids[i], "failed"));
                         report.errors.push(UndoError::new(
                             error_code(&e),
-                            "hash",
+                            "restore",
                             cand.entry.dst.clone(),
                             format!("{e:#}"),
                         ));
+                        jsonl.push((i, "failed"));
                     }
                 }
             }
-            if !hash_ok {
-                statuses.push((ids[i], "failed"));
-                jsonl.push((i, "failed"));
-                continue;
+            fsutil::sync_dirs(&synced)?;
+            cat.commit_moves(&statuses, &path_updates)?;
+            for (i, status) in jsonl {
+                append_journal_line(
+                    state,
+                    &chunk[i].op_id,
+                    "undo:move",
+                    "undo",
+                    &chunk[i].entry.dst,
+                    &chunk[i].entry.src,
+                    &chunk[i].entry.hash,
+                    "",
+                    status,
+                )?;
             }
-            match crate::mover::move_path_preverified(
-                &cand.dst,
-                &cand.src,
-                &cand.entry.hash,
-                false,
-                None,
-            ) {
-                Ok(_) => {
-                    report.restored += 1;
-                    statuses.push((cand.entry.id, "restored"));
-                    statuses.push((ids[i], "ok"));
-                    path_updates.push((cand.entry.dst.clone(), cand.entry.src.clone()));
-                    if let Some(parent) = cand.dst.parent() {
-                        synced.insert(parent.to_path_buf());
+            for dst in prune_dirs {
+                let root = outs_canon
+                    .iter()
+                    .filter(|out| dst.starts_with(out))
+                    .max_by_key(|out| out.as_os_str().len());
+                let mut parent = dst.parent();
+                while let Some(p) = parent {
+                    let Some(root) = root else { break };
+                    if p == root || !p.starts_with(root) {
+                        break;
                     }
-                    if let Some(parent) = cand.src.parent() {
-                        synced.insert(parent.to_path_buf());
+                    if fs::remove_dir(p).is_err() {
+                        break;
                     }
-                    prune_dirs.push(cand.dst.clone());
-                    jsonl.push((i, "ok"));
-                }
-                Err(e) => {
-                    statuses.push((ids[i], "failed"));
-                    report.errors.push(UndoError::new(
-                        error_code(&e),
-                        "restore",
-                        cand.entry.dst.clone(),
-                        format!("{e:#}"),
-                    ));
-                    jsonl.push((i, "failed"));
+                    parent = p.parent();
                 }
             }
         }
-        fsutil::sync_dirs(&synced)?;
-        cat.commit_moves(&statuses, &path_updates)?;
-        for (i, status) in jsonl {
-            append_journal_line(
-                state,
-                &cands[i].op_id,
-                "undo:move",
-                "undo",
-                &cands[i].entry.dst,
-                &cands[i].entry.src,
-                &cands[i].entry.hash,
-                "",
-                status,
-            )?;
-        }
-        for dst in prune_dirs {
-            let mut parent = dst.parent();
-            while let Some(p) = parent {
-                if p == out_canon || !p.starts_with(out_canon) {
-                    break;
-                }
-                if fs::remove_dir(p).is_err() {
-                    break;
-                }
-                parent = p.parent();
-            }
-        }
+        pending = deferred;
     }
     Ok(())
 }
@@ -264,7 +341,16 @@ pub fn undo(
     state: &Path,
     progress: &Progress,
 ) -> Result<UndoReport> {
-    undo_filtered(cat, out, state, None, false, progress)
+    undo_with_outs(cat, &[out.to_path_buf()], state, progress)
+}
+
+pub fn undo_with_outs(
+    cat: &mut Catalog,
+    outs: &[PathBuf],
+    state: &Path,
+    progress: &Progress,
+) -> Result<UndoReport> {
+    undo_filtered(cat, outs, state, None, false, progress)
 }
 
 pub fn undo_operation(
@@ -274,7 +360,17 @@ pub fn undo_operation(
     op_id: &str,
     progress: &Progress,
 ) -> Result<UndoReport> {
-    undo_filtered(cat, out, state, Some(op_id), false, progress)
+    undo_operation_with_outs(cat, &[out.to_path_buf()], state, op_id, progress)
+}
+
+pub fn undo_operation_with_outs(
+    cat: &mut Catalog,
+    outs: &[PathBuf],
+    state: &Path,
+    op_id: &str,
+    progress: &Progress,
+) -> Result<UndoReport> {
+    undo_filtered(cat, outs, state, Some(op_id), false, progress)
 }
 
 pub fn undo_options(
@@ -285,12 +381,23 @@ pub fn undo_options(
     dry_run: bool,
     progress: &Progress,
 ) -> Result<UndoReport> {
-    undo_filtered(cat, out, state, op_id, dry_run, progress)
+    undo_options_with_outs(cat, &[out.to_path_buf()], state, op_id, dry_run, progress)
+}
+
+pub fn undo_options_with_outs(
+    cat: &mut Catalog,
+    outs: &[PathBuf],
+    state: &Path,
+    op_id: Option<&str>,
+    dry_run: bool,
+    progress: &Progress,
+) -> Result<UndoReport> {
+    undo_filtered(cat, outs, state, op_id, dry_run, progress)
 }
 
 fn undo_filtered(
     cat: &mut Catalog,
-    out: &Path,
+    outs: &[PathBuf],
     state: &Path,
     only_op: Option<&str>,
     dry_run: bool,
@@ -298,7 +405,7 @@ fn undo_filtered(
 ) -> Result<UndoReport> {
     let start = Instant::now();
     progress.check_cancel()?;
-    let out_canon = fsutil::resolve_existing(out);
+    let outs_canon: Vec<PathBuf> = outs.iter().map(|o| fsutil::resolve_existing(o)).collect();
     let entries: Vec<JournalEntry> = cat
         .journal_entries()?
         .into_iter()
@@ -336,7 +443,7 @@ fn undo_filtered(
         .collect();
     undo_move_entries(
         cat,
-        &out_canon,
+        &outs_canon,
         state,
         &move_entries,
         progress,
@@ -514,7 +621,7 @@ fn undo_filtered(
         let resolved_canon = resolved
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(&resolved));
-        if !resolved_canon.starts_with(&out_canon) {
+        if !outs_canon.iter().any(|out| resolved_canon.starts_with(out)) {
             report.errors.push(UndoError::new(
                 ErrorCode::InvalidInput,
                 "outside_out",
@@ -613,9 +720,14 @@ fn undo_filtered(
                         format!("{e:#}"),
                     ));
                 }
+                let root = outs_canon
+                    .iter()
+                    .filter(|out| resolved_canon.starts_with(out))
+                    .max_by_key(|out| out.as_os_str().len());
                 let mut parent = resolved.parent();
                 while let Some(p) = parent {
-                    if p == out_canon || !p.starts_with(&out_canon) {
+                    let Some(root) = root else { break };
+                    if p == root || !p.starts_with(root) {
                         break;
                     }
                     if fs::remove_dir(p).is_err() {
