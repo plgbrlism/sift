@@ -112,6 +112,14 @@ impl Drop for Sandbox {
     }
 }
 
+fn canonical_join(path: &Path, child: &str) -> String {
+    fs::canonicalize(path)
+        .unwrap()
+        .join(child)
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn parse_one_json(bytes: &[u8]) -> Value {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let mut de = serde_json::Deserializer::from_str(&text);
@@ -556,10 +564,7 @@ fn in_place_sort_rebuckets_in_place_and_undo_restores_originals() {
     let v = s.ok_json_in_place(&["sort", &s.root_arg(), "--json"]);
     assert_schema("sort", &v);
     assert_eq!(v["data"]["applied"], false);
-    assert_eq!(
-        v["data"]["out"],
-        s.root.join("Sift").to_string_lossy().as_ref()
-    );
+    assert_eq!(v["data"]["out"], canonical_join(&s.root, "Sift"));
     assert_eq!(v["data"]["placed"], 0);
     assert!(
         !s.root.join("Sift").exists(),
@@ -645,7 +650,7 @@ fn multi_root_in_place_requires_root_selector_and_rejects_shared_run() {
     let v = s.ok_json_in_place(&["dates", "--root", &r1s, "--json"]);
     assert_schema("dates", &v);
     assert_eq!(v["data"]["total_files"], 1);
-    assert_eq!(v["data"]["out"], r1.join("Sift").to_string_lossy().as_ref());
+    assert_eq!(v["data"]["out"], canonical_join(&r1, "Sift"));
 
     let out = s.run_in_place(&["sort", &r1s, &r2s, "--json"]);
     assert_eq!(out.status.code(), Some(2));
