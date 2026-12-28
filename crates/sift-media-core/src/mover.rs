@@ -485,6 +485,9 @@ mod tests {
         fs::write(&src, b"rename-data").unwrap();
         let expected = hash_bytes(b"rename-data");
         let via = move_path(&src, &dst, &expected, false, None).unwrap();
+        #[cfg(target_os = "windows")]
+        assert_eq!(via, MoveVia::Link);
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(via, MoveVia::Rename);
         assert!(!src.exists());
         assert_eq!(fs::read(&dst).unwrap(), b"rename-data");
