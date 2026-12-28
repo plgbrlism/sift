@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1] - 2026-12-28
+
+### Changed
+
+- `install.ps1` now accepts `-Features` (including `semantic`), installs the PowerShell completion under `<prefix>\share\powershell\sift.ps1`, and is exercised by Windows CI installer smoke tests.
+- README documents Windows semantic install via `.\install.ps1 -Features semantic`.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

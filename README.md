@@ -59,9 +59,9 @@ cd sift
 .\install.ps1
 ```
 
-`install.sh` installs under `/usr/local` by default. Pass `--prefix DIR` to change the prefix. `install.ps1` installs under `%LOCALAPPDATA%\Programs\sift` by default. Add the printed directory to `PATH`.
+`install.sh` installs under `/usr/local` by default. Pass `--prefix DIR` to change the prefix. `install.ps1` installs under `%LOCALAPPDATA%\Programs\sift` by default; pass `-Prefix DIR` to change it. Add the printed directory to `PATH`. `install.ps1` also installs the PowerShell completion under `<prefix>\share\powershell\sift.ps1`.
 
-To install the optional vision model support on Linux or macOS, run `./install.sh --features semantic`. On Windows, run `cargo build --release --features semantic`.
+To install the optional vision model support on Linux or macOS, run `./install.sh --features semantic`. On Windows, run `.\install.ps1 -Features semantic`.
 
 Run `sift doctor` after installation. It checks tools, paths, models, and catalog state.
 

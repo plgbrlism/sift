@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-28 - Windows installer parity
+
+- `install.ps1` adds `-Features` (e.g. `semantic`) and installs the generated PowerShell completion under `<prefix>\share\powershell\sift.ps1`.
+- README documents `.\install.ps1 -Features semantic`; Windows CI runs an installer smoke test checking binary and completion installation.
+- Released as v0.3.1 patch after v0.3.0.
+
 ## 2026-12-28 - In-place libraries, storage separation, sort workflow, dates plan binding
 
 - Date sorting now defaults in place under `<root>/Sift/Dates/...`; `--out` remains explicit external output. One reserved `Sift/` managed tree per root holds Dates, Duplicates/Staged, Tags, and Groups. Owned managed trees are excluded from scan/dedup/dates/prune while catalog and journal remain.
