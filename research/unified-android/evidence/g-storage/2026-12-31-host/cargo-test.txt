@@ -1,0 +1,25 @@
+    "android_release": null,
+    "executable": "/home/paul/projects/sift/tools/storage-proof/target/debug/probe",
+    "fingerprint": null,
+    "mediaprovider_version": null,
+    "model": null,
+    "uid": 1000,
+    "uname": "Linux dell 7.3.6-arch1-1 #1 SMP PREEMPT_DYNAMIC Tue, 24 Nov 2026 04:08:01 +0000 x86_64 GNU/Linux"
+  },
+  "requests_failed": 0,
+  "requests_handled": 23,
+  "root": "/tmp/opencode/storage-proof-test-session-71625-1798699500859894639",
+  "schema_version": 1,
+  "started_unix_ms": 1798699500872,
+  "surface": "termux"
+}
+test full_host_session_has_no_failed_checks ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.27s
+
+   Doc-tests storage_probe
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

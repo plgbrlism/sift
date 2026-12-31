@@ -36,7 +36,7 @@ All 13 questions from the previous draft are resolved. The tables below separate
 
 | ID | Resolution | Status | Consequence |
 |---|---|---|---|
-| Q-STORAGE | Portable JSON/JSONL is authoritative. SQLite is a rebuildable cache. Validate Android and Termux storage behavior. | **Resolved — Accepted architecture; storage gate unpassed** | `G-STORAGE` still needs device evidence for lock, rename, fsync, recovery, and cache behavior. It cannot change authoritative-state rules. |
+| Q-STORAGE | Portable JSON/JSONL is authoritative. SQLite is a rebuildable cache. Validate Android and Termux storage behavior. | **Resolved — Accepted architecture; storage gate unpassed** | `G-STORAGE` still needs device evidence for lock, rename, fsync, recovery, and cache behavior. It cannot change authoritative-state rules. Cache placement is surface-local (Accepted 2026-12-31); the host harness passes host tests only. |
 | Q-MULTIROOT | Replace/reset the old multi-root catalog and state. No legacy bridge or workspace migration. Do not touch user media. | **Resolved — Accepted** | 1.0 opens fresh per-library state only. Old state and old plans are not imported. |
 | Q-PHOTO-MIGRATE | No automatic import of Photo Sorter run records. Existing media is scanned normally. | **Resolved — Accepted** | No run-record importer. Existing folders in the library are ordinary source media. |
 | Q-MODEL-DELIVERY | Explicit local model import. No in-app downloader or `INTERNET` permission in 1.0. | **Resolved — Accepted** | APK manifest has no `INTERNET`. Model setup uses a storage import flow. CLI keeps explicit `sift models fetch`. |
@@ -78,7 +78,7 @@ No gate in this table has recorded evidence in this repository. Do not mark one 
 |---|---|---|---|
 | G-NDK | Rust core and `sift-mobile-ffi` cross-build for `aarch64-linux-android` with the chosen NDK and Rust toolchain. | Unpassed | Block Android native slices. |
 | G-FFI | JNI library loads on a real Android device and opens a fixture library. | Unpassed | Do not build UI flows that need the core. |
-| G-STORAGE | Android primary shared storage and Termux support the chosen lock, atomic rename, fsync, recovery, and SQLite cache behavior. Portable JSON/JSONL is already the accepted authority. | Unpassed | Keep authoritative portable records. Place SQLite cache per surface if needed. Do not move authority to app-private storage. |
+| G-STORAGE | Android primary shared storage and Termux support the chosen lock, atomic rename, fsync, recovery, and SQLite cache behavior. Portable JSON/JSONL is already the accepted authority. | Unpassed on device. Host harness tests pass; see [16-g-storage-report.md](16-g-storage-report.md). Cache placement is surface-local. | Keep authoritative portable records. Use the surface-local SQLite cache. Do not move authority to app-private storage. |
 | G-ONNX | MobileCLIP2-S2 runs on Android arm64 API 30+ in a real-device test with recorded latency, memory, and stability. | Unpassed | Do not enable Android semantic mode. S0 is not a silent fallback. A scope change needs an owner decision. |
 | G-USEARCH | `usearch` builds and searches on Android arm64. | Unpassed | Use a compatible replacement behind the same result model, or disable semantic mode. |
 | G-FORMAT | HEIC and AVIF decode through the Android adapter into a stable frame recipe. | Unpassed | Report unsupported inputs. Keep date sort and exact dedup. |

@@ -40,6 +40,7 @@ Start with the product and the code facts. Read the design documents after that.
 | [13-build-release.md](13-build-release.md) | Repository layout, CI, Android build, signing, and F-Droid gates |
 | [14-delivery-slices.md](14-delivery-slices.md) | Internal build slices and exit gates |
 | [15-open-questions.md](15-open-questions.md) | Resolved owner decisions, proposed choices, and unpassed verification gates |
+| [16-g-storage-report.md](16-g-storage-report.md) | G-STORAGE harness, host evidence, cache decision, and missing device evidence |
 
 Reference notes:
 
@@ -80,3 +81,4 @@ The local reference checkout is `~/source/Photo-Sorter-Android`.
 | 08 to 09 | 09 owner decisions finalized | G-LICENSE, G-ONNX, G-MEMORY; virtual groups, materialization |
 | 10 to 12 | Draft | Copy review, plan edit verbs, bridge protocol |
 | 13 to 15 | Decisions finalized; draft details | G-NDK, G-FFI, G-STORAGE, G-ONNX, G-USEARCH, G-FDROID, G-LICENSE, G-MEMORY, G-DEVICE |
+| 16 | Host evidence only | G-STORAGE unpassed; device proof pending; cache placement surface-local |

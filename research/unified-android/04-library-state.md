@@ -1,6 +1,6 @@
 # Library Layout and Portable State
 
-Status: Draft. Root-local shared state, portable JSON/JSONL authority, and legacy reset are **Accepted** (2026-12-31). File formats and cache placement are **Proposed**.
+Status: Draft. Root-local shared state, portable JSON/JSONL authority, and legacy reset are **Accepted** (2026-12-31). Surface-local cache placement is **Accepted** (2026-12-31). File formats remain **Proposed**. G-STORAGE is unpassed.
 
 ## Goals
 
@@ -82,7 +82,6 @@ The 0.3.1 managed dir is recorded in the catalog. An existing `<root>/Sift/` wit
       trash-index.json
       taxonomy.toml                      User taxonomy, when present
       audit/                             Exported reports, optional
-      catalog.sqlite                     Derived cache; see G-STORAGE
       backups/
 ```
 
@@ -130,7 +129,7 @@ The same library opened at two paths with the same options must produce the same
 
 ## Portable state and derived cache
 
-The accepted decision is that **portable JSON and JSONL records are authoritative**. Plans, journal, decisions, and trash metadata live with the library as simple files. The catalog is large and performance-sensitive; it is always a **rebuildable SQLite cache**, never the source of truth. Cache location can be the library cache or a surface cache, depending on the storage validation result.
+The accepted decision is that **portable JSON and JSONL records are authoritative**. Plans, journal, decisions, and trash metadata live with the library as simple files. The catalog is large and performance-sensitive; it is always a **rebuildable SQLite cache**, never the source of truth. Cache placement is surface-local (Accepted 2026-12-31): the Android app uses its cache directory, and Termux uses its own cache directory. The library tree does not hold a shared SQLite cache.
 
 ### Authoritative portable records
 
@@ -156,16 +155,16 @@ The new plan schema is separate from the old date plan schema. New plans live on
 
 | Data | Location | Rebuild source |
 |---|---|---|
-| File catalog, capture data, hashes, signatures | `catalog.sqlite` or per-surface cache | Shared journal + plan data + rescan |
-| Embeddings and classifications | `catalog.sqlite` or library cache | Re-run local inference. Keep model ID and recipe ID. |
-| Review list cache | Memory or catalog | Dedup plan and review JSON |
+| File catalog, capture data, hashes, signatures | Surface cache (SQLite) | Shared journal + plan data + rescan |
+| Embeddings and classifications | Surface cache (SQLite) | Re-run local inference. Keep model ID and recipe ID. |
+| Review list cache | Memory or surface cache | Dedup plan and review JSON |
 | Thumbnails and decoded frames | Surface cache | Re-decode |
 | Models | Surface cache or library cache | User import or explicit CLI fetch |
 | Search indexes | Surface cache | Rebuild |
 
 ### Storage validation gate G-STORAGE
 
-The authority model is fixed: portable JSON and JSONL are authoritative; SQLite is a rebuildable cache. The remaining work is to validate Android and Termux storage behavior. No result is recorded yet.
+The authority model is fixed: portable JSON and JSONL are authoritative; SQLite is a rebuildable cache. The remaining work is to validate Android and Termux storage behavior. The host harness is in `tools/storage-proof/`. Host tests pass on Linux. No device result is recorded yet. See `16-g-storage-report.md`.
 
 The project must prove these on Android 11 and current Android, using both the app and Termux on primary shared storage:
 
@@ -176,13 +175,15 @@ The project must prove these on Android 11 and current Android, using both the a
 5. SQLite cache create, open, write, and rebuild in the chosen cache location.
 6. Performance for 10,000 to 50,000 rows.
 
-Cache placement rules, after validation:
+Cache placement decision (Accepted 2026-12-31):
 
-- The SQLite cache can live at `Sift/.sift/catalog.sqlite` if it passes reliably. Use `synchronous=FULL`, exclusive writer rules, and no WAL unless WAL specifically passes.
-- If SQLite is not reliable on shared storage, keep the cache in a surface-local cache and rebuild it from the portable records and a scan.
+- The SQLite cache is surface-local: the Android app cache and the Termux cache. Do not open `Sift/.sift/catalog.sqlite` as a shared cache. A shared cache would need device evidence and a new decision.
+- Use `journal_mode=DELETE`, `synchronous=FULL`, and no WAL. WAL is not enabled.
 - On open, verify that the cache's `library_id` and last applied journal sequence match. If they do not match, discard and rebuild the cache.
 - Do not move authoritative records into app-private storage. That would break the accepted shared-state decision.
 - Do not change the authority rules because a cache test passes or fails.
+
+G-STORAGE still needs device evidence. Host tests do not close it.
 
 **Do not start state-dependent implementation until G-STORAGE has a recorded result.**
 
@@ -347,6 +348,7 @@ This is a breaking state change. The release notes must say so.
 |---|---|---|
 | Library state | `Sift/.sift/` on shared storage | Yes |
 | Managed media | `Sift/` on shared storage | Yes |
+| SQLite catalog cache | App cache on each surface | No |
 | Thumbnails and decoded frames | App cache | No |
 | Models | App cache unless the user keeps an external copy | No |
 | Settings that affect a library | `library.json` | Yes |

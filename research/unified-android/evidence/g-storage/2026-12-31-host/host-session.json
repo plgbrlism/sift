@@ -1,0 +1,530 @@
+{
+  "checks": [
+    {
+      "details": {
+        "marker_identity": {
+          "dev": 49,
+          "ino": 47079
+        },
+        "metadata": {
+          "android_api": null,
+          "android_release": null,
+          "executable": "/home/paul/projects/sift/tools/storage-proof/target/release/probe",
+          "fingerprint": null,
+          "mediaprovider_version": null,
+          "model": null,
+          "uid": 1000,
+          "uname": "Linux dell 7.3.6-arch1-1 #1 SMP PREEMPT_DYNAMIC Tue, 24 Nov 2026 04:08:01 +0000 x86_64 GNU/Linux"
+        },
+        "pong": true,
+        "root": "/tmp/opencode/g-storage-host-release"
+      },
+      "finished_unix_ms": 1798699462713,
+      "id": "peer_reachable",
+      "started_unix_ms": 1798699462713,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "app": {
+          "dev": 49,
+          "ino": 47079
+        },
+        "peer": "same"
+      },
+      "finished_unix_ms": 1798699462713,
+      "id": "same_marker_inode_across_views",
+      "started_unix_ms": 1798699462713,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "termux_acquired": false
+      },
+      "finished_unix_ms": 1798699462733,
+      "id": "lock_app_holder_blocks_termux",
+      "started_unix_ms": 1798699462713,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "app_acquired_while_held": false,
+        "app_reacquired_after_release": true
+      },
+      "finished_unix_ms": 1798699462774,
+      "id": "lock_termux_holder_blocks_app",
+      "started_unix_ms": 1798699462733,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "acquired_after_death": true,
+        "acquired_during": false
+      },
+      "finished_unix_ms": 1798699464296,
+      "id": "lock_holder_death_releases",
+      "started_unix_ms": 1798699462774,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "bad": 0,
+        "reads": 593,
+        "writes": 100
+      },
+      "finished_unix_ms": 1798699464389,
+      "id": "atomic_replace_with_peer_reader",
+      "started_unix_ms": 1798699464296,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "bad": 0,
+        "reads": 131,
+        "writes": 75
+      },
+      "finished_unix_ms": 1798699464454,
+      "id": "atomic_replace_with_peer_writer",
+      "started_unix_ms": 1798699464389,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "cases": [
+          {
+            "exit_code": 86,
+            "point": "tmp_written",
+            "target_generation": 0,
+            "temps_left": [
+              ".sift-tmp-71021-0"
+            ]
+          },
+          {
+            "exit_code": 86,
+            "point": "tmp_synced",
+            "target_generation": 0,
+            "temps_left": [
+              ".sift-tmp-71024-0"
+            ]
+          },
+          {
+            "exit_code": 86,
+            "point": "renamed",
+            "target_generation": 3,
+            "temps_left": []
+          }
+        ]
+      },
+      "finished_unix_ms": 1798699464538,
+      "id": "atomic_replace_failpoints",
+      "started_unix_ms": 1798699464454,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "fsync": {
+          "dir_fsync": {
+            "error": null,
+            "ok": true
+          },
+          "file_fsync": {
+            "error": null,
+            "ok": true
+          }
+        },
+        "placement": {
+          "exclusive_create": {
+            "errno": null,
+            "supported": true
+          },
+          "hard_link": {
+            "errno": null,
+            "supported": true
+          },
+          "rename_noreplace": {
+            "errno": null,
+            "supported": true
+          }
+        }
+      },
+      "finished_unix_ms": 1798699464539,
+      "id": "no_replace_and_fsync_app",
+      "started_unix_ms": 1798699464538,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "fsync": {
+          "dir_fsync": {
+            "error": null,
+            "ok": true
+          },
+          "file_fsync": {
+            "error": null,
+            "ok": true
+          }
+        },
+        "placement": {
+          "exclusive_create": {
+            "errno": null,
+            "supported": true
+          },
+          "hard_link": {
+            "errno": null,
+            "supported": true
+          },
+          "rename_noreplace": {
+            "errno": null,
+            "supported": true
+          }
+        }
+      },
+      "finished_unix_ms": 1798699464583,
+      "id": "no_replace_and_fsync_termux",
+      "started_unix_ms": 1798699464539,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "app_summary": {
+          "first_seq": 3,
+          "last_seq": 102,
+          "records_added": 100
+        },
+        "last_seq": 202,
+        "peer_summary": {
+          "first_seq": 103,
+          "last_seq": 202,
+          "records_added": 100
+        },
+        "records": 202
+      },
+      "finished_unix_ms": 1798699464609,
+      "id": "portable_journal_move_and_handoff",
+      "started_unix_ms": 1798699464583,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "cases": [
+          {
+            "dst_exists": false,
+            "exit_code": 86,
+            "expected_status": "none",
+            "pass": true,
+            "point": "mid_intent",
+            "reconcile": {
+              "last_seq_before": 0,
+              "records_before": 0,
+              "settled": [],
+              "torn_bytes_repaired": 90
+            },
+            "src_exists": true
+          },
+          {
+            "dst_exists": false,
+            "exit_code": 86,
+            "expected_status": "failed_source_kept",
+            "pass": true,
+            "point": "after_intent_sync_before_mutation",
+            "reconcile": {
+              "last_seq_before": 1,
+              "records_before": 1,
+              "settled": [
+                {
+                  "item_id": "i-1",
+                  "op_id": "op-71029-1798699464655043220",
+                  "status": "failed_source_kept"
+                }
+              ],
+              "torn_bytes_repaired": 0
+            },
+            "src_exists": true
+          },
+          {
+            "dst_exists": true,
+            "exit_code": 86,
+            "expected_status": "ok_recovered",
+            "pass": true,
+            "point": "after_mutation_before_result",
+            "reconcile": {
+              "last_seq_before": 1,
+              "records_before": 1,
+              "settled": [
+                {
+                  "item_id": "i-1",
+                  "op_id": "op-71030-1798699464682744826",
+                  "status": "ok_recovered"
+                }
+              ],
+              "torn_bytes_repaired": 0
+            },
+            "src_exists": false
+          },
+          {
+            "dst_exists": true,
+            "exit_code": 86,
+            "expected_status": "none",
+            "pass": true,
+            "point": "after_result",
+            "reconcile": {
+              "last_seq_before": 2,
+              "records_before": 2,
+              "settled": [],
+              "torn_bytes_repaired": 0
+            },
+            "src_exists": false
+          },
+          {
+            "dst_exists": true,
+            "exit_code": 86,
+            "expected_status": "conflict_content_changed",
+            "pass": true,
+            "point": "partial_destination",
+            "reconcile": {
+              "last_seq_before": 1,
+              "records_before": 1,
+              "settled": [
+                {
+                  "item_id": "i-1",
+                  "op_id": "op-71032-1798699464735791337",
+                  "status": "conflict_content_changed"
+                }
+              ],
+              "torn_bytes_repaired": 0
+            },
+            "src_exists": true
+          }
+        ]
+      },
+      "finished_unix_ms": 1798699464752,
+      "id": "journal_crash_recovery",
+      "started_unix_ms": 1798699464609,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "bad_checksum_tail_repaired_to": 3,
+        "corrupt_middle_rejected": true,
+        "torn_tail_repaired_to": 3
+      },
+      "finished_unix_ms": 1798699464753,
+      "id": "journal_corrupt_middle_rejected_and_torn_tail_repaired",
+      "started_unix_ms": 1798699464752,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "cache_matches": true,
+        "checked": {
+          "integrity": "ok",
+          "journal_file_present": false,
+          "journal_mode": "delete",
+          "last_journal_seq": "202",
+          "library_id": "proof-library",
+          "rows": 202,
+          "wal_file_present": false
+        },
+        "different_library_matches": false,
+        "journal_records_after_cache_delete": 202,
+        "rebuilt": {
+          "journal_mode": "delete",
+          "last_journal_seq": 202,
+          "rebuilt": true,
+          "rows": 202
+        },
+        "rebuilt_again": {
+          "journal_mode": "delete",
+          "last_journal_seq": 202,
+          "rebuilt": true,
+          "rows": 202
+        }
+      },
+      "finished_unix_ms": 1798699464781,
+      "id": "sqlite_cache_rebuild_and_authority_survives",
+      "started_unix_ms": 1798699464753,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "app_10k": {
+          "count": 10000,
+          "create_ms": 1,
+          "db_bytes": 2220032,
+          "insert_ms": 119,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 6,
+          "reopen_integrity_ms": 28,
+          "rows": 10000,
+          "wal_file_present": false
+        },
+        "app_50k": {
+          "count": 50000,
+          "create_ms": 2,
+          "db_bytes": 11141120,
+          "insert_ms": 414,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 6,
+          "reopen_integrity_ms": 191,
+          "rows": 50000,
+          "wal_file_present": false
+        },
+        "final_check": {
+          "integrity": "ok",
+          "journal_file_present": false,
+          "journal_mode": "delete",
+          "last_journal_seq": "0",
+          "library_id": "proof-shared",
+          "rows": 50000,
+          "wal_file_present": false
+        },
+        "peer_10k": {
+          "count": 10000,
+          "create_ms": 2,
+          "db_bytes": 2220032,
+          "insert_ms": 57,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 4,
+          "reopen_integrity_ms": 17,
+          "rows": 10000,
+          "wal_file_present": false
+        },
+        "peer_50k": {
+          "count": 50000,
+          "create_ms": 3,
+          "db_bytes": 11141120,
+          "insert_ms": 384,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 5,
+          "reopen_integrity_ms": 272,
+          "rows": 50000,
+          "wal_file_present": false
+        }
+      },
+      "finished_unix_ms": 1798699466630,
+      "id": "sqlite_shared_bench_app_and_peer",
+      "started_unix_ms": 1798699464781,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "app_10k": {
+          "count": 10000,
+          "create_ms": 1,
+          "db_bytes": 2220032,
+          "insert_ms": 54,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 3,
+          "reopen_integrity_ms": 16,
+          "rows": 10000,
+          "wal_file_present": false
+        },
+        "app_50k": {
+          "count": 50000,
+          "create_ms": 1,
+          "db_bytes": 11141120,
+          "insert_ms": 454,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 13,
+          "reopen_integrity_ms": 337,
+          "rows": 50000,
+          "wal_file_present": false
+        },
+        "peer_10k": {
+          "count": 10000,
+          "create_ms": 1,
+          "db_bytes": 2220032,
+          "insert_ms": 88,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 4,
+          "reopen_integrity_ms": 19,
+          "rows": 10000,
+          "wal_file_present": false
+        },
+        "peer_50k": {
+          "count": 50000,
+          "create_ms": 1,
+          "db_bytes": 11141120,
+          "insert_ms": 805,
+          "integrity": "ok",
+          "journal_mode": "delete",
+          "journal_mode_after_reopen": "delete",
+          "query_100_ms": 9,
+          "reopen_integrity_ms": 196,
+          "rows": 50000,
+          "wal_file_present": false
+        }
+      },
+      "finished_unix_ms": 1798699468671,
+      "id": "sqlite_local_bench_app_and_peer",
+      "started_unix_ms": 1798699466630,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "cache_rebuildable": true,
+        "checked": {
+          "integrity": "ok",
+          "journal_file_present": true,
+          "journal_mode": "delete",
+          "last_journal_seq": "0",
+          "library_id": "crash-library",
+          "rows": 1000,
+          "wal_file_present": false
+        },
+        "crashed": {
+          "exit_code": 77
+        }
+      },
+      "finished_unix_ms": 1798699468714,
+      "id": "sqlite_shared_crash_recovery",
+      "started_unix_ms": 1798699468671,
+      "status": "pass"
+    },
+    {
+      "details": {
+        "activity_extra": "mode=sqlitecrash",
+        "cache_path_extra": "local_cache"
+      },
+      "id": "sqlite_app_local_crash_host_mode",
+      "status": "pending"
+    }
+  ],
+  "device": {
+    "surface": "host"
+  },
+  "failed_checks": 0,
+  "finished_unix_ms": 1798699468734,
+  "gate_claim": false,
+  "local_cache": "/tmp/opencode/g-storage-host-release-cache",
+  "metadata": {
+    "android_api": null,
+    "android_release": null,
+    "executable": "/home/paul/projects/sift/tools/storage-proof/target/release/probe",
+    "fingerprint": null,
+    "mediaprovider_version": null,
+    "model": null,
+    "uid": 1000,
+    "uname": "Linux dell 7.3.6-arch1-1 #1 SMP PREEMPT_DYNAMIC Tue, 24 Nov 2026 04:08:01 +0000 x86_64 GNU/Linux"
+  },
+  "note": "Raw storage session result. G-STORAGE needs the dated report and device/host crash procedures.",
+  "root": "/tmp/opencode/g-storage-host-release",
+  "schema_version": 1,
+  "session_status": "incomplete",
+  "started_unix_ms": 1798699462692,
+  "surface": "app"
+}
