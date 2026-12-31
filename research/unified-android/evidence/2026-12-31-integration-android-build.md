@@ -184,3 +184,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - App prefs stored root `/storage/emulated/0/Documents/ui-saf-library-20261231`.
 - Screenshot: `evidence/ui-smoke/14-saf-picker-library-home.png`.
 - Not yet automated: model-import SAF picker while uninstalled/import action.
+
+## SAF model-import picker (Android 14)
+
+- Removed active model cache directory (kept backup during test), opened Settings -> Smart groups -> Import model.
+- DocumentsUI picker chose `/storage/emulated/0/Documents/ui-saf-model-20261231` containing local S2 9-file folder.
+- Granted folder access, waited for copy and SHA-256 validation; UI showed `Model ready.` and `Enable Smart groups`.
+- Screenshot: `evidence/ui-smoke/15-model-import-ready.png`; UI dump: `evidence/ui-smoke/model-import-picker.xml`.
+- No model weights in APK or git; no network permission.
