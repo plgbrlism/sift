@@ -1,0 +1,295 @@
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+use crate::error::{ErrorCode, coded};
+use crate::fsutil;
+use crate::lock::{DataDirLock, LibraryLock};
+use crate::paths::RelPath;
+
+pub const LIBRARY_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryDefaults {
+    pub date_scheme: String,
+    pub layout: String,
+    pub include_subfolders: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryMeta {
+    pub schema_version: u32,
+    pub library_id: String,
+    pub name: String,
+    pub time_zone: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub managed_tree: String,
+    pub state_dir: String,
+    pub defaults: LibraryDefaults,
+    pub one_by_one_slots: Vec<String>,
+}
+
+pub fn now_rfc3339() -> Result<String> {
+    Ok(OffsetDateTime::now_utc().format(&Rfc3339)?)
+}
+
+pub fn validate_time_zone(zone: &str) -> Result<()> {
+    if zone.is_empty() || zone.starts_with('/') || zone.contains("..") {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            format!("invalid IANA time zone: {zone}")
+        ));
+    }
+    jiff::tz::TimeZone::get(zone).map_err(|_| {
+        coded(
+            ErrorCode::InvalidInput,
+            format!("invalid IANA time zone: {zone}"),
+        )
+    })?;
+    Ok(())
+}
+
+pub struct Library {
+    root: PathBuf,
+    state: PathBuf,
+    meta: LibraryMeta,
+    _lock: Option<LibraryLock>,
+}
+
+impl Library {
+    pub fn init(root: &Path, name: Option<&str>, time_zone: &str) -> Result<LibraryMeta> {
+        validate_time_zone(time_zone)?;
+        if !root.exists() {
+            fs::create_dir_all(root).with_context(|| format!("create {}", root.display()))?;
+        }
+        if !root.is_dir() {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                format!("library root is not a directory: {}", root.display())
+            ));
+        }
+        let root = root
+            .canonicalize()
+            .unwrap_or_else(|_| fsutil::resolve_existing(root));
+        let managed = root.join("Sift");
+        let state = managed.join(".sift");
+        if managed.exists() {
+            if state.join("library.json").is_file() {
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!("library is already initialized at {}", root.display()),
+                ));
+            }
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!(
+                    "managed folder {} exists without a 1.0 library marker; rename it or choose another library root",
+                    managed.display()
+                ),
+            ));
+        }
+        fs::create_dir(&managed).with_context(|| format!("create {}", managed.display()))?;
+        fsutil::create_dir_synced(&state)?;
+        let _lock = LibraryLock::acquire(&state.join("lock"))?;
+        if state.join("library.json").exists() {
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("library is already initialized at {}", root.display()),
+            ));
+        }
+        let now = now_rfc3339()?;
+        let default_name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Library")
+            .to_string();
+        let meta = LibraryMeta {
+            schema_version: LIBRARY_SCHEMA_VERSION,
+            library_id: Uuid::new_v4().simple().to_string(),
+            name: name.unwrap_or(&default_name).to_string(),
+            time_zone: time_zone.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+            managed_tree: "Sift".to_string(),
+            state_dir: "Sift/.sift".to_string(),
+            defaults: LibraryDefaults {
+                date_scheme: "week".to_string(),
+                layout: "flat".to_string(),
+                include_subfolders: true,
+            },
+            one_by_one_slots: Vec::new(),
+        };
+        let json = format!("{}\n", serde_json::to_string_pretty(&meta)?);
+        fsutil::atomic_create_new(&state.join("library.json"), json.as_bytes())?;
+        fsutil::atomic_create_new(&state.join("revision"), b"0\n")?;
+        Ok(meta)
+    }
+
+    pub fn open(root: &Path) -> Result<Self> {
+        if !root.is_dir() {
+            bail!(coded(
+                ErrorCode::NotFound,
+                format!("library root not found: {}", root.display())
+            ));
+        }
+        let root = root
+            .canonicalize()
+            .unwrap_or_else(|_| fsutil::resolve_existing(root));
+        for rel in ["Sift", "Sift/.sift"] {
+            crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
+        }
+        let state = root.join("Sift").join(".sift");
+        let meta_path = state.join("library.json");
+        if !meta_path.is_file() {
+            bail!(coded(
+                ErrorCode::NotFound,
+                format!(
+                    "not a 1.0 library: {} has no Sift/.sift/library.json; run `sift library init {}` on an unowned folder",
+                    root.display(),
+                    root.display()
+                )
+            ));
+        }
+        let text = fs::read_to_string(&meta_path)
+            .with_context(|| format!("read {}", meta_path.display()))?;
+        let meta: LibraryMeta = serde_json::from_str(&text)
+            .with_context(|| format!("parse {}", meta_path.display()))?;
+        if meta.schema_version > LIBRARY_SCHEMA_VERSION {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                format!(
+                    "library state schema {} is newer than this sift ({}); update sift; state is read-only",
+                    meta.schema_version, LIBRARY_SCHEMA_VERSION
+                )
+            ));
+        }
+        if meta.schema_version != LIBRARY_SCHEMA_VERSION {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                format!("unsupported library state schema {}", meta.schema_version)
+            ));
+        }
+        if meta.managed_tree != "Sift" || meta.state_dir != "Sift/.sift" {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "library state path fields are invalid"
+            ));
+        }
+        for rel in [
+            "Sift",
+            "Sift/.sift",
+            "Sift/.sift/library.json",
+            "Sift/.sift/revision",
+            "Sift/.sift/plans",
+            "Sift/.sift/journal",
+        ] {
+            crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
+        }
+        Ok(Self {
+            root,
+            state,
+            meta,
+            _lock: None,
+        })
+    }
+
+    pub fn open_for_write(root: &Path) -> Result<Self> {
+        let mut lib = Self::open(root)?;
+        let lock = LibraryLock::acquire(&lib.state.join("lock"))?;
+        lib._lock = Some(lock);
+        lib.reconcile_interrupted()?;
+        Ok(lib)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn state_dir(&self) -> &Path {
+        &self.state
+    }
+
+    pub fn meta(&self) -> &LibraryMeta {
+        &self.meta
+    }
+
+    pub fn plans_dir(&self) -> PathBuf {
+        self.state.join("plans")
+    }
+
+    pub fn journal_dir(&self) -> PathBuf {
+        self.state.join("journal")
+    }
+
+    pub fn plan_path(&self, plan_id: &str) -> Result<PathBuf> {
+        validate_plan_id(plan_id)?;
+        Ok(self.plans_dir().join(format!("{plan_id}.json")))
+    }
+
+    pub fn read_revision(&self) -> Result<u64> {
+        let path = self.state.join("revision");
+        let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        text.trim().parse::<u64>().map_err(|_| {
+            coded(
+                ErrorCode::InvalidInput,
+                format!("invalid library revision in {}", path.display()),
+            )
+        })
+    }
+
+    pub fn write_revision(&self, revision: u64) -> Result<()> {
+        fsutil::atomic_write(
+            &self.state.join("revision"),
+            format!("{revision}\n").as_bytes(),
+        )
+    }
+
+    pub fn update_time_zone(&mut self, zone: &str) -> Result<()> {
+        validate_time_zone(zone)?;
+        self.meta.time_zone = zone.to_string();
+        self.meta.updated_at = now_rfc3339()?;
+        let json = format!("{}\n", serde_json::to_string_pretty(&self.meta)?);
+        fsutil::atomic_write(&self.state.join("library.json"), json.as_bytes())
+    }
+
+    pub fn to_absolute(&self, rel: &RelPath) -> PathBuf {
+        rel.to_path(&self.root)
+    }
+
+    pub fn from_absolute(&self, path: &Path) -> Result<RelPath> {
+        crate::paths::relative_to(&self.root, path)
+    }
+
+    fn reconcile_interrupted(&self) -> Result<()> {
+        crate::plan_apply::reconcile(self)
+    }
+}
+
+pub fn validate_plan_id(plan_id: &str) -> Result<()> {
+    let valid = plan_id.starts_with("p-")
+        && plan_id.len() >= 4
+        && plan_id.len() <= 80
+        && plan_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !valid {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            format!("invalid plan id: {plan_id}")
+        ));
+    }
+    Ok(())
+}
+
+/// Used only by the legacy modules during migration; never opens old state.
+#[allow(dead_code)]
+pub fn acquire_data_dir_lock(dir: &Path) -> Result<DataDirLock> {
+    DataDirLock::acquire(dir)
+}

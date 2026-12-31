@@ -2,16 +2,14 @@
 .el .ds Aq '
 .TH run 1  "run " 
 .SH NAME
-run \- one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
+run \- compatibility alias for one\-library sort
 .SH SYNOPSIS
-\fBrun\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+\fBrun\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-day\-name\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIROOT\fR] 
 .SH DESCRIPTION
-one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
+compatibility alias for one\-library sort
 .SH OPTIONS
 .TP
 \fB\-\-granularity\fR \fI<GRANULARITY>\fR [default: week]
-group granularity
-.br
 
 .br
 \fIPossible values:\fR
@@ -22,26 +20,29 @@ year
 month
 .IP \(bu 2
 week
+.IP \(bu 2
+smart\-days
 .RE
 .TP
 \fB\-\-layout\fR \fI<LAYOUT>\fR [default: flat]
-destination layout under the date folder
-.br
 
 .br
 \fIPossible values:\fR
 .RS 14
 .IP \(bu 2
-flat: place files directly in the date folder
+flat
 .IP \(bu 2
-preserve: keep <source\-folder>/<relative\-path> below the date folder
+preserve
 .RE
 .TP
+\fB\-\-day\-name\fR \fI<DAY_NAME>\fR
+
+.TP
 \fB\-\-apply\fR
-move files into <out>/Dates/<date\-label>/ (flat) or <out>/Dates/<date\-label>/<folder\-name>/<relative\-path> (preserve)
+
 .TP
 \fB\-h\fR, \fB\-\-help\fR
-Print help (see a summary with \*(Aq\-h\*(Aq)
+Print help
 .TP
-<\fIROOTS\fR>
+[\fIROOT\fR]
 

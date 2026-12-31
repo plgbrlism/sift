@@ -264,6 +264,54 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     res
 }
 
+/// Atomically create a new file without replacing an existing one.
+pub fn atomic_create_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    create_parent(path)?;
+    let tmp = tmp_path(path);
+    let res = (|| -> Result<()> {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .with_context(|| format!("create {}", tmp.display()))?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        match rename_no_replace(&tmp, path) {
+            Ok(()) => {}
+            Err(e) if is_exists_error(&e) => {
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!("file already exists: {}", path.display()),
+                ));
+            }
+            Err(_) => {
+                // Filesystems without no-replace rename use exclusive placement.
+                copy_create_new(&tmp, path)?;
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+        if let Some(parent) = path.parent() {
+            sync_dir(parent)?;
+        }
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Create a directory and its parents, then sync the nearest existing parent.
+pub fn create_dir_synced(path: &Path) -> Result<()> {
+    let existed = path.is_dir();
+    fs::create_dir_all(path).with_context(|| format!("create {}", path.display()))?;
+    if !existed && let Some(parent) = path.parent() {
+        sync_dir(parent)?;
+    }
+    Ok(())
+}
+
 /// Copy `src` into a new temp file at `tmp` (must not exist) and fsync it.
 pub fn copy_to_new_tmp(src: &Path, tmp: &Path) -> Result<()> {
     let mut input = File::open(src).with_context(|| format!("open {}", src.display()))?;

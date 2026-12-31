@@ -1,7 +1,10 @@
 pub mod apply;
 pub mod audit;
+pub mod canonical;
 pub mod catalog;
 pub mod clean;
+pub mod date_plan;
+pub mod date_policy;
 pub mod dates;
 pub mod dedup;
 pub mod doctor;
@@ -9,11 +12,18 @@ pub mod error;
 pub mod eval;
 pub mod fsutil;
 pub mod heif;
+pub mod journal;
+pub mod library;
+pub mod library_scan;
 pub mod lock;
 pub mod media;
 pub mod models;
 pub mod mover;
 pub mod organize;
+pub mod paths;
+pub mod plan;
+pub mod plan_apply;
+pub mod plan_edit;
 pub mod progress;
 pub mod review;
 pub mod run;
@@ -24,6 +34,7 @@ pub mod taxonomy;
 pub mod timeline;
 pub mod trash;
 pub mod undo;
+pub mod undo_plan;
 pub mod video;
 
 #[cfg(feature = "semantic")]

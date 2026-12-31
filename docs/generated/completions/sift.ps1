@@ -21,479 +21,417 @@ Register-ArgumentCompleter -Native -CommandName 'sift' -ScriptBlock {
 
     $completions = @(switch ($command) {
         'sift' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
-            [CompletionResult]::new('scan', 'scan', [CompletionResultType]::ParameterValue, 'walk roots and index media metadata + content hashes')
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'show catalog counts')
-            [CompletionResult]::new('dedup', 'dedup', [CompletionResultType]::ParameterValue, 'deduplication commands')
-            [CompletionResult]::new('review', 'review', [CompletionResultType]::ParameterValue, 'review duplicate decisions without a browser page')
-            [CompletionResult]::new('doctor', 'doctor', [CompletionResultType]::ParameterValue, 'write a support diagnostics bundle and print environment/root/model checks')
-            [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'move media into dated folders; dry-run unless --apply; default week')
-            [CompletionResult]::new('audit', 'audit', [CompletionResultType]::ParameterValue, 'export audit report (CSV or HTML) from journal and manifests')
-            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, date sort (dry-run unless --apply)')
-            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'primary workflow alias for run: scan, exact dedup plan, date sort')
-            [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
-            [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
-            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
+            [CompletionResult]::new('library', 'library', [CompletionResultType]::ParameterValue, 'root-local library state commands')
+            [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'sealed plan commands')
+            [CompletionResult]::new('scan', 'scan', [CompletionResultType]::ParameterValue, 'update the derived catalog cache; advances revision only on file changes')
+            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'prepare or apply an undo plan for one operation')
+            [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'create or apply a calendar date plan')
+            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'create and optionally apply a calendar date plan for one library')
+            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'compatibility alias for one-library sort')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;library' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('init', 'init', [CompletionResultType]::ParameterValue, 'create Sift/.sift state without scanning or moving media')
+            [CompletionResult]::new('info', 'info', [CompletionResultType]::ParameterValue, 'info')
+            [CompletionResult]::new('validate', 'validate', [CompletionResultType]::ParameterValue, 'validate')
+            [CompletionResult]::new('set-time-zone', 'set-time-zone', [CompletionResultType]::ParameterValue, 'set-time-zone')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;library;init' {
+            [CompletionResult]::new('--name', '--name', [CompletionResultType]::ParameterName, 'name')
+            [CompletionResult]::new('--time-zone', '--time-zone', [CompletionResultType]::ParameterName, 'time-zone')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;library;info' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;library;validate' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;library;set-time-zone' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;library;help' {
+            [CompletionResult]::new('init', 'init', [CompletionResultType]::ParameterValue, 'create Sift/.sift state without scanning or moving media')
+            [CompletionResult]::new('info', 'info', [CompletionResultType]::ParameterValue, 'info')
+            [CompletionResult]::new('validate', 'validate', [CompletionResultType]::ParameterValue, 'validate')
+            [CompletionResult]::new('set-time-zone', 'set-time-zone', [CompletionResultType]::ParameterValue, 'set-time-zone')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;library;help;init' {
+            break
+        }
+        'sift;library;help;info' {
+            break
+        }
+        'sift;library;help;validate' {
+            break
+        }
+        'sift;library;help;set-time-zone' {
+            break
+        }
+        'sift;library;help;help' {
+            break
+        }
+        'sift;plan' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'create and seal a plan; never moves media')
+            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list')
+            [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'show')
+            [CompletionResult]::new('items', 'items', [CompletionResultType]::ParameterValue, 'items')
+            [CompletionResult]::new('edit', 'edit', [CompletionResultType]::ParameterValue, 'edit')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'apply')
+            [CompletionResult]::new('discard', 'discard', [CompletionResultType]::ParameterValue, 'discard')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;plan;create' {
+            [CompletionResult]::new('--mode', '--mode', [CompletionResultType]::ParameterName, 'mode')
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'layout')
+            [CompletionResult]::new('--day-name', '--day-name', [CompletionResultType]::ParameterName, 'day-name')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;list' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;show' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;items' {
+            [CompletionResult]::new('--group', '--group', [CompletionResultType]::ParameterName, 'group')
+            [CompletionResult]::new('--limit', '--limit', [CompletionResultType]::ParameterName, 'limit')
+            [CompletionResult]::new('--cursor', '--cursor', [CompletionResultType]::ParameterName, 'cursor')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;edit' {
+            [CompletionResult]::new('--exclude', '--exclude', [CompletionResultType]::ParameterName, 'exclude')
+            [CompletionResult]::new('--include', '--include', [CompletionResultType]::ParameterName, 'include')
+            [CompletionResult]::new('--skip-group', '--skip-group', [CompletionResultType]::ParameterName, 'skip-group')
+            [CompletionResult]::new('--unskip-group', '--unskip-group', [CompletionResultType]::ParameterName, 'unskip-group')
+            [CompletionResult]::new('--rename-group', '--rename-group', [CompletionResultType]::ParameterName, 'rename-group')
+            [CompletionResult]::new('--merge-groups', '--merge-groups', [CompletionResultType]::ParameterName, 'merge-groups')
+            [CompletionResult]::new('--name', '--name', [CompletionResultType]::ParameterName, 'name')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;apply' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;discard' {
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;plan;help' {
+            [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'create and seal a plan; never moves media')
+            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list')
+            [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'show')
+            [CompletionResult]::new('items', 'items', [CompletionResultType]::ParameterValue, 'items')
+            [CompletionResult]::new('edit', 'edit', [CompletionResultType]::ParameterValue, 'edit')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'apply')
+            [CompletionResult]::new('discard', 'discard', [CompletionResultType]::ParameterValue, 'discard')
+            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;plan;help;create' {
+            break
+        }
+        'sift;plan;help;list' {
+            break
+        }
+        'sift;plan;help;show' {
+            break
+        }
+        'sift;plan;help;items' {
+            break
+        }
+        'sift;plan;help;edit' {
+            break
+        }
+        'sift;plan;help;apply' {
+            break
+        }
+        'sift;plan;help;discard' {
+            break
+        }
+        'sift;plan;help;help' {
             break
         }
         'sift;scan' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;status' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;dedup' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
-            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
-            break
-        }
-        'sift;dedup;plan' {
-            [CompletionResult]::new('--kinds', '--kinds', [CompletionResultType]::ParameterName, 'comma or space separated: exact, creation, resized, similar, video, all')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;dedup;apply' {
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'actually move copies into staging')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;dedup;help' {
-            [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
-            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
-            break
-        }
-        'sift;dedup;help;plan' {
-            break
-        }
-        'sift;dedup;help;apply' {
-            break
-        }
-        'sift;dedup;help;help' {
-            break
-        }
-        'sift;review' {
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list duplicate groups and current decisions')
-            [CompletionResult]::new('keep', 'keep', [CompletionResultType]::ParameterValue, 'keep all copies in the selected groups')
-            [CompletionResult]::new('remove', 'remove', [CompletionResultType]::ParameterValue, 'remove all copies in the selected groups')
-            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
-            break
-        }
-        'sift;review;list' {
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;review;keep' {
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;review;remove' {
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;review;help' {
-            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list duplicate groups and current decisions')
-            [CompletionResult]::new('keep', 'keep', [CompletionResultType]::ParameterValue, 'keep all copies in the selected groups')
-            [CompletionResult]::new('remove', 'remove', [CompletionResultType]::ParameterValue, 'remove all copies in the selected groups')
-            [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
-            break
-        }
-        'sift;review;help;list' {
-            break
-        }
-        'sift;review;help;keep' {
-            break
-        }
-        'sift;review;help;remove' {
-            break
-        }
-        'sift;review;help;help' {
-            break
-        }
-        'sift;doctor' {
-            [CompletionResult]::new('--model', '--model', [CompletionResultType]::ParameterName, 'optional model id to check')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;dates' {
-            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
-            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'apply a reviewed dates plan; fails if the plan is stale')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            break
-        }
-        'sift;audit' {
-            [CompletionResult]::new('--format', '--format', [CompletionResultType]::ParameterName, 'output format')
-            [CompletionResult]::new('--file', '--file', [CompletionResultType]::ParameterName, 'output file; defaults to <data-dir>/manifests/audit.<csv|html>')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;run' {
-            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
-            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into <out>/Dates/<date-label>/ (flat) or <out>/Dates/<date-label>/<folder-name>/<relative-path> (preserve)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            break
-        }
-        'sift;sort' {
-            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'group granularity')
-            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'destination layout under the date folder')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'move files into the managed date tree; dry-run by default')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help (see more with ''--help'')')
-            break
-        }
-        'sift;clean' {
-            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'dedup plan manifest; defaults to <data-dir>/manifests/dedup.plan.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'actually move duplicate copies to trash')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
-            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
-            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
-            break
-        }
-        'sift;eval' {
-            [CompletionResult]::new('--set', '--set', [CompletionResultType]::ParameterName, 'directory with media files and labels.json')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'sift;undo' {
-            [CompletionResult]::new('--op', '--op', [CompletionResultType]::ParameterName, 'only undo journal entries for this operation id (list ids with `sift audit --format csv`)')
-            [CompletionResult]::new('--out', '--out', [CompletionResultType]::ParameterName, 'explicit media output root; default sorts in place under <root>/Sift')
-            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'library root selector when the catalog has multiple roots')
-            [CompletionResult]::new('--config-dir', '--config-dir', [CompletionResultType]::ParameterName, 'config directory for taxonomy.toml (default: platform config dir)')
-            [CompletionResult]::new('--state-dir', '--state-dir', [CompletionResultType]::ParameterName, 'state directory for catalog, manifests, journal, doctor (default: platform state dir)')
-            [CompletionResult]::new('--data-dir', '--data-dir', [CompletionResultType]::ParameterName, 'compatibility alias for --state-dir (default: platform state dir)')
-            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'cache directory for frames and indices (default: platform cache dir)')
-            [CompletionResult]::new('--catalog', '--catalog', [CompletionResultType]::ParameterName, 'catalog sqlite path (overrides <data-dir>/catalog.sqlite)')
-            [CompletionResult]::new('--jobs', '--jobs', [CompletionResultType]::ParameterName, 'worker threads')
-            [CompletionResult]::new('--model-dir', '--model-dir', [CompletionResultType]::ParameterName, 'local model directory (default: <cache-dir>/models)')
-            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr (stdout json stays clean)')
-            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output (never affects --json)')
-            [CompletionResult]::new('--dry-run', '--dry-run', [CompletionResultType]::ParameterName, 'preview without changing files or journal')
-            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'machine-readable json on stdout')
-            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never prompt or read stdin; never authorizes mutation (mutations still need explicit --apply/subcommand)')
+            [CompletionResult]::new('--op', '--op', [CompletionResultType]::ParameterName, 'op')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--dry-run', '--dry-run', [CompletionResultType]::ParameterName, 'dry-run')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;dates' {
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'layout')
+            [CompletionResult]::new('--day-name', '--day-name', [CompletionResultType]::ParameterName, 'day-name')
+            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'plan')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'short-lived alias for --library')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'apply')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;sort' {
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'layout')
+            [CompletionResult]::new('--day-name', '--day-name', [CompletionResultType]::ParameterName, 'day-name')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'apply')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            break
+        }
+        'sift;run' {
+            [CompletionResult]::new('--granularity', '--granularity', [CompletionResultType]::ParameterName, 'granularity')
+            [CompletionResult]::new('--layout', '--layout', [CompletionResultType]::ParameterName, 'layout')
+            [CompletionResult]::new('--day-name', '--day-name', [CompletionResultType]::ParameterName, 'day-name')
+            [CompletionResult]::new('--library', '--library', [CompletionResultType]::ParameterName, 'one library root; SIFT_LIBRARY is also accepted')
+            [CompletionResult]::new('--cache-dir', '--cache-dir', [CompletionResultType]::ParameterName, 'disposable cache directory (never library state)')
+            [CompletionResult]::new('--progress', '--progress', [CompletionResultType]::ParameterName, 'progress display on stderr')
+            [CompletionResult]::new('--color', '--color', [CompletionResultType]::ParameterName, 'colorize human output')
+            [CompletionResult]::new('--apply', '--apply', [CompletionResultType]::ParameterName, 'apply')
+            [CompletionResult]::new('--json', '--json', [CompletionResultType]::ParameterName, 'one JSON envelope on stdout')
+            [CompletionResult]::new('--no-input', '--no-input', [CompletionResultType]::ParameterName, 'never read stdin; never authorizes mutation')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             break
         }
         'sift;help' {
-            [CompletionResult]::new('scan', 'scan', [CompletionResultType]::ParameterValue, 'walk roots and index media metadata + content hashes')
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'show catalog counts')
-            [CompletionResult]::new('dedup', 'dedup', [CompletionResultType]::ParameterValue, 'deduplication commands')
-            [CompletionResult]::new('review', 'review', [CompletionResultType]::ParameterValue, 'review duplicate decisions without a browser page')
-            [CompletionResult]::new('doctor', 'doctor', [CompletionResultType]::ParameterValue, 'write a support diagnostics bundle and print environment/root/model checks')
-            [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'move media into dated folders; dry-run unless --apply; default week')
-            [CompletionResult]::new('audit', 'audit', [CompletionResultType]::ParameterValue, 'export audit report (CSV or HTML) from journal and manifests')
-            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'one-command workflow: scan, dedup plan, date sort (dry-run unless --apply)')
-            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'primary workflow alias for run: scan, exact dedup plan, date sort')
-            [CompletionResult]::new('clean', 'clean', [CompletionResultType]::ParameterValue, 'move verified duplicate copies to the OS trash/recycle bin (dry-run unless --apply)')
-            [CompletionResult]::new('eval', 'eval', [CompletionResultType]::ParameterValue, 'measure dedup false-positive and miss rates against a labeled set')
-            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'undo journaled moves/removals; all history by default, or one op_id')
+            [CompletionResult]::new('library', 'library', [CompletionResultType]::ParameterValue, 'root-local library state commands')
+            [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'sealed plan commands')
+            [CompletionResult]::new('scan', 'scan', [CompletionResultType]::ParameterValue, 'update the derived catalog cache; advances revision only on file changes')
+            [CompletionResult]::new('undo', 'undo', [CompletionResultType]::ParameterValue, 'prepare or apply an undo plan for one operation')
+            [CompletionResult]::new('dates', 'dates', [CompletionResultType]::ParameterValue, 'create or apply a calendar date plan')
+            [CompletionResult]::new('sort', 'sort', [CompletionResultType]::ParameterValue, 'create and optionally apply a calendar date plan for one library')
+            [CompletionResult]::new('run', 'run', [CompletionResultType]::ParameterValue, 'compatibility alias for one-library sort')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
+            break
+        }
+        'sift;help;library' {
+            [CompletionResult]::new('init', 'init', [CompletionResultType]::ParameterValue, 'create Sift/.sift state without scanning or moving media')
+            [CompletionResult]::new('info', 'info', [CompletionResultType]::ParameterValue, 'info')
+            [CompletionResult]::new('validate', 'validate', [CompletionResultType]::ParameterValue, 'validate')
+            [CompletionResult]::new('set-time-zone', 'set-time-zone', [CompletionResultType]::ParameterValue, 'set-time-zone')
+            break
+        }
+        'sift;help;library;init' {
+            break
+        }
+        'sift;help;library;info' {
+            break
+        }
+        'sift;help;library;validate' {
+            break
+        }
+        'sift;help;library;set-time-zone' {
+            break
+        }
+        'sift;help;plan' {
+            [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'create and seal a plan; never moves media')
+            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list')
+            [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'show')
+            [CompletionResult]::new('items', 'items', [CompletionResultType]::ParameterValue, 'items')
+            [CompletionResult]::new('edit', 'edit', [CompletionResultType]::ParameterValue, 'edit')
+            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'apply')
+            [CompletionResult]::new('discard', 'discard', [CompletionResultType]::ParameterValue, 'discard')
+            break
+        }
+        'sift;help;plan;create' {
+            break
+        }
+        'sift;help;plan;list' {
+            break
+        }
+        'sift;help;plan;show' {
+            break
+        }
+        'sift;help;plan;items' {
+            break
+        }
+        'sift;help;plan;edit' {
+            break
+        }
+        'sift;help;plan;apply' {
+            break
+        }
+        'sift;help;plan;discard' {
             break
         }
         'sift;help;scan' {
             break
         }
-        'sift;help;status' {
-            break
-        }
-        'sift;help;dedup' {
-            [CompletionResult]::new('plan', 'plan', [CompletionResultType]::ParameterValue, 'compute duplicate groups and write a json plan; no files change')
-            [CompletionResult]::new('apply', 'apply', [CompletionResultType]::ParameterValue, 'move duplicate copies into <out>/Duplicates/Staged/<plan-hash>/; dry-run unless --apply')
-            break
-        }
-        'sift;help;dedup;plan' {
-            break
-        }
-        'sift;help;dedup;apply' {
-            break
-        }
-        'sift;help;review' {
-            [CompletionResult]::new('list', 'list', [CompletionResultType]::ParameterValue, 'list duplicate groups and current decisions')
-            [CompletionResult]::new('keep', 'keep', [CompletionResultType]::ParameterValue, 'keep all copies in the selected groups')
-            [CompletionResult]::new('remove', 'remove', [CompletionResultType]::ParameterValue, 'remove all copies in the selected groups')
-            break
-        }
-        'sift;help;review;list' {
-            break
-        }
-        'sift;help;review;keep' {
-            break
-        }
-        'sift;help;review;remove' {
-            break
-        }
-        'sift;help;doctor' {
+        'sift;help;undo' {
             break
         }
         'sift;help;dates' {
             break
         }
-        'sift;help;audit' {
-            break
-        }
-        'sift;help;run' {
-            break
-        }
         'sift;help;sort' {
             break
         }
-        'sift;help;clean' {
-            break
-        }
-        'sift;help;eval' {
-            break
-        }
-        'sift;help;undo' {
+        'sift;help;run' {
             break
         }
         'sift;help;help' {

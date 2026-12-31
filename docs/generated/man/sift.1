@@ -2,66 +2,36 @@
 .el .ds Aq '
 .TH sift 1  "sift 0.3.1" 
 .SH NAME
-sift \- Local zero\-token photo and video sorter
+sift \- Local photo and video library sorter
 .SH SYNOPSIS
-\fBsift\fR [\fB\-\-out\fR] [\fB\-\-root\fR] [\fB\-\-config\-dir\fR] [\fB\-\-state\-dir\fR] [\fB\-\-data\-dir\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-catalog\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-jobs\fR] [\fB\-\-model\-dir\fR] [\fB\-\-progress\fR] [\fB\-\-color\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBsift\fR [\fB\-\-library\fR] [\fB\-\-root\fR] [\fB\-\-json\fR] [\fB\-\-no\-input\fR] [\fB\-\-cache\-dir\fR] [\fB\-\-progress\fR] [\fB\-\-color\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-Local zero\-token photo and video sorter
+Local photo and video library sorter
 .SH OPTIONS
 .TP
-\fB\-\-out\fR \fI<OUT>\fR
-explicit media output root; default sorts in place under <root>/Sift
+\fB\-\-library\fR \fI<LIBRARY>\fR
+one library root; SIFT_LIBRARY is also accepted
 .RS
-May also be specified with the \fBSIFT_OUT\fR environment variable. 
+May also be specified with the \fBSIFT_LIBRARY\fR environment variable. 
 .RE
 .TP
 \fB\-\-root\fR \fI<ROOT>\fR
-library root selector when the catalog has multiple roots
+short\-lived alias for \-\-library
 .TP
-\fB\-\-config\-dir\fR \fI<CONFIG_DIR>\fR
-config directory for taxonomy.toml (default: platform config dir)
-.RS
-May also be specified with the \fBSIFT_CONFIG_DIR\fR environment variable. 
-.RE
+\fB\-\-json\fR
+one JSON envelope on stdout
 .TP
-\fB\-\-state\-dir\fR \fI<STATE_DIR>\fR
-state directory for catalog, manifests, journal, doctor (default: platform state dir)
-.RS
-May also be specified with the \fBSIFT_STATE_DIR\fR environment variable. 
-.RE
-.TP
-\fB\-\-data\-dir\fR \fI<DATA_DIR>\fR
-compatibility alias for \-\-state\-dir (default: platform state dir)
-.RS
-May also be specified with the \fBSIFT_DATA_DIR\fR environment variable. 
-.RE
+\fB\-\-no\-input\fR
+never read stdin; never authorizes mutation
 .TP
 \fB\-\-cache\-dir\fR \fI<CACHE_DIR>\fR
-cache directory for frames and indices (default: platform cache dir)
+disposable cache directory (never library state)
 .RS
 May also be specified with the \fBSIFT_CACHE_DIR\fR environment variable. 
 .RE
 .TP
-\fB\-\-catalog\fR \fI<CATALOG>\fR
-catalog sqlite path (overrides <data\-dir>/catalog.sqlite)
-.TP
-\fB\-\-json\fR
-machine\-readable json on stdout
-.TP
-\fB\-\-no\-input\fR
-never prompt or read stdin; never authorizes mutation (mutations still need explicit \-\-apply/subcommand)
-.TP
-\fB\-\-jobs\fR \fI<JOBS>\fR
-worker threads
-.TP
-\fB\-\-model\-dir\fR \fI<MODEL_DIR>\fR
-local model directory (default: <cache\-dir>/models)
-.RS
-May also be specified with the \fBSIFT_MODEL_DIR\fR environment variable. 
-.RE
-.TP
 \fB\-\-progress\fR \fI<PROGRESS>\fR [default: auto]
-progress display on stderr (stdout json stays clean)
+progress display on stderr
 .br
 
 .br
@@ -76,7 +46,7 @@ never
 .RE
 .TP
 \fB\-\-color\fR \fI<COLOR>\fR [default: auto]
-colorize human output (never affects \-\-json)
+colorize human output
 .br
 
 .br
@@ -97,41 +67,26 @@ Print help
 Print version
 .SH SUBCOMMANDS
 .TP
+sift\-library(1)
+root\-local library state commands
+.TP
+sift\-plan(1)
+sealed plan commands
+.TP
 sift\-scan(1)
-walk roots and index media metadata + content hashes
-.TP
-sift\-status(1)
-show catalog counts
-.TP
-sift\-dedup(1)
-deduplication commands
-.TP
-sift\-review(1)
-review duplicate decisions without a browser page
-.TP
-sift\-doctor(1)
-write a support diagnostics bundle and print environment/root/model checks
-.TP
-sift\-dates(1)
-move media into dated folders; dry\-run unless \-\-apply; default week
-.TP
-sift\-audit(1)
-export audit report (CSV or HTML) from journal and manifests
-.TP
-sift\-run(1)
-one\-command workflow: scan, dedup plan, date sort (dry\-run unless \-\-apply)
-.TP
-sift\-sort(1)
-primary workflow alias for run: scan, exact dedup plan, date sort
-.TP
-sift\-clean(1)
-move verified duplicate copies to the OS trash/recycle bin (dry\-run unless \-\-apply)
-.TP
-sift\-eval(1)
-measure dedup false\-positive and miss rates against a labeled set
+update the derived catalog cache; advances revision only on file changes
 .TP
 sift\-undo(1)
-undo journaled moves/removals; all history by default, or one op_id
+prepare or apply an undo plan for one operation
+.TP
+sift\-dates(1)
+create or apply a calendar date plan
+.TP
+sift\-sort(1)
+create and optionally apply a calendar date plan for one library
+.TP
+sift\-run(1)
+compatibility alias for one\-library sort
 .TP
 sift\-help(1)
 Print this message or the help of the given subcommand(s)

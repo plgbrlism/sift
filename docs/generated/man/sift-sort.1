@@ -2,16 +2,14 @@
 .el .ds Aq '
 .TH sort 1  "sort " 
 .SH NAME
-sort \- primary workflow alias for run: scan, exact dedup plan, date sort
+sort \- create and optionally apply a calendar date plan for one library
 .SH SYNOPSIS
-\fBsort\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIROOTS\fR> 
+\fBsort\fR [\fB\-\-granularity\fR] [\fB\-\-layout\fR] [\fB\-\-day\-name\fR] [\fB\-\-apply\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIROOT\fR] 
 .SH DESCRIPTION
-primary workflow alias for run: scan, exact dedup plan, date sort
+create and optionally apply a calendar date plan for one library
 .SH OPTIONS
 .TP
 \fB\-\-granularity\fR \fI<GRANULARITY>\fR [default: week]
-group granularity
-.br
 
 .br
 \fIPossible values:\fR
@@ -22,26 +20,29 @@ year
 month
 .IP \(bu 2
 week
+.IP \(bu 2
+smart\-days
 .RE
 .TP
 \fB\-\-layout\fR \fI<LAYOUT>\fR [default: flat]
-destination layout under the date folder
-.br
 
 .br
 \fIPossible values:\fR
 .RS 14
 .IP \(bu 2
-flat: place files directly in the date folder
+flat
 .IP \(bu 2
-preserve: keep <source\-folder>/<relative\-path> below the date folder
+preserve
 .RE
 .TP
+\fB\-\-day\-name\fR \fI<DAY_NAME>\fR
+
+.TP
 \fB\-\-apply\fR
-move files into the managed date tree; dry\-run by default
+
 .TP
 \fB\-h\fR, \fB\-\-help\fR
-Print help (see a summary with \*(Aq\-h\*(Aq)
+Print help
 .TP
-<\fIROOTS\fR>
+[\fIROOT\fR]
 

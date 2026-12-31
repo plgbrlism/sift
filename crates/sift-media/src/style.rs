@@ -15,14 +15,8 @@ pub enum ColorMode {
 
 static MODE: OnceLock<ColorMode> = OnceLock::new();
 
-pub const SUCCESS: Style = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Green)));
-pub const WARN: Style = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Yellow)));
 pub const ERROR: Style = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red)));
 pub const ACCENT: Style = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Cyan)));
-pub const HEADER: Style = Style::new()
-    .bold()
-    .fg_color(Some(Color::Ansi(AnsiColor::Cyan)));
-pub const BOLD: Style = Style::new().bold();
 pub const DIM: Style = Style::new().dimmed();
 
 pub fn init(mode: ColorMode, json: bool) {
@@ -77,23 +71,10 @@ fn choice(is_terminal: bool) -> anstream::ColorChoice {
     }
 }
 
-fn stdout() -> AutoStream<std::io::Stdout> {
-    let raw = std::io::stdout();
-    let choice = choice(raw.is_terminal());
-    AutoStream::new(raw, choice)
-}
-
 fn stderr() -> AutoStream<std::io::Stderr> {
     let raw = std::io::stderr();
     let choice = choice(raw.is_terminal());
     AutoStream::new(raw, choice)
-}
-
-pub fn outln(args: fmt::Arguments<'_>) {
-    let mut out = stdout();
-    let _ = out.write_fmt(args);
-    let _ = out.write_all(b"\n");
-    let _ = out.flush();
 }
 
 pub fn errln(args: fmt::Arguments<'_>) {
@@ -105,35 +86,6 @@ pub fn errln(args: fmt::Arguments<'_>) {
 
 pub fn paint(style: Style, text: impl fmt::Display) -> String {
     format!("{style}{text}{style:#}")
-}
-
-pub fn label(label: &str) -> String {
-    paint(ACCENT, label)
-}
-
-pub fn header(command: &str) {
-    let title = format!("sift {command}");
-    outln(format_args!("{}", paint(HEADER, &title)));
-    outln(format_args!("{}", paint(DIM, "-".repeat(title.len()))));
-}
-
-pub fn warning(message: impl fmt::Display) {
-    errln(format_args!("{}: {}", paint(WARN, "warning"), message));
-}
-
-pub fn fatal(message: impl fmt::Display, hint: Option<&str>) {
-    errln(format_args!(
-        "{}: {}",
-        paint(ERROR, "error"),
-        paint(ERROR, message)
-    ));
-    if let Some(hint) = hint.filter(|h| !h.is_empty()) {
-        errln(format_args!(
-            "  {} {}",
-            paint(ACCENT, "hint:"),
-            paint(DIM, hint)
-        ));
-    }
 }
 
 pub fn error_record(error: &ErrorRecord) {

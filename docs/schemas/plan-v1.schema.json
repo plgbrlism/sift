@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sift.local/schemas/plan-v1.schema.json",
+  "title": "sift sealed plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schema_version",
+    "plan_id",
+    "kind",
+    "created_at",
+    "core_version",
+    "library_id",
+    "base_revision",
+    "mode",
+    "options",
+    "groups",
+    "items",
+    "warnings",
+    "status",
+    "operation_id",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "sift.plan" },
+    "schema_version": { "const": 1 },
+    "plan_id": { "type": "string", "pattern": "^p-[A-Za-z0-9_-]+$" },
+    "kind": { "enum": ["sort", "dedup", "clean", "undo"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "core_version": { "type": "string" },
+    "library_id": { "type": "string", "minLength": 1 },
+    "base_revision": { "type": "integer", "minimum": 0 },
+    "mode": {
+      "enum": ["date.calendar", "date.smart_days", null]
+    },
+    "options": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/options" }
+      ]
+    },
+    "groups": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/group" }
+    },
+    "items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "status": {
+      "enum": [
+        "sealed",
+        "applying",
+        "applied",
+        "partial",
+        "failed",
+        "stopped",
+        "discarded",
+        "superseded",
+        "expired"
+      ]
+    },
+    "operation_id": { "type": ["string", "null"] },
+    "digest": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" }
+  },
+  "$defs": {
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "description": "UTF-8 library-relative path with forward slashes, no traversal components, no NUL or control characters."
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["granularity", "layout", "time_zone", "day_names"],
+      "properties": {
+        "granularity": { "enum": ["year", "month", "week", null] },
+        "layout": { "enum": ["flat", "preserve", null] },
+        "time_zone": { "type": "string", "minLength": 1 },
+        "day_names": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_id",
+        "label",
+        "destination",
+        "editable",
+        "mergeable",
+        "item_count"
+      ],
+      "properties": {
+        "group_id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "destination": { "$ref": "#/$defs/relativePath" },
+        "editable": { "type": "boolean" },
+        "mergeable": { "type": "boolean" },
+        "item_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "source",
+        "source_scope",
+        "kind",
+        "content_hash",
+        "size",
+        "mtime_ns",
+        "capture_date",
+        "capture_source",
+        "group_id",
+        "destination",
+        "destination_scope",
+        "action",
+        "reason",
+        "warnings"
+      ],
+      "properties": {
+        "item_id": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "#/$defs/relativePath" },
+        "source_scope": { "enum": ["library", "external"] },
+        "kind": { "type": "string" },
+        "content_hash": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 0 },
+        "mtime_ns": { "type": "integer" },
+        "capture_date": { "type": ["string", "null"] },
+        "capture_source": { "type": ["string", "null"] },
+        "group_id": { "type": ["string", "null"] },
+        "destination": { "$ref": "#/$defs/relativePath" },
+        "destination_scope": { "enum": ["library", "external"] },
+        "action": {
+          "enum": ["move", "copy", "skip", "exclude", "in_place", "blocked"]
+        },
+        "reason": { "type": "string" },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}
