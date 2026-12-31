@@ -2,13 +2,13 @@ use crate::session::{self, Job, SessionInfo};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sift_media_core::date_plan::{create_date_plan, create_smart_days_plan};
 use sift_media_core::error::{ErrorCode, coded, error_code};
 use sift_media_core::history;
 use sift_media_core::library::Library;
 use sift_media_core::library_scan::scan_library;
+use sift_media_core::modes::create_plan_for_mode_name;
 use sift_media_core::plan::{
-    Granularity, Layout, PlanAction, PlanFile, PlanMode, PlanStatus, load_stored_plan,
+    FileDateSource, Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_stored_plan,
     replace_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan_with_progress;
@@ -392,7 +392,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     let library = match Library::open_for_write(&info.root) {
                         Ok(library) => library,
                         Err(err) => {
-                            return Response::from_anyhow(request.request_id, stage, &err).to_json();
+                            return Response::from_anyhow(request.request_id, stage, &err)
+                                .to_json();
                         }
                     };
                     library_summary(&library, &info.root)
@@ -417,7 +418,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     let (cursor, limit) = match cursor_limit(&request.payload, 50) {
                         Ok(v) => v,
                         Err(err) => {
-                            return Response::from_anyhow(request.request_id, stage, &err).to_json();
+                            return Response::from_anyhow(request.request_id, stage, &err)
+                                .to_json();
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
@@ -470,7 +472,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     let (cursor, limit) = match cursor_limit(&request.payload, 100) {
                         Ok(v) => v,
                         Err(err) => {
-                            return Response::from_anyhow(request.request_id, stage, &err).to_json();
+                            return Response::from_anyhow(request.request_id, stage, &err)
+                                .to_json();
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
@@ -555,7 +558,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     let (cursor, limit) = match cursor_limit(&request.payload, 50) {
                         Ok(v) => v,
                         Err(err) => {
-                            return Response::from_anyhow(request.request_id, stage, &err).to_json();
+                            return Response::from_anyhow(request.request_id, stage, &err)
+                                .to_json();
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
@@ -580,7 +584,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     let (cursor, limit) = match cursor_limit(&request.payload, 200) {
                         Ok(v) => v,
                         Err(err) => {
-                            return Response::from_anyhow(request.request_id, stage, &err).to_json();
+                            return Response::from_anyhow(request.request_id, stage, &err)
+                                .to_json();
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
@@ -617,17 +622,6 @@ pub fn call(handle: u64, request_json: &str) -> String {
     match result {
         Ok(value) => Response::ok(request.request_id, value).to_json(),
         Err(err) => Response::from_anyhow(request.request_id, stage, &err).to_json(),
-    }
-}
-
-fn parse_mode(value: &str) -> Result<(PlanMode, Option<Granularity>)> {
-    match value {
-        "date" | "date.calendar" => Ok((PlanMode::DateCalendar, None)),
-        "date.smart_days" | "smart_days" => Ok((PlanMode::DateSmartDays, None)),
-        other => bail!(coded(
-            ErrorCode::InvalidInput,
-            format!("unsupported plan mode: {other}")
-        )),
     }
 }
 
@@ -727,12 +721,6 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
                 .and_then(Value::as_str)
                 .unwrap_or("date");
             let mode_label = mode_str.to_string();
-            let (mode, _) = match parse_mode(mode_str) {
-                Ok(v) => v,
-                Err(err) => {
-                    return Response::from_anyhow(request.request_id, stage, &err).to_json();
-                }
-            };
             let granularity =
                 match parse_granularity(request.payload.get("granularity").and_then(Value::as_str))
                 {
@@ -755,31 +743,35 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
                 .transpose()
                 .unwrap_or_default()
                 .unwrap_or_default();
+            let gap_hours = request
+                .payload
+                .get("gap_hours")
+                .and_then(Value::as_u64)
+                .unwrap_or(6) as u32;
+            let min_files = request
+                .payload
+                .get("min_files")
+                .and_then(Value::as_u64)
+                .unwrap_or(10) as usize;
+            let date_source = match request.payload.get("date_source").and_then(Value::as_str) {
+                Some("created") => FileDateSource::Created,
+                _ => FileDateSource::Modified,
+            };
             session::spawn_job(handle, stage, move |job, info| {
                 if job.cancel.is_cancelled() {
                     bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
                 }
                 let library = Library::open_for_write(&info.root)?;
-                let plan = match mode {
-                    PlanMode::DateCalendar => create_date_plan(&library, granularity, layout)?,
-                    PlanMode::DateSmartDays => {
-                        if layout != Layout::Flat {
-                            bail!(coded(
-                                ErrorCode::InvalidInput,
-                                "Busy days supports flat layout only"
-                            ));
-                        }
-                        if day_names.is_empty() {
-                            create_smart_days_plan(&library, layout, BTreeMap::new())?
-                        } else {
-                            create_smart_days_plan(&library, layout, day_names.clone())?
-                        }
-                    }
-                    _ => bail!(coded(
-                        ErrorCode::InvalidInput,
-                        format!("plan mode {mode_label} is not supported by this bridge slice")
-                    )),
-                };
+                let plan = create_plan_for_mode_name(
+                    &library,
+                    &mode_label,
+                    Some(granularity),
+                    layout,
+                    day_names.clone(),
+                    gap_hours,
+                    min_files,
+                    date_source,
+                )?;
                 if job.cancel.is_cancelled() {
                     bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
                 }

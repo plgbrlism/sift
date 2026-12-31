@@ -20,8 +20,22 @@ Environment: JDK 17, Android SDK platform 37.1, build-tools 36.0.0, NDK 28.2.136
 - Lint: passed with warnings only (`ScopedStorage`, `OldTargetApi`, `ChromeOsAbiSupport`, and Kotlin deprecation/unused warning notes). No lint errors.
 - APK permissions: `MANAGE_EXTERNAL_STORAGE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `WAKE_LOCK`. No `INTERNET` permission.
 
+## Bridge mode support
+
+`plan.create` now dispatches through `create_plan_for_mode_name`. The bridge accepts `mode`, `granularity`, `layout`, `day_names`, `gap_hours`, `min_files`, and `date_source` for all core plan modes: date calendar, Busy days, events, location, camera, type, extension, and all-file date modes.
+
+Re-verified after the bridge change:
+
+```text
+cargo test --workspace
+./scripts/build-android-ffi.sh
+./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --offline --no-daemon
+```
+
+All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a3547abec3c8d4efa0d75`.
+
 ## Not done
 
 - No device install or workflow smoke on this integration branch yet.
-- `phase2/b-android-modes` screens are not ported onto `NativeSiftRepository`.
+- `phase2/b-android-modes` screens are not yet ported onto `NativeSiftRepository`; the new bridge method supports all modes, but the Android repository interface still exposes only date presets.
 - `phase2/b-android-ml` core semantic code is not merged or feature-gated on this branch.
