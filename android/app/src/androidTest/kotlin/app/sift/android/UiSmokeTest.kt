@@ -5,9 +5,12 @@ import android.graphics.Color
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import android.accessibilityservice.AccessibilityService
+import app.sift.android.model.ModelImporter
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -78,6 +81,38 @@ class UiSmokeTest {
             }
             shot("04-duplicates")
             compose.onNodeWithText("Plan duplicates").assertIsDisplayed()
+
+            fun back() {
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                Thread.sleep(300)
+            }
+            fun waitText(text: String, timeout: Long = 15_000) {
+                compose.waitUntil(timeout) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            back()
+            waitText("Sort by date")
+            compose.onNodeWithText("Review plan").performClick()
+            waitText("Apply", 20_000)
+            shot("05-plan-review")
+            back()
+            waitText("Sort by date")
+
+            compose.onNodeWithText("Trash").performScrollTo().performClick()
+            waitText("Trash is empty")
+            shot("06-trash")
+            back()
+            waitText("Sort by date")
+
+            compose.onNodeWithText("More ways to sort").performScrollTo().performClick()
+            waitText("More ways to sort")
+            shot("07-more-ways")
+            compose.onNodeWithText("One by one").performScrollTo().performClick()
+            waitText("Start One by one")
+            shot("08-one-by-one")
         }
     }
 }

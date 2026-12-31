@@ -1,7 +1,7 @@
 
 app.sift.android.UiSmokeTest:..
 
-Time: 4.777
+Time: 8.544
 
 OK (2 tests)
 

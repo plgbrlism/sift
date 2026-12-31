@@ -138,3 +138,9 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Covered: onboarding step 1, onboarding step 2, Library home, and Duplicates screen (opened from Library tools).
 - Screenshots saved under `evidence/ui-smoke/` at 1080x2460.
 - Not yet covered in UI smoke: full onboarding folder picker, date plan review/apply, Trash/One by one actions, Settings model import picker, Smart groups, materialization navigation.
+
+## Extended UI smoke
+
+- UiSmokeTest passed 2/2 on Android 14.
+- Screens captured: onboarding steps 1-2, Library home, Duplicates, Plan review, Trash, More ways, One by one.
+- Screens not yet driven: Settings model import picker, Smart groups, materialization UI.
