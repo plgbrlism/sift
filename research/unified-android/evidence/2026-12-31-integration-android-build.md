@@ -47,3 +47,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - No device install or workflow smoke on this integration branch yet.
 - Busy days naming, duplicate review/clean, full trash restore/empty, One by one viewer, and their JNI operations are not ported yet. MoreWays One by one currently opens no screen.
 - `phase2/b-android-ml` core semantic code is not merged or feature-gated on this branch.
+
+## Duplicate and trash repository mapping
+
+- Added SiftRepository methods for duplicate planning/review/clean and trash paging/preview/empty/restore plan.
+- NativeSiftRepository maps `duplicate.*` and `trash.*` JNI results to UI models.
+- Duplicate screens not wired into SiftApp yet; existing Trash screen still uses old read-only callback.
+- Android verification rerun: JVM tests pass, lint passes with warnings only, debug APK builds. APK SHA-256: `e8c00cc33a539fd29f7439be2638551b2d01af7c3d6c593c6efb8f85b7d50648`.

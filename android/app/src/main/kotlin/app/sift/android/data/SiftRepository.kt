@@ -5,6 +5,13 @@ import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.LibrarySummary
 import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.CleanResultUi
+import app.sift.android.ui.model.DuplicateFilter
+import app.sift.android.ui.model.DuplicateGroupUi
+import app.sift.android.ui.model.DuplicatePlanUi
+import app.sift.android.ui.model.ReviewState
+import app.sift.android.ui.model.TrashEmptyPreviewUi
+import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.OneByOneOptionsUi
 import app.sift.android.ui.model.OperationDetailUi
@@ -40,4 +47,18 @@ interface SiftRepository {
     fun emptyTrash(ids: Set<String>): Int
     fun oneByOne(): OneByOneOptionsUi
     fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi
+
+    fun trashPage(offset: Int = 0, limit: Int = 50): TrashPageUi
+    fun trashEmptyPreview(ids: Set<String>?): TrashEmptyPreviewUi
+    fun emptyAllTrash(): Int
+    fun trashRestorePlan(ids: Set<String>): UndoPlanUi
+    fun duplicatePlan(): DuplicatePlanUi?
+    fun planDuplicates(): DuplicatePlanUi
+    fun duplicateGroups(filter: DuplicateFilter): List<DuplicateGroupUi>
+    fun loadMoreDuplicateCopies(groupId: String)
+    fun decideDuplicate(groupId: String, copyId: String, state: ReviewState)
+    fun keepAllDuplicates(groupId: String)
+    fun removeAllExactDuplicates(groupId: String)
+    fun createCleanPlan(): PlanSummaryUi
+    fun applyCleanPlan(): CleanResultUi
 }
