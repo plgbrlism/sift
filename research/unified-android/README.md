@@ -41,6 +41,7 @@ Start with the product and the code facts. Read the design documents after that.
 | [14-delivery-slices.md](14-delivery-slices.md) | Internal build slices and exit gates |
 | [15-open-questions.md](15-open-questions.md) | Resolved owner decisions, proposed choices, and unpassed verification gates |
 | [16-g-storage-report.md](16-g-storage-report.md) | G-STORAGE harness, host evidence, cache decision, and missing device evidence |
+| [17-android-screen-spec.md](17-android-screen-spec.md) | Verified Compose pins, screen specs, fixture boundary, and UI test evidence |
 
 Reference notes:
 
@@ -50,6 +51,8 @@ Reference notes:
 | [references/photo-sorter-codebase.md](references/photo-sorter-codebase.md) | Analysis of Photo Sorter at `0129bd4` |
 | [references/photo-sorter.md](references/photo-sorter.md) | Photo Sorter facts, license, and reuse boundaries |
 | [references/mobileclip2-license.md](references/mobileclip2-license.md) | MobileCLIP2 weight, ONNX derivative, and redistribution license notes |
+| [references/android-ffi-recipe.md](references/android-ffi-recipe.md) | Minimal JNI protocol v1 and Android build recipe |
+| [references/g-fdroid-report.md](references/g-fdroid-report.md) | Dated G-FDROID verification result and blockers |
 | [references/prior-art.md](references/prior-art.md) | Earlier tool research and limits |
 
 ## Branch rules
@@ -80,5 +83,6 @@ The local reference checkout is `~/source/Photo-Sorter-Android`.
 | 06 to 07 | Draft | Library time zone, Busy days path, mode tree paths |
 | 08 to 09 | 09 owner decisions finalized | G-LICENSE, G-ONNX, G-MEMORY; virtual groups, materialization |
 | 10 to 12 | Draft | Copy review, plan edit verbs, bridge protocol |
-| 13 to 15 | Decisions finalized; draft details | G-NDK, G-FFI, G-STORAGE, G-ONNX, G-USEARCH, G-FDROID, G-LICENSE, G-MEMORY, G-DEVICE |
+| 13 to 15 | Decisions finalized; draft details | G-NDK passed; other gates pending or blocked |
 | 16 | Host evidence only | G-STORAGE unpassed; device proof pending; cache placement surface-local |
+| 17 | UI shell evidence only | Fixture state; Compose pins verified; real core and device tests pending |

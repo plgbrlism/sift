@@ -31,6 +31,7 @@ All 13 questions from the previous draft are resolved. The tables below separate
 | D-21 | Keep the new plan schema separate under `.sift/plans/`. Legacy `dates.plan.json` remains read-only and is not applied by 1.0. | Plan storage |
 | D-22 | Trash is under Library tools, with an optional Settings shortcut and count. | Android navigation |
 | D-23 | MobileCLIP2 weights and ONNX or other derivatives are under the Apple Machine Learning Research Model License (research purposes only), not the sift or MIT code license. Redistribution and commercial-use boundaries apply; the release gate is unpassed. | Licensing |
+| D-24 | On 2026-12-31 the owner directed continued MobileCLIP2-S2 default development as experimental and academic work, with license determination deferred until a working end product exists. This is risk acceptance, not a license determination. No model weights go in git, APK, CLI archive, or release asset. `G-LICENSE` remains unpassed. | Experimental default, deferred license gate |
 
 ## Resolved questions
 
@@ -72,21 +73,35 @@ These choices are not among the 13 finalized questions. They remain **Proposed**
 
 ## Verification and licensing gates
 
-No gate in this table has recorded evidence in this repository. Do not mark one passed without a dated test record or a written license determination with its source.
+Only `G-NDK` has a dated pass. Do not mark any other gate passed without a dated test record or a written license determination with its source.
 
 | Gate | What must be proved | Current status | If it fails |
 |---|---|---|---|
-| G-NDK | Rust core and `sift-mobile-ffi` cross-build for `aarch64-linux-android` with the chosen NDK and Rust toolchain. | Unpassed | Block Android native slices. |
-| G-FFI | JNI library loads on a real Android device and opens a fixture library. | Unpassed | Do not build UI flows that need the core. |
-| G-STORAGE | Android primary shared storage and Termux support the chosen lock, atomic rename, fsync, recovery, and SQLite cache behavior. Portable JSON/JSONL is already the accepted authority. | Unpassed on device. Host harness tests pass; see [16-g-storage-report.md](16-g-storage-report.md). Cache placement is surface-local. | Keep authoritative portable records. Use the surface-local SQLite cache. Do not move authority to app-private storage. |
-| G-ONNX | MobileCLIP2-S2 runs on Android arm64 API 30+ in a real-device test with recorded latency, memory, and stability. | Unpassed | Do not enable Android semantic mode. S0 is not a silent fallback. A scope change needs an owner decision. |
-| G-USEARCH | `usearch` builds and searches on Android arm64. | Unpassed | Use a compatible replacement behind the same result model, or disable semantic mode. |
-| G-FORMAT | HEIC and AVIF decode through the Android adapter into a stable frame recipe. | Unpassed | Report unsupported inputs. Keep date sort and exact dedup. |
-| G-VIDEO | Video frame extraction works on Android for supported formats. | Unpassed | Report unsupported inputs. Keep date sort and exact dedup. |
-| G-FDROID | F-Droid can build Rust, native dependencies, and the APK from tag without build-time network and under its policy. | Unpassed | Ship GitHub releases only. Keep F-Droid as a target. |
-| G-LICENSE | MobileCLIP2 weight use and redistribution terms, ONNX derivatives, ONNX Runtime notices, and sift distribution are compatible with the release. | Unpassed | Do not ship MobileCLIP2 integration in a release until resolved or replaced by owner decision. See [references/mobileclip2-license.md](references/mobileclip2-license.md). |
-| G-MEMORY | S2 fits the agreed phone memory budget without process instability. | Unpassed | Do not enable S2 or lower the scope without an owner decision. Explicit S0 is a separate user-visible option; it is not an automatic downgrade. |
-| G-DEVICE | Required Android 11 and current Android devices pass the full device matrix on primary shared storage. | Unpassed | Do not tag 1.0. |
+| G-NDK | Rust core and `sift-mobile-ffi` cross-build for `aarch64-linux-android` with the chosen NDK and Rust toolchain. | **Passed 2026-12-31** — Rust 1.89.0, NDK `28.2.13676358`, cargo-ndk 4.1.2. See [evidence](evidence/2026-12-31-g-ndk-g-ffi.md). | Block Android native slices. |
+| G-FFI | JNI library loads on a real Android device and opens a fixture library. | **Unpassed** — debug/minified APKs and host JNI harness pass; real-device log pending. See [evidence](evidence/2026-12-31-g-ndk-g-ffi.md). | Do not build UI flows that need the core. |
+| G-STORAGE | Android primary shared storage and Termux support the chosen lock, atomic rename, fsync, recovery, and SQLite cache behavior. Portable JSON/JSONL is already the accepted authority. | **Unpassed on device** — host harness tests pass; see [16-g-storage-report.md](16-g-storage-report.md). Cache placement is surface-local. | Keep authoritative portable records. Use the surface-local SQLite cache. Do not move authority to app-private storage. |
+| G-ONNX | MobileCLIP2-S2 runs on Android arm64 API 30+ in a real-device test with recorded latency, memory, and stability. | Unpassed. Host S2 smoke only; see [R-ML status](evidence/2026-12-31-r-ml-status.md). | Do not enable Android semantic mode. S0 is not a silent fallback. A scope change needs an owner decision. |
+| G-USEARCH | `usearch` builds and searches on Android arm64. | Unpassed. Android arm64 build and host probe only. | Use a compatible replacement behind the same result model, or disable semantic mode. |
+| G-DECODE | HEIC and AVIF decode through the Android adapter into a stable frame recipe. | Unpassed. | Report unsupported inputs. Keep date sort and exact dedup. |
+| G-VIDEO | Video frame extraction works on Android for supported formats. | Unpassed. | Report unsupported inputs. Keep date sort and exact dedup. |
+| G-FDROID | F-Droid can build Rust, native dependencies, and the APK from tag without build-time network and under its policy. | **Blocked 2026-12-31** — see [references/g-fdroid-report.md](references/g-fdroid-report.md). | Ship GitHub releases only. Keep F-Droid as a target. |
+| G-LICENSE | MobileCLIP2 weight use and redistribution terms, ONNX derivatives, ONNX Runtime notices, and sift distribution are compatible with the release. | **Unpassed; deferred by owner per D-24** — no written determination. See [references/mobileclip2-license.md](references/mobileclip2-license.md). | Do not ship MobileCLIP2 integration in a release until resolved or replaced by owner decision. Keep weights out of git, APK, and archives. |
+| G-MEMORY | S2 fits the agreed phone memory budget without process instability. | Unpassed. No device peak-memory or soak result. | Do not enable S2 or lower the scope without an owner decision. Explicit S0 is a separate user-visible option; it is not an automatic downgrade. |
+| G-DEVICE | Required Android 11 and current Android devices pass the full device matrix on primary shared storage. | Unpassed. Android 14 / API 34 arm64 device is connected; Android 11 device is still needed for full G-STORAGE. | Do not tag 1.0. |
+
+## Phase 1 prototype branches
+
+Phase 1 prototypes are preserved on local WIP branches. They are references, not accepted product code:
+
+- `research/r-android`: minimal FFI protocol, Android shell, build script, G-NDK/G-FFI evidence.
+- `r-core/core-plan`: library, plan, journal, date policy, and reset prototype. No dated evidence report.
+- `work/r-fdroid`: G-FDROID report.
+- `work/r-license`: license analysis, notice assets, and consent screens.
+- `work/r-ml`: Android arm64 ML spike, host evidence, local model import tests.
+- `work/r-ux`: Compose Material 3 Expressive fixture shell and screen spec.
+- `wip/phase1-main`: G-STORAGE harness and Slice 5 portable trash prototype.
+
+Do not merge these branches wholesale. Their library, plan, FFI, and Android scaffolds conflict. Reconcile them into one Phase 2 implementation after the required gate evidence exists.
 
 ## Rules for unpassed gates
 
