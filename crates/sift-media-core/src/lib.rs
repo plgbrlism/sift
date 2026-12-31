@@ -53,3 +53,7 @@ pub mod classify;
 pub mod cluster;
 #[cfg(feature = "semantic")]
 pub mod embed;
+#[cfg(feature = "semantic")]
+pub mod model_manifest;
+#[cfg(feature = "semantic")]
+pub mod semantic;
