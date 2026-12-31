@@ -75,3 +75,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Wired DuplicateCleanResultScreen after clean apply.
 - Android tests, lint, debug APK build passed. APK SHA-256: `940c3da143268f6d24b24a532917ba5879f55235342b5a806137f4675b38ab66`.
 - Android 14 launch smoke passed; activity top-resumed, process alive, no fatal exception.
+
+## Materialization apply and undo
+
+- Added materialization plan apply/undo execution for Copy, Link, RemoveCopy, and RemoveLink.
+- Added hash/inode verification, journal entries, revision updates, and crash reconcile rules.
+- Updated plan schema and worklog.
+- Verified: `cargo test --workspace`, `cargo test -p sift-media-core --features semantic --test materialize_plan` (4 passed), Android JVM tests, lint, debug APK build.
