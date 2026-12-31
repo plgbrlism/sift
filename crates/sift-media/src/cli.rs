@@ -78,6 +78,11 @@ pub enum Command {
     },
     /// update the derived catalog cache; advances revision only on file changes
     Scan,
+    /// list operation history from the shared library journal
+    History {
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
     /// prepare or apply an undo plan for one operation
     Undo {
         #[arg(long)]

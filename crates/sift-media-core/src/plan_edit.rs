@@ -131,7 +131,17 @@ fn recalc_group_counts(plan: &mut PlanFile) {
     }
 }
 
+pub fn preview_edit(library: &Library, target: &str, req: &EditRequest) -> Result<PlanFile> {
+    edited_plan(library, target, req)
+}
+
 pub fn edit_plan(library: &Library, target: &str, req: &EditRequest) -> Result<PlanFile> {
+    let plan = edited_plan(library, target, req)?;
+    replace_plan(library, &plan)?;
+    Ok(plan)
+}
+
+fn edited_plan(library: &Library, target: &str, req: &EditRequest) -> Result<PlanFile> {
     let mut plan = resolve_plan(library, target)?;
     if plan.status != PlanStatus::Sealed {
         bail!(coded(
@@ -255,6 +265,5 @@ pub fn edit_plan(library: &Library, target: &str, req: &EditRequest) -> Result<P
     sorted_groups(&mut plan.groups);
     plan.seal()?;
     plan.validate_shape()?;
-    replace_plan(library, &plan)?;
     Ok(plan)
 }

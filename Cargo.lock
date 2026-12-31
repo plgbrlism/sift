@@ -3509,6 +3509,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sift-mobile-ffi"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "jni",
+ "serde",
+ "serde_json",
+ "sift-media-core",
+]
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"

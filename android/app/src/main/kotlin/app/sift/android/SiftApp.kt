@@ -1,0 +1,528 @@
+package app.sift.android
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.sift.android.data.ActiveSift
+import app.sift.android.data.ApplyUiState
+import app.sift.android.data.NativeSiftRepository
+import app.sift.android.data.SiftJobBus
+import app.sift.android.data.SiftJobService
+import app.sift.android.ui.components.ScreenHeader
+import app.sift.android.ui.history.HistoryScreen
+import app.sift.android.ui.history.OperationDetailScreen
+import app.sift.android.ui.history.UndoPlanScreen
+import app.sift.android.ui.library.LibraryHomeScreen
+import app.sift.android.ui.model.HistoryFilter
+import app.sift.android.ui.model.HistoryOperationUi
+import app.sift.android.ui.model.OperationDetailUi
+import app.sift.android.ui.model.PlanEdit
+import app.sift.android.ui.model.PlanGroupUi
+import app.sift.android.ui.model.PlanSummaryUi
+import app.sift.android.ui.model.ThemeMode
+import app.sift.android.ui.model.UndoPlanUi
+import app.sift.android.ui.onboarding.OnboardingScreen
+import app.sift.android.ui.plan.ApplyScreen
+import app.sift.android.ui.plan.PlanReviewScreen
+import app.sift.android.ui.settings.SettingsScreen
+import app.sift.android.ui.theme.SiftTheme
+import app.sift.android.ui.trash.TrashScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.TimeZone
+
+private enum class RootTab { Library, History, Settings }
+
+private sealed interface AppScreen {
+    data object Onboarding : AppScreen
+    data class Main(val tab: RootTab) : AppScreen
+    data object Plan : AppScreen
+    data object LoadingPlan : AppScreen
+    data object Apply : AppScreen
+    data class HistoryDetail(val operationId: String) : AppScreen
+    data object Undo : AppScreen
+    data object Trash : AppScreen
+}
+
+@Composable
+fun SiftRoot() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("sift", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var screen by remember { mutableStateOf<AppScreen>(AppScreen.Onboarding) }
+    var repository by remember { mutableStateOf<NativeSiftRepository?>(null) }
+    var library by remember { mutableStateOf<app.sift.android.ui.model.LibrarySummary?>(null) }
+    var selectedPreset by remember { mutableStateOf("Week of month") }
+    var planSummary by remember { mutableStateOf<PlanSummaryUi?>(null) }
+    var groups by remember { mutableStateOf<List<PlanGroupUi>>(emptyList()) }
+    var editMessage by remember { mutableStateOf<String?>(null) }
+    var editError by remember { mutableStateOf<String?>(null) }
+    var historyFilter by remember { mutableStateOf(HistoryFilter.All) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var onboardingError by remember { mutableStateOf<String?>(null) }
+    var loadingMessage by remember { mutableStateOf("Opening library") }
+    var undoPlan by remember { mutableStateOf<UndoPlanUi?>(null) }
+    var undoResult by remember { mutableStateOf<String?>(null) }
+    var pendingPlanId by remember { mutableStateOf<String?>(null) }
+    var hasFileAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+    var selectedPath by remember { mutableStateOf<String?>(null) }
+    var ready by remember { mutableStateOf(false) }
+    var initialScanPending by remember { mutableStateOf(false) }
+
+    fun openRepository(root: String, onDone: () -> Unit) {
+        scope.launch {
+            loadingMessage = "Opening library"
+            try {
+                val repo = withContext(Dispatchers.IO) {
+                    val created = NativeSiftRepository.chooseLibrary(
+                        root = root,
+                        cacheDir = File(context.cacheDir, "sift").absolutePath,
+                        timeZone = TimeZone.getDefault().id,
+                    )
+                    val summary = created.reconcileAndScan()
+                    created to summary
+                }
+                repository = repo.first
+                ActiveSift.repository = repo.first
+                SiftJobBus.repository = repo.first
+                library = repo.second
+                prefs.edit().putString("root", root).apply()
+                onDone()
+            } catch (error: Throwable) {
+                onboardingError = error.message ?: "Could not open library"
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val saved = prefs.getString("root", null)
+        if (saved != null && Environment.isExternalStorageManager() && File(saved).isDirectory) {
+            openRepository(saved) {
+                screen = AppScreen.Main(RootTab.Library)
+                ready = true
+            }
+        } else {
+            ready = true
+        }
+    }
+
+    LaunchedEffect(hasFileAccess, screen) {
+        while (!hasFileAccess && screen == AppScreen.Onboarding) {
+            delay(400)
+            hasFileAccess = Environment.isExternalStorageManager()
+        }
+    }
+
+    fun startPlan(preset: String) {
+        val repo = repository ?: return
+        screen = AppScreen.LoadingPlan
+        loadingMessage = "Checking files and building the plan"
+        scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) { repo.createPlan(preset) }
+                planSummary = summary
+                groups = repo.planGroups()
+                editMessage = null
+                editError = null
+                screen = AppScreen.Plan
+            } catch (error: Throwable) {
+                onboardingError = error.message ?: "Could not build the plan"
+                screen = AppScreen.Main(RootTab.Library)
+            }
+        }
+    }
+
+    fun prepareUndo(operationId: String) {
+        val repo = repository ?: return
+        scope.launch {
+            loadingMessage = "Preparing undo"
+            try {
+                val plan = withContext(Dispatchers.IO) { repo.undoPlan(operationId) }
+                undoPlan = plan
+                undoResult = null
+                screen = AppScreen.Undo
+            } catch (error: Throwable) {
+                onboardingError = error.message ?: "Could not prepare undo"
+            }
+        }
+    }
+
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val repo = repository
+        val planId = pendingPlanId
+        if (repo != null && planId != null) {
+            SiftJobBus.repository = repo
+            SiftJobService.startApply(context, planId)
+        }
+    }
+
+    fun startApply(planId: String) {
+        val repo = repository ?: return
+        pendingPlanId = planId
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        SiftJobBus.repository = repo
+        SiftJobService.startApply(context, planId)
+    }
+
+    val jobState by SiftJobBus.state.collectAsState()
+    LaunchedEffect(screen, jobState) {
+        if (screen == AppScreen.Apply && (jobState is ApplyUiState.Done || jobState is ApplyUiState.Failed)) {
+            refreshTick++
+        }
+    }
+
+    SiftTheme(themeMode = ThemeMode.System) {
+        when {
+            !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            screen == AppScreen.Onboarding -> {
+                OnboardingScreen(
+                    hasFileAccess = hasFileAccess,
+                    selectedPath = selectedPath,
+                    onSelectPath = { selectedPath = it },
+                    onOpenSettings = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                ),
+                            )
+                        } catch (_: Throwable) {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                    },
+                    onRetryAccess = { hasFileAccess = Environment.isExternalStorageManager() },
+                    onComplete = { path ->
+                        selectedPath = path
+                        openRepository(path) {
+                            screen = AppScreen.Main(RootTab.Library)
+                        }
+                    },
+                    onSkip = { },
+                )
+            }
+            screen == AppScreen.LoadingPlan -> {
+                Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(loadingMessage, style = MaterialTheme.typography.headlineSmall)
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                    OutlinedButton(onClick = {
+                        repository?.cancelJob()
+                    }) { Text("Stop") }
+                }
+            }
+            screen == AppScreen.Plan -> {
+                val summary = planSummary ?: repository?.plan()
+                val repo = repository
+                if (summary == null || repo == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                    BoxWithConstraints {
+                        PlanReviewScreen(
+                            summary = summary,
+                            groups = groups,
+                            capabilities = repo.planCapabilities(),
+                            expanded = maxWidth >= 840.dp,
+                            editMessage = editMessage,
+                            editError = editError,
+                            loadItems = { repo.planItems(it) },
+                            onPreviewEdit = { edit -> repo.previewEdit(edit) },
+                            onEdit = { edit ->
+                                scope.launch {
+                                    try {
+                                        val result = withContext(Dispatchers.IO) { repo.editPlan(edit) }
+                                        editError = result.error
+                                        editMessage = result.message
+                                        planSummary = result.summary
+                                        groups = repo.planGroups()
+                                    } catch (error: Throwable) {
+                                        editError = error.message ?: "Edit failed"
+                                    }
+                                }
+                            },
+                            onRefresh = { startPlan(selectedPreset) },
+                            onBack = { screen = AppScreen.Main(RootTab.Library) },
+                            onApply = { startApply(summary.id); screen = AppScreen.Apply },
+                        )
+                    }
+                }
+            }
+            screen == AppScreen.Apply -> {
+                BackHandler { }
+                val total = planSummary?.moveCount ?: 0
+                ApplyScreen(
+                    state = jobState,
+                    total = total,
+                    onStop = { repository?.cancelJob() },
+                    onBack = {
+                        editMessage = null
+                        editError = null
+                        planSummary = repository?.plan()
+                        groups = repository?.planGroups().orEmpty()
+                        screen = AppScreen.Plan
+                    },
+                    onUndo = { operationId -> prepareUndo(operationId) },
+                    onDone = {
+                        SiftJobBus.state.value = ApplyUiState.Idle
+                        screen = AppScreen.Main(RootTab.Library)
+                    },
+                    onHistory = {
+                        SiftJobBus.state.value = ApplyUiState.Idle
+                        refreshTick++
+                        screen = AppScreen.Main(RootTab.History)
+                    },
+                )
+            }
+            screen == AppScreen.Trash -> {
+                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                TrashScreen(onBack = { screen = AppScreen.Main(RootTab.Library) })
+            }
+            screen == AppScreen.Undo -> {
+                val plan = undoPlan
+                BackHandler { screen = AppScreen.Main(RootTab.History) }
+                if (plan == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    UndoPlanScreen(
+                        plan = plan,
+                        result = undoResult,
+                        onBack = { screen = AppScreen.Main(RootTab.History) },
+                        onApply = {
+                            val repo = repository
+                            if (repo != null) {
+                                scope.launch {
+                                    undoResult = withContext(Dispatchers.IO) { repo.applyUndoPlan(plan) }
+                                    refreshTick++
+                                }
+                            }
+                        },
+                        onOpenBlocker = { operationId ->
+                            if (operationId.isNotEmpty()) {
+                                screen = AppScreen.HistoryDetail(operationId)
+                            }
+                        },
+                        onDone = {
+                            refreshTick++
+                            screen = AppScreen.Main(RootTab.History)
+                        },
+                    )
+                }
+            }
+            screen is AppScreen.HistoryDetail -> {
+                val detailScreen = screen as AppScreen.HistoryDetail
+                val repo = repository
+                BackHandler { screen = AppScreen.Main(RootTab.History) }
+                val detail by produceState<OperationDetailUi?>(initialValue = null, detailScreen.operationId, refreshTick) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.operation(detailScreen.operationId) } else null
+                }
+                OperationDetailScreen(
+                    detail = detail,
+                    onBack = { screen = AppScreen.Main(RootTab.History) },
+                    onUndo = { operationId -> prepareUndo(operationId) },
+                )
+            }
+            else -> {
+                val main = screen as? AppScreen.Main ?: AppScreen.Main(RootTab.Library)
+                MainScaffold(
+                    tab = main.tab,
+                    onTab = { screen = AppScreen.Main(it) },
+                    repository = repository,
+                    library = library,
+                    selectedPreset = selectedPreset,
+                    onSelectPreset = { selectedPreset = it },
+                    onReviewPlan = {
+                        if (!Environment.isExternalStorageManager()) {
+                            onboardingError = "File access was revoked. Restore access to scan or apply."
+                        } else {
+                            startPlan(selectedPreset)
+                        }
+                    },
+                    onTrash = { screen = AppScreen.Trash },
+                    historyFilter = historyFilter,
+                    onHistoryFilter = { historyFilter = it },
+                    onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
+                    onPrepareUndo = { prepareUndo(it) },
+                    refreshTick = refreshTick,
+                    onRefresh = { refreshTick++ },
+                    onStartPlan = { startPlan(selectedPreset) },
+                    onDonePlan = { startApply(it); screen = AppScreen.Apply },
+                    onScan = {
+                        val repo = repository ?: return@MainScaffold
+                        scope.launch {
+                            loadingMessage = "Checking files"
+                            library = withContext(Dispatchers.IO) { repo.scan() }
+                            refreshTick++
+                        }
+                    },
+                )
+            }
+        }
+
+        onboardingError?.let { message ->
+            AlertDialog(
+                onDismissRequest = { onboardingError = null },
+                title = { Text("sift") },
+                text = { Text(message) },
+                confirmButton = { Button(onClick = { onboardingError = null }) { Text("OK") } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainScaffold(
+    tab: RootTab,
+    onTab: (RootTab) -> Unit,
+    repository: NativeSiftRepository?,
+    library: app.sift.android.ui.model.LibrarySummary?,
+    selectedPreset: String,
+    onSelectPreset: (String) -> Unit,
+    onReviewPlan: () -> Unit,
+    onTrash: () -> Unit,
+    historyFilter: HistoryFilter,
+    onHistoryFilter: (HistoryFilter) -> Unit,
+    onHistoryDetail: (String) -> Unit,
+    onPrepareUndo: (String) -> Unit,
+    refreshTick: Int,
+    onRefresh: () -> Unit,
+    onStartPlan: () -> Unit,
+    onDonePlan: (String) -> Unit,
+    onScan: () -> Unit,
+) {
+    val context = LocalContext.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxWidth < 600.dp
+        NavigationSuiteScaffold(
+            navigationSuiteType = if (compact) NavigationSuiteType.ShortNavigationBarCompact else NavigationSuiteType.WideNavigationRailCollapsed,
+            navigationItems = {
+                NavigationSuiteItem(
+                    selected = tab == RootTab.Library,
+                    onClick = { onTab(RootTab.Library) },
+                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                    label = { Text("Library") },
+                )
+                NavigationSuiteItem(
+                    selected = tab == RootTab.History,
+                    onClick = { onTab(RootTab.History) },
+                    icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                    label = { Text("History") },
+                )
+                NavigationSuiteItem(
+                    selected = tab == RootTab.Settings,
+                    onClick = { onTab(RootTab.Settings) },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text("Settings") },
+                )
+            },
+        ) {
+            val lib = library ?: repository?.library()
+            if (repository == null || lib == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                return@NavigationSuiteScaffold
+            }
+            when (tab) {
+                RootTab.Library -> {
+                    Column(Modifier.fillMaxSize()) {
+                        if (lib.status == app.sift.android.ui.model.LibraryStatus.Busy) {
+                            OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text("Retry")
+                            }
+                        }
+                        LibraryHomeScreen(
+                            library = lib,
+                            presets = repository.presets(),
+                            selectedPreset = selectedPreset,
+                            tools = repository.libraryTools(),
+                            onSelectPreset = onSelectPreset,
+                            onReviewPlan = onReviewPlan,
+                            onTrash = onTrash,
+                        )
+                    }
+                }
+                RootTab.History -> {
+                    val operations by produceState<List<HistoryOperationUi>>(
+                        initialValue = emptyList(),
+                        historyFilter,
+                        refreshTick,
+                    ) {
+                        value = withContext(Dispatchers.IO) { repository.history(historyFilter) }
+                    }
+                    HistoryScreen(
+                        operations = operations,
+                        filter = historyFilter,
+                        onFilter = onHistoryFilter,
+                        onOpen = onHistoryDetail,
+                        onUndo = onPrepareUndo,
+                        onArchive = {
+                            repository.archiveOperation(it)
+                            onRefresh()
+                        },
+                    )
+                }
+                RootTab.Settings -> SettingsScreen(
+                    library = lib.name,
+                    path = lib.path,
+                    onTrash = onTrash,
+                )
+            }
+        }
+    }
+}

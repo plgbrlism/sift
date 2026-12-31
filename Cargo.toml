@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sift-media-core", "crates/sift-media"]
+members = ["crates/sift-media-core", "crates/sift-media", "crates/sift-mobile-ffi"]
 resolver = "3"
 
 [workspace.package]
