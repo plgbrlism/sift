@@ -1,0 +1,12 @@
+{
+  "last_seq_before": 1,
+  "records_before": 1,
+  "settled": [
+    {
+      "item_id": "i-1",
+      "op_id": "op-20959-1798706729113970060",
+      "status": "ok_recovered"
+    }
+  ],
+  "torn_bytes_repaired": 0
+}

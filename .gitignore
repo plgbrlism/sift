@@ -12,3 +12,4 @@ repomix-output.xml
 /tools/storage-proof/android/.gradle/
 /tools/storage-proof/android/local.properties
 /tools/storage-proof/android/**/build/
+/tools/storage-proof/android/app/src/main/jniLibs/

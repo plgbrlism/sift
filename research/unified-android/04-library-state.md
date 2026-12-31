@@ -183,7 +183,7 @@ Cache placement decision (Accepted 2026-12-31):
 - Do not move authoritative records into app-private storage. That would break the accepted shared-state decision.
 - Do not change the authority rules because a cache test passes or fails.
 
-G-STORAGE still needs device evidence. Host tests do not close it.
+G-STORAGE still needs device evidence. Host tests do not close it. First Android 14 device run on 2026-12-31 failed the shared-storage `flock` check with `ENOSYS`; replace the lock primitive before implementation. See `16-g-storage-report.md`.
 
 **Do not start state-dependent implementation until G-STORAGE has a recorded result.**
 

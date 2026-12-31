@@ -83,6 +83,6 @@ The local reference checkout is `~/source/Photo-Sorter-Android`.
 | 06 to 07 | Draft | Library time zone, Busy days path, mode tree paths |
 | 08 to 09 | 09 owner decisions finalized | G-LICENSE, G-ONNX, G-MEMORY; virtual groups, materialization |
 | 10 to 12 | Draft | Copy review, plan edit verbs, bridge protocol |
-| 13 to 15 | Decisions finalized; draft details | G-NDK passed; other gates pending or blocked |
-| 16 | Host evidence only | G-STORAGE unpassed; device proof pending; cache placement surface-local |
-| 17 | UI shell evidence only | Fixture state; Compose pins verified; real core and device tests pending |
+| 13 to 15 | Decisions finalized; draft details | G-NDK, G-FFI, G-USEARCH, G-VIDEO passed; G-STORAGE lock failure on Android 14; other gates pending or blocked |
+| 16 | Host + Android 14 device failure | G-STORAGE unpassed; shared-storage `flock` returns `ENOSYS`; cache placement surface-local |
+| 17 | UI shell evidence only | Fixture state; Compose pins verified; real core tests pending |

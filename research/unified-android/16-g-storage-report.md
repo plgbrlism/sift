@@ -1,8 +1,8 @@
 # G-STORAGE Report
 
-Status: **Unpassed** (2026-12-31). Host proof passed. No Android device result exists.
+Status: **Unpassed** (2026-12-31). Host proof passed. First Android device run failed the shared-storage lock check.
 
-This report records the storage proof harness, host evidence, the cache placement decision, and the missing device evidence. It does not close G-STORAGE.
+This report records the storage proof harness, host evidence, the cache placement decision, the Android 14 device failure, and the missing device evidence. It does not close G-STORAGE.
 
 ## Decision
 
@@ -102,6 +102,20 @@ Results:
 - Cache identity mismatch: detected.
 - Not tested: chosen cache locations on Android app cache and Termux cache, including kill during write.
 - Shared SQLite is not part of the product path after the surface-local decision.
+
+## Android 14 device run (2026-12-31)
+
+Raw artifacts: `evidence/g-storage/2026-12-31-infinix-x6711-api34/`.
+
+- Device: Infinix X6711, Android 14 / API 34, `arm64-v8a`, page size 4096, MediaProvider `2025-04-05`, fingerprint `Infinix/X6711-GL/Infinix-X6711:14/UP1A.231005.007/250418V840:user/release-keys`.
+- Harness APK `app.sift.storageprobe` (no `INTERNET`), fixture root on primary shared storage `/sdcard/Documents/sift-storage-proof-20261231-1645`.
+- App session: 18 checks, 13 pass, 4 fail, 1 pending.
+- **Critical failure:** `flock` on shared storage returns `Function not implemented (os error 38)` / `ENOSYS` for the app UID and the peer. Checks `lock_app_holder_blocks_termux`, `lock_termux_holder_blocks_app`, `lock_holder_death_releases`, and `portable_journal_move_and_handoff` fail for this reason. The current shared-storage lock primitive is not usable on Android 14 FUSE.
+- Termux could not be driven by adb (`com.termux.permission.RUN_COMMAND`); the peer used the shell UID 2000. The app-side `flock` failure is independent of that peer limitation.
+- Passing device checks: same marker inode, atomic replace with peer reader/writer, atomic replace failpoints, no-replace and fsync on app and peer, journal crash recovery, corrupt-middle rejection and torn-tail repair, SQLite cache rebuild, SQLite shared/local benchmarks at 10k/50k, SQLite shared crash recovery.
+- Extra app crash mode: `sqlitecrash` then `sqlitecheck` returned `integrity=ok`, `journal_mode=delete`, no WAL, 1000 rows. `journalfail after_mutation_before_result` reconciled as `ok_recovered`. Atomic failpoint `tmp_synced` left generation 0 complete.
+
+Consequence: design a lock primitive that works across Android shared-storage FUSE views, or reconsider lock placement, before G-STORAGE can pass. Keep portable JSON/JSONL authority unchanged. The full gate still needs physical Android 11 and Termux evidence.
 
 ## Missing evidence
 
