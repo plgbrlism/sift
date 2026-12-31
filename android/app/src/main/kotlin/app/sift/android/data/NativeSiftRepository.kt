@@ -6,6 +6,7 @@ import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.LibraryStatus
 import app.sift.android.ui.model.LibrarySummary
 import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.BusyDayUi
 import app.sift.android.ui.model.CleanResultUi
 import app.sift.android.ui.model.DuplicateCopyUi
 import app.sift.android.ui.model.DuplicateFilter
@@ -226,6 +227,33 @@ class NativeSiftRepository private constructor(
                 )
             }
         }
+        return createPlanWithPayload(payload, null)
+    }
+
+    override fun busyDays(): List<BusyDayUi> {
+        val result = SiftBridgeClient.call(handle, "busy_days.list", JSONObject()).getJSONObject("result")
+        val raw = result.optJSONArray("days") ?: JSONArray()
+        return buildList {
+            for (i in 0 until raw.length()) {
+                val day = raw.getJSONObject(i)
+                add(
+                    BusyDayUi(
+                        date = day.optString("date"),
+                        photoCount = day.optInt("photo_count"),
+                        folderPreview = day.optString("folder_preview"),
+                    ),
+                )
+            }
+        }
+    }
+
+    override fun createBusyDaysPlan(dayNames: Map<String, String>): PlanSummaryUi {
+        val names = JSONObject()
+        for ((date, name) in dayNames) names.put(date, name)
+        val payload = JSONObject()
+            .put("mode", "date.smart_days")
+            .put("layout", "flat")
+            .put("day_names", names)
         return createPlanWithPayload(payload, null)
     }
 

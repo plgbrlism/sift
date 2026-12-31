@@ -64,6 +64,7 @@ import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanGroupUi
+import app.sift.android.ui.model.BusyDayUi
 import app.sift.android.ui.model.CleanResultUi
 import app.sift.android.ui.model.DuplicateFilter
 import app.sift.android.ui.model.DuplicateGroupUi
@@ -75,6 +76,7 @@ import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ThemeMode
 import app.sift.android.ui.model.UndoPlanUi
+import app.sift.android.ui.modes.BusyDaysNamesScreen
 import app.sift.android.ui.modes.ModeSetupScreen
 import app.sift.android.ui.onboarding.OnboardingScreen
 import app.sift.android.ui.plan.ApplyScreen
@@ -96,6 +98,7 @@ private sealed interface AppScreen {
     data class Main(val tab: RootTab) : AppScreen
     data object MoreWays : AppScreen
     data class ModeSetup(val mode: SortMode) : AppScreen
+    data object BusyDaysNames : AppScreen
     data object Plan : AppScreen
     data object LoadingPlan : AppScreen
     data object Apply : AppScreen
@@ -177,11 +180,34 @@ fun SiftRoot() {
 
     fun startPlan(preset: String) {
         val repo = repository ?: return
+        if (preset == "Busy days") {
+            screen = AppScreen.BusyDaysNames
+            return
+        }
         screen = AppScreen.LoadingPlan
         loadingMessage = "Checking files and building the plan"
         scope.launch {
             try {
                 val summary = withContext(Dispatchers.IO) { repo.createPlan(preset) }
+                planSummary = summary
+                groups = repo.planGroups()
+                editMessage = null
+                editError = null
+                screen = AppScreen.Plan
+            } catch (error: Throwable) {
+                onboardingError = error.message ?: "Could not build the plan"
+                screen = AppScreen.Main(RootTab.Library)
+            }
+        }
+    }
+
+    fun startBusyDaysPlan(dayNames: Map<String, String>) {
+        val repo = repository ?: return
+        screen = AppScreen.LoadingPlan
+        loadingMessage = "Building the plan"
+        scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) { repo.createBusyDaysPlan(dayNames) }
                 planSummary = summary
                 groups = repo.planGroups()
                 editMessage = null
@@ -304,6 +330,19 @@ fun SiftRoot() {
                     mode = mode,
                     onBack = { screen = AppScreen.MoreWays },
                     onCreatePlan = { request -> startModePlan(request) },
+                )
+            }
+            screen == AppScreen.BusyDaysNames -> {
+                val repo = repository
+                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                val days by produceState<List<BusyDayUi>>(emptyList()) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.busyDays() } else emptyList()
+                }
+                BusyDaysNamesScreen(
+                    busyDays = days,
+                    onBack = { screen = AppScreen.Main(RootTab.Library) },
+                    onSkipNames = { startBusyDaysPlan(emptyMap()) },
+                    onNext = { names -> startBusyDaysPlan(names) },
                 )
             }
             screen == AppScreen.LoadingPlan -> {

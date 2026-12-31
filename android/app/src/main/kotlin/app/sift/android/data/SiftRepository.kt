@@ -5,6 +5,7 @@ import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.LibrarySummary
 import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.BusyDayUi
 import app.sift.android.ui.model.CleanResultUi
 import app.sift.android.ui.model.DuplicateFilter
 import app.sift.android.ui.model.DuplicateGroupUi
@@ -36,6 +37,8 @@ interface SiftRepository {
     fun previewEdit(edit: PlanEdit): PlanSummaryUi
     fun editPlan(edit: PlanEdit): PlanEditResult
     fun createPlan(request: ModeRequest): PlanSummaryUi
+    fun busyDays(): List<BusyDayUi>
+    fun createBusyDaysPlan(dayNames: Map<String, String>): PlanSummaryUi
 
     fun history(filter: HistoryFilter): List<HistoryOperationUi>
     fun operation(id: String): OperationDetailUi?

@@ -18,6 +18,7 @@ use sift_media_core::plan_edit::{EditRequest, edit_plan, preview_edit};
 use sift_media_core::portable_trash;
 use sift_media_core::progress::Progress;
 use sift_media_core::review::DecisionState;
+use sift_media_core::source_scan;
 use sift_media_core::trash_flow;
 use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
 use std::collections::BTreeMap;
@@ -722,6 +723,39 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         Ok(serde_json::to_value(report)?)
                     })
                 })(),
+                "busy_days.list" => {
+                    Library::open(&info.root).and_then(|library| {
+                        let (files, _) = source_scan::media_sources(&library, false)?;
+                        let months = [
+                            "January", "February", "March", "April", "May", "June",
+                            "July", "August", "September", "October", "November", "December",
+                        ];
+                        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+                        for file in files {
+                            if file.kind == "image" {
+                                if let Some(date) = file.date {
+                                    *counts.entry(date).or_default() += 1;
+                                }
+                            }
+                        }
+                        let mut days = Vec::new();
+                        for (date, photos) in counts {
+                            if photos < 11 {
+                                continue;
+                            }
+                            let (year, month, _day) = sift_media_core::dates::parse_ymd(&date).ok_or_else(|| {
+                                coded(ErrorCode::InvalidInput, format!("invalid date {date}"))
+                            })?;
+                            let month_name = months.get(month.saturating_sub(1) as usize).copied().unwrap_or("Month");
+                            days.push(json!({
+                                "date": date,
+                                "photo_count": photos,
+                                "folder_preview": format!("Sift/Dates/SmartDays/{year}/{month:02}-{month_name}"),
+                            }));
+                        }
+                        Ok(json!({ "days": days }))
+                    })
+                }
                 "trash.restore.plan" => (|| -> Result<Value> {
                     let ids: Vec<String> = request
                         .payload
