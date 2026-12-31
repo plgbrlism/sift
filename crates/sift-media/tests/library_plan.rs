@@ -771,3 +771,19 @@ fn copy_tree(src: &Path, dst: &Path) {
         }
     }
 }
+
+#[test]
+fn cli_history_lists_the_journal_operation() {
+    let s = Sandbox::new("history");
+    s.source("IMG_20251209_101500.jpg", b"one");
+    s.init();
+    let (id, _) = s.plan_create();
+    let applied = s.json(&["plan", "apply", &id]);
+    let op = applied["operation_id"].as_str().unwrap();
+    let history = s.json(&["history"]);
+    let operations = history["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0]["op_id"], op);
+    assert_eq!(operations[0]["state"], "applied");
+    assert_eq!(operations[0]["counts"]["moved"], 1);
+}

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sift_media_core::error::{ErrorCode, ErrorRecord, error_code};
+use sift_media_core::history;
 use sift_media_core::library::{Library, inspect_library};
 use sift_media_core::library_scan::scan_library;
 use sift_media_core::modes::create_plan_for_mode_name;
@@ -175,6 +176,7 @@ fn command_name(cli: &Cli) -> &'static str {
             PlanCommand::Discard { .. } => "plan discard",
         },
         Command::Scan => "scan",
+        Command::History { .. } => "history",
         Command::Undo { .. } => "undo",
         Command::OneByOne { .. } => "one-by-one",
         Command::Dates { .. } => "dates",
@@ -662,6 +664,14 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
             let lib = Library::open_for_write(&question_cli(cli)?)?;
             let cache_dir = cache_dir_for(cli)?;
             Ok(serde_json::to_value(scan_library(&lib, &cache_dir)?)?)
+        }
+        Command::History { limit } => {
+            let lib = Library::open(&question_cli(cli)?)?;
+            let operations: Vec<_> = history::list(&lib)?
+                .into_iter()
+                .take((*limit).min(500))
+                .collect();
+            Ok(json!({ "operations": operations }))
         }
         Command::Undo { op, dry_run } => {
             let lib = Library::open_for_write(&question_cli(cli)?)?;

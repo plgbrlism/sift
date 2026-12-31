@@ -1,0 +1,234 @@
+package app.sift.android.ui.history
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.sift.android.ui.components.PlanItemRow
+import app.sift.android.ui.components.ScreenHeader
+import app.sift.android.ui.model.HistoryFilter
+import app.sift.android.ui.model.HistoryOperationUi
+import app.sift.android.ui.model.OperationDetailUi
+import app.sift.android.ui.model.OperationStatus
+
+@Composable
+fun HistoryScreen(
+    operations: List<HistoryOperationUi>,
+    filter: HistoryFilter,
+    onFilter: (HistoryFilter) -> Unit,
+    onOpen: (String) -> Unit,
+    onUndo: (String) -> Unit,
+    onArchive: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(title = "History", subtitle = "Sorts and cleanups from all sift apps")
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HistoryFilter.entries.forEach { item ->
+                FilterChip(
+                    selected = filter == item,
+                    onClick = { onFilter(item) },
+                    label = { Text(item.label) },
+                )
+            }
+        }
+        if (operations.isEmpty()) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    "No operations yet.",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text("Sorts and cleanups appear here.", style = MaterialTheme.typography.bodyLarge)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+                    .padding(bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                operations.forEach { operation ->
+                    HistoryCard(
+                        operation = operation,
+                        onOpen = { onOpen(operation.id) },
+                        onUndo = { onUndo(operation.id) },
+                        onArchive = { onArchive(operation.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCard(
+    operation: HistoryOperationUi,
+    onOpen: () -> Unit,
+    onUndo: () -> Unit,
+    onArchive: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(operation.type, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(operation.countLabel, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "${operation.timeLabel} · ${operation.libraryName}" +
+                            (operation.trashLabel?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    color = if (operation.needsAttention) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = if (operation.needsAttention) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        operation.status.label,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (operation.status == OperationStatus.Done || operation.status == OperationStatus.Stopped) {
+                    TextButton(onClick = onUndo) { Text("Undo this...") }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Archive") },
+                        onClick = {
+                            menu = false
+                            onArchive()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OperationDetailScreen(
+    detail: OperationDetailUi?,
+    onBack: () -> Unit,
+    onUndo: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = detail?.operation?.type ?: "Operation",
+            subtitle = detail?.operation?.let { "${it.countLabel} · ${it.timeLabel}" },
+            onBack = onBack,
+        )
+        if (detail == null) {
+            Text("This operation is not in the current library.", modifier = Modifier.padding(16.dp))
+            return@Column
+        }
+        var showLog by remember { mutableStateOf(false) }
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    detail.operation.status.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(detail.planType, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (detail.errors.isNotEmpty()) {
+                Text("These files need attention", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                detail.errors.forEach { error ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(error.plainText, style = MaterialTheme.typography.bodyMedium)
+                            Text(error.code, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            Text("Moves", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            detail.items.forEach { item ->
+                PlanItemRow(item)
+            }
+            if (detail.operation.status == OperationStatus.Done || detail.operation.status == OperationStatus.Stopped) {
+                TextButton(onClick = { onUndo(detail.operation.id) }) {
+                    Text("Review undo")
+                }
+            }
+            if (detail.operation.status == OperationStatus.Undone) {
+                TextButton(onClick = { onUndo(detail.operation.id) }) {
+                    Text("Redo")
+                }
+            }
+            TextButton(onClick = { showLog = !showLog }) {
+                Text(if (showLog) "Hide log details" else "Open log details")
+            }
+            if (showLog) {
+                Text(
+                    "operation ${detail.operation.id}\nstate ${detail.operation.status.name.lowercase()}\nlibrary ${detail.operation.libraryName}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}

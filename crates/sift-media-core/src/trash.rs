@@ -1,4 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
+#[cfg(not(target_os = "android"))]
+use anyhow::bail;
 use std::path::Path;
 
 static TRASH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -45,7 +47,7 @@ pub fn rollback_unfinished(src: &Path, hash: &str) -> Result<Option<()>> {
     platform::rollback_unfinished(src, hash)
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod platform {
     use super::*;
     use std::collections::HashSet;
@@ -147,6 +149,35 @@ mod platform {
             }
             return Ok(Some(()));
         }
+        Ok(None)
+    }
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+    use crate::error::{ErrorCode, coded};
+
+    fn unsupported() -> anyhow::Error {
+        coded(
+            ErrorCode::InvalidInput,
+            "OS trash is not supported on Android; use portable trash plans",
+        )
+    }
+
+    pub(super) fn move_to_trash(_src: &Path) -> Result<TrashPlacement> {
+        Err(unsupported())
+    }
+
+    pub(super) fn check_trashed(_location: &str, _meta: &str) -> Result<TrashCheck> {
+        Err(unsupported())
+    }
+
+    pub(super) fn restore_to(_location: &str, _meta: &str, _original: &Path) -> Result<()> {
+        Err(unsupported())
+    }
+
+    pub(super) fn rollback_unfinished(_src: &Path, _hash: &str) -> Result<Option<()>> {
         Ok(None)
     }
 }

@@ -1,0 +1,586 @@
+package app.sift.android.data
+
+import app.sift.android.ui.model.DatePreset
+import app.sift.android.ui.model.HistoryFilter
+import app.sift.android.ui.model.HistoryOperationUi
+import app.sift.android.ui.model.LibraryStatus
+import app.sift.android.ui.model.LibrarySummary
+import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.OneByOneOptionsUi
+import app.sift.android.ui.model.OperationDetailUi
+import app.sift.android.ui.model.OperationErrorUi
+import app.sift.android.ui.model.OperationStatus
+import app.sift.android.ui.model.PlanAction
+import app.sift.android.ui.model.PlanCapabilities
+import app.sift.android.ui.model.PlanEdit
+import app.sift.android.ui.model.PlanEditResult
+import app.sift.android.ui.model.PlanGroupUi
+import app.sift.android.ui.model.PlanItemUi
+import app.sift.android.ui.model.PlanSummaryUi
+import app.sift.android.ui.model.TrashItemUi
+import app.sift.android.ui.model.UndoBlockerUi
+import app.sift.android.ui.model.UndoConflictUi
+import app.sift.android.ui.model.UndoPlanUi
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+
+data class ApplyResult(
+    val state: String,
+    val moved: Long,
+    val skipped: Long,
+    val failed: Long,
+    val operationId: String?,
+    val errors: List<String>,
+)
+
+class NativeSiftRepository private constructor(
+    private val handle: Long,
+    private val root: String,
+    private val cacheDir: String,
+) : SiftRepository {
+    private var libraryName: String = File(root).name
+    private var revision: Long = 0
+    private var libraryId: String = ""
+    private var status: LibraryStatus = LibraryStatus.Ready
+    private var fileCount: Long = 0
+    private var scanState: String = "Not scanned yet"
+
+    private var currentPlanJson: JSONObject? = null
+    private var groupsCache: List<PlanGroupUi> = emptyList()
+    private val itemsCache = mutableMapOf<String, List<PlanItemUi>>()
+    private val archived = mutableSetOf<String>()
+    private val undoOperations = mutableMapOf<String, String>()
+    private var currentJobId: String? = null
+    private var oneByOne = OneByOneOptionsUi()
+
+    companion object {
+        fun chooseLibrary(root: String, cacheDir: String, timeZone: String): NativeSiftRepository {
+            return try {
+                open(root, cacheDir, init = false, timeZone = timeZone)
+            } catch (error: BridgeException) {
+                if (error.code == "not_found" && !File(root, "Sift").exists()) {
+                    open(root, cacheDir, init = true, timeZone = timeZone)
+                } else {
+                    throw error
+                }
+            }
+        }
+
+        fun open(root: String, cacheDir: String, init: Boolean, timeZone: String): NativeSiftRepository {
+            val payload = JSONObject()
+                .put("root", root)
+                .put("cache_dir", cacheDir)
+                .put("name", File(root).name)
+                .put("time_zone", timeZone)
+            val result = SiftBridgeClient.open(if (init) "library.init" else "library.open", payload).getJSONObject("result")
+            val repo = NativeSiftRepository(result.getLong("handle"), root, cacheDir)
+            repo.readSummary(result)
+            return repo
+        }
+    }
+
+    private fun readSummary(result: JSONObject) {
+        libraryId = result.optString("library_id", libraryId)
+        libraryName = result.optString("name", libraryName)
+        revision = result.optLong("revision", revision)
+    }
+
+    fun reconcileAndScan(onProgress: ((JobProgress) -> Unit)? = null): LibrarySummary {
+        try {
+            val result = SiftBridgeClient.call(handle, "library.reconcile").getJSONObject("result")
+            readSummary(result)
+            status = LibraryStatus.Ready
+        } catch (error: BridgeException) {
+            if (error.code == "catalog_busy") {
+                status = LibraryStatus.Busy
+            } else if (error.code == "permission") {
+                status = LibraryStatus.AccessRevoked
+            } else {
+                throw error
+            }
+        }
+        if (status == LibraryStatus.Ready) {
+            scan(onProgress)
+        }
+        return library()
+    }
+
+    fun scan(onProgress: ((JobProgress) -> Unit)? = null): LibrarySummary {
+        try {
+            val jobId = SiftBridgeClient.startJob(handle, "library.scan", JSONObject())
+            currentJobId = jobId
+            val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
+            currentJobId = null
+            if (outcome.state == "failed") {
+                val error = outcome.error
+                if (error?.code == "catalog_busy") {
+                    status = LibraryStatus.Busy
+                    return library()
+                }
+                throw error ?: BridgeException("internal", "library.scan", "Scan failed")
+            }
+            val result = outcome.result ?: JSONObject()
+            fileCount = result.optLong("files", fileCount)
+            revision = result.optLong("revision", revision)
+            scanState = "Scanned just now"
+            status = LibraryStatus.Ready
+        } catch (error: BridgeException) {
+            if (error.code == "catalog_busy") {
+                status = LibraryStatus.Busy
+            } else if (error.code == "permission") {
+                status = LibraryStatus.AccessRevoked
+            } else {
+                throw error
+            }
+        }
+        return library()
+    }
+
+    override fun library(): LibrarySummary = LibrarySummary(
+        name = libraryName,
+        path = root,
+        fileCountLabel = if (scanState == "Not scanned yet") "Scan on review" else "$fileCount files",
+        scanState = scanState,
+        status = status,
+    )
+
+    override fun presets(): List<DatePreset> = listOf(
+        DatePreset(
+            title = "Week of month",
+            meaning = "Small folders for the first, second, and later weeks of each month.",
+            destinationExample = "Sift/Dates/2026-12/week-2",
+            default = true,
+        ),
+        DatePreset(
+            title = "Month",
+            meaning = "One folder for each month.",
+            destinationExample = "Sift/Dates/2026-12",
+        ),
+        DatePreset(
+            title = "Busy days",
+            meaning = "Days with 3 or more files get their own folder. Busy days can get a name.",
+            destinationExample = "Sift/Dates/SmartDays/2026/12-December/10-12-2026",
+        ),
+    )
+
+    override fun libraryTools(): LibraryToolsSummary = LibraryToolsSummary(
+        trashCount = 0,
+        trashSizeBytes = 0,
+        smartGroupsStatus = "Model not installed",
+    )
+
+    fun createPlan(presetTitle: String, onProgress: ((JobProgress) -> Unit)? = null): PlanSummaryUi {
+        val payload = JSONObject()
+        when (presetTitle) {
+            "Week of month" -> payload.put("mode", "date.calendar").put("granularity", "week").put("layout", "flat")
+            "Month" -> payload.put("mode", "date.calendar").put("granularity", "month").put("layout", "flat")
+            "Busy days" -> payload.put("mode", "date.smart_days").put("layout", "flat")
+            else -> payload.put("mode", "date.calendar").put("granularity", "week").put("layout", "flat")
+        }
+        val jobId = SiftBridgeClient.startJob(handle, "plan.create", payload)
+        currentJobId = jobId
+        val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
+        currentJobId = null
+        if (outcome.state != "succeeded" || outcome.result == null) {
+            throw outcome.error ?: BridgeException("internal", "plan.create", "Plan creation failed")
+        }
+        val summary = outcome.result!!
+        currentPlanJson = summary
+        revision = summary.optLong("revision", revision)
+        refreshGroups(summary.getString("plan_id"))
+        return summary.toPlanSummary()
+    }
+
+    fun refreshPlan(presetTitle: String, onProgress: ((JobProgress) -> Unit)? = null): PlanSummaryUi =
+        createPlan(presetTitle, onProgress)
+
+    override fun plan(): PlanSummaryUi = currentPlanJson?.toPlanSummary()
+        ?: PlanSummaryUi(
+            id = "",
+            title = "Review plan",
+            subtitle = "No plan yet.",
+            moveCount = 0,
+            inPlaceCount = 0,
+            skippedCount = 0,
+            excludedCount = 0,
+            blockedCount = 0,
+            warnings = emptyList(),
+            stale = false,
+        )
+
+    private fun refreshGroups(planId: String) {
+        val all = mutableListOf<PlanGroupUi>()
+        var cursor: Int? = 0
+        while (cursor != null) {
+            val result = SiftBridgeClient.call(
+                handle,
+                "plan.groups",
+                JSONObject().put("plan_id", planId).put("cursor", cursor).put("limit", 500),
+            ).getJSONObject("result")
+            val groups = result.getJSONArray("groups")
+            for (i in 0 until groups.length()) {
+                val group = groups.getJSONObject(i)
+                val count = group.optInt("item_count", 0)
+                val size = group.optLong("size_bytes", 0)
+                all.add(
+                    PlanGroupUi(
+                        id = group.getString("group_id"),
+                        label = group.getString("label"),
+                        destination = group.getString("destination"),
+                        countLabel = "$count files · ${formatBytes(size)}",
+                        hasAttention = group.optBoolean("has_attention", false),
+                    ),
+                )
+            }
+            cursor = if (result.isNull("next_cursor")) null else result.optInt("next_cursor")
+        }
+        groupsCache = all
+        itemsCache.clear()
+    }
+
+    override fun planGroups(): List<PlanGroupUi> = groupsCache
+
+    override fun planItems(groupId: String): List<PlanItemUi> {
+        val planId = currentPlanJson?.optString("plan_id").orEmpty()
+        if (planId.isEmpty()) return emptyList()
+        val key = "$planId:$groupId"
+        return itemsCache.getOrPut(key) {
+            val result = SiftBridgeClient.call(
+                handle,
+                "plan.items",
+                JSONObject().put("plan_id", planId).put("group_id", groupId).put("limit", 500),
+            ).getJSONObject("result")
+            result.getJSONArray("items").toPlanItems()
+        }
+    }
+
+    override fun planCapabilities(): PlanCapabilities = PlanCapabilities(
+        canRenameGroups = true,
+        canSkipGroups = true,
+        canMergeGroups = false,
+        canSplitEvents = false,
+        canNameDays = false,
+    )
+
+    override fun previewEdit(edit: PlanEdit): PlanSummaryUi {
+        val planId = currentPlanJson?.optString("plan_id").orEmpty()
+        val result = SiftBridgeClient.call(
+            handle,
+            "plan.preview.edit",
+            JSONObject().put("plan_id", planId).put("edit", edit.toJson()),
+        ).getJSONObject("result")
+        return result.toPlanSummary()
+    }
+
+    override fun editPlan(edit: PlanEdit): PlanEditResult {
+        return try {
+            val planId = currentPlanJson?.optString("plan_id").orEmpty()
+            val result = SiftBridgeClient.call(
+                handle,
+                "plan.edit",
+                JSONObject().put("plan_id", planId).put("edit", edit.toJson()),
+            ).getJSONObject("result")
+            currentPlanJson = result
+            revision = result.optLong("revision", revision)
+            refreshGroups(result.getString("plan_id"))
+            PlanEditResult(result.toPlanSummary(), message = "Plan updated")
+        } catch (error: BridgeException) {
+            PlanEditResult(plan(), error = error.message)
+        }
+    }
+
+    fun applyPlan(planId: String, onProgress: ((JobProgress) -> Unit)? = null): ApplyResult {
+        val jobId = SiftBridgeClient.startJob(handle, "plan.apply", JSONObject().put("plan_id", planId))
+        currentJobId = jobId
+        val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
+        currentJobId = null
+        if (outcome.state == "failed" || outcome.result == null) {
+            val error = outcome.error
+            if (error?.code == "source_changed" || error?.code == "conflict") {
+                currentPlanJson = currentPlanJson?.put("stale", true)
+            }
+            throw error ?: BridgeException("internal", "plan.apply", "Apply failed")
+        }
+        val result = outcome.result!!
+        val errors = result.optJSONArray("errors")
+        val errorList = buildList {
+            if (errors != null) for (i in 0 until errors.length()) add(errors.getString(i))
+        }
+        return ApplyResult(
+            state = result.optString("state"),
+            moved = result.optLong("moved"),
+            skipped = result.optLong("skipped"),
+            failed = result.optLong("failed"),
+            operationId = result.optString("operation_id").takeIf { it.isNotEmpty() },
+            errors = errorList,
+        )
+    }
+
+    fun cancelJob() {
+        val jobId = currentJobId ?: return
+        runCatching { SiftBridgeClient.cancelJob(handle, jobId) }
+    }
+
+    override fun history(filter: HistoryFilter): List<HistoryOperationUi> {
+        val result = SiftBridgeClient.call(handle, "history.list", JSONObject().put("limit", 500)).getJSONObject("result")
+        val operations = result.getJSONArray("operations")
+        val mapped = buildList {
+            for (i in 0 until operations.length()) {
+                val op = operations.getJSONObject(i)
+                val opId = op.getString("op_id")
+                if (opId in archived) continue
+                add(op.toHistoryOperation(libraryName))
+            }
+        }
+        return when (filter) {
+            HistoryFilter.All -> mapped
+            HistoryFilter.NeedsAttention -> mapped.filter { it.needsAttention }
+            HistoryFilter.Undone -> mapped.filter { it.status == OperationStatus.Undone }
+        }
+    }
+
+    override fun operation(id: String): OperationDetailUi? {
+        return try {
+            val result = SiftBridgeClient.call(
+                handle,
+                "history.detail",
+                JSONObject().put("operation_id", id).put("limit", 500),
+            ).getJSONObject("result")
+            val operation = result.getJSONObject("operation").toHistoryOperation(libraryName)
+            val rawItems = result.getJSONArray("items")
+            val items = rawItems.toPlanItems()
+            val errors = buildList {
+                for (i in 0 until rawItems.length()) {
+                    val item = rawItems.getJSONObject(i)
+                    val status = item.optString("status")
+                    val error = item.optString("error")
+                    if (status == "failed" || error.isNotEmpty()) {
+                        add(OperationErrorUi("operation_failed", error.ifEmpty { "This file needs attention." }))
+                    }
+                }
+            }
+            OperationDetailUi(
+                operation = operation,
+                planType = if (operation.type == "Undo") "Undo" else "Date sort",
+                items = items,
+                errors = errors,
+                canUndo = operation.status in setOf(
+                    OperationStatus.Done,
+                    OperationStatus.Stopped,
+                    OperationStatus.Failed,
+                ),
+                canRedo = false,
+            )
+        } catch (_: BridgeException) {
+            null
+        }
+    }
+
+    override fun archiveOperation(id: String) {
+        archived.add(id)
+    }
+
+    override fun undoPlan(key: String): UndoPlanUi {
+        return try {
+            val result = SiftBridgeClient.call(
+                handle,
+                "undo.prepare",
+                JSONObject().put("operation_id", key),
+            ).getJSONObject("result")
+            val plan = result.getJSONObject("plan")
+            val planId = plan.getString("plan_id")
+            undoOperations[planId] = key
+            val itemsJson = SiftBridgeClient.call(
+                handle,
+                "plan.items",
+                JSONObject().put("plan_id", planId).put("limit", 500),
+            ).getJSONObject("result").getJSONArray("items")
+            val items = itemsJson.toPlanItems()
+            val conflicts = buildList {
+                for (i in 0 until itemsJson.length()) {
+                    val raw = itemsJson.getJSONObject(i)
+                    if (raw.optString("action") == "blocked") {
+                        val source = raw.optString("source")
+                        val dest = raw.optString("destination")
+                        add(
+                            UndoConflictUi(
+                                id = raw.optString("item_id"),
+                                itemName = source.substringAfterLast('/'),
+                                originalFolder = dest.substringBeforeLast('/', ""),
+                                newName = "",
+                            ),
+                        )
+                    }
+                }
+            }
+            val moves = plan.optInt("moves")
+            UndoPlanUi(
+                key = planId,
+                title = "Undo this date sort?",
+                summary = "$moves files will move back to their original folders.",
+                moveCount = moves,
+                applyLabel = "Apply undo plan · $moves files",
+                conflicts = conflicts,
+                blockers = emptyList(),
+                items = items,
+            )
+        } catch (error: BridgeException) {
+            UndoPlanUi(
+                key = "",
+                title = "Undo needs attention",
+                summary = error.message,
+                moveCount = 0,
+                applyLabel = "Apply undo plan · 0 files",
+                blockers = listOf(UndoBlockerUi("", "Undo is blocked.", error.message)),
+            )
+        }
+    }
+
+    override fun applyUndoPlan(plan: UndoPlanUi): String {
+        val operationId = undoOperations[plan.key] ?: error("Missing undo operation")
+        val jobId = SiftBridgeClient.startJob(
+            handle,
+            "undo.apply",
+            JSONObject().put("plan_id", plan.key).put("operation_id", operationId),
+        )
+        currentJobId = jobId
+        val outcome = SiftBridgeClient.waitJob(handle, jobId)
+        currentJobId = null
+        if (outcome.state == "failed" || outcome.result == null) {
+            val error = outcome.error
+            return "Undo needs attention: ${error?.message ?: "the operation failed"}"
+        }
+        val result = outcome.result!!
+        val apply = result.optJSONObject("apply") ?: JSONObject()
+        val moved = apply.optLong("moved")
+        return if (result.optBoolean("all_restored", false)) {
+            "Undid this sort. $moved files went back."
+        } else {
+            "Undid $moved files. Some files need attention."
+        }
+    }
+
+    override fun trash(): List<TrashItemUi> = emptyList()
+
+    override fun emptyTrash(ids: Set<String>): Int = 0
+
+    override fun oneByOne(): OneByOneOptionsUi = oneByOne
+
+    override fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi {
+        oneByOne = oneByOne.copy(includeSorted = enabled)
+        return oneByOne
+    }
+
+    fun close() {
+        runCatching { SiftBridgeClient.close(handle) }
+    }
+}
+
+private fun JSONObject.toPlanSummary(): PlanSummaryUi {
+    val moves = optInt("moves")
+    val groups = optInt("groups")
+    val items = optInt("items")
+    val warnings = buildList {
+        val raw = optJSONArray("warnings")
+        if (raw != null) for (i in 0 until raw.length()) add(raw.getString(i))
+    }
+    return PlanSummaryUi(
+        id = optString("plan_id"),
+        title = "Review plan",
+        subtitle = if (moves == 0) "Nothing to move." else "$moves files will move into $groups folders.",
+        moveCount = moves,
+        inPlaceCount = optInt("in_place"),
+        skippedCount = optInt("skips"),
+        excludedCount = optInt("excluded"),
+        blockedCount = optInt("blocked"),
+        warnings = warnings,
+        stale = optBoolean("stale", false),
+        createdLabel = optString("created_at", "").takeIf { it.isNotEmpty() } ?: "Created just now",
+        libraryName = optString("library_name", "Library"),
+    )
+}
+
+private fun JSONArray.toPlanItems(): List<PlanItemUi> {
+    val out = mutableListOf<PlanItemUi>()
+    for (i in 0 until length()) {
+        val item = getJSONObject(i)
+        val source = item.optString("source")
+        val destination = item.optString("destination")
+        val captureDate = if (item.isNull("capture_date")) "No date found" else item.optString("capture_date")
+        val captureSource = if (item.isNull("capture_source")) "" else item.optString("capture_source")
+        val capture = if (captureSource.isEmpty()) captureDate else "$captureDate · ${captureSource.uppercase()}"
+        out.add(
+            PlanItemUi(
+                id = item.optString("item_id", item.optString("id")),
+                name = source.substringAfterLast('/'),
+                currentFolder = source.substringBeforeLast('/', ""),
+                newFolder = destination.substringBeforeLast('/', ""),
+                capture = capture,
+                action = when (item.optString("action")) {
+                    "skip" -> PlanAction.Skip
+                    "exclude" -> PlanAction.Exclude
+                    "in_place" -> PlanAction.InPlace
+                    "blocked" -> PlanAction.Blocked
+                    else -> PlanAction.Move
+                },
+            ),
+        )
+    }
+    return out
+}
+
+private fun JSONObject.toHistoryOperation(libraryName: String): HistoryOperationUi {
+    val opId = getString("op_id")
+    val kind = optString("kind")
+    val mode = if (isNull("mode")) null else optString("mode")
+    val state = optString("state")
+    val counts = optJSONObject("counts") ?: JSONObject()
+    val moved = counts.optLong("moved", 0)
+    val status = when (state) {
+        "applied" -> OperationStatus.Done
+        "undone" -> OperationStatus.Undone
+        "partially_undone", "partial" -> OperationStatus.PartiallyUndone
+        "stopped" -> OperationStatus.Stopped
+        "applying" -> OperationStatus.Interrupted
+        else -> OperationStatus.Failed
+    }
+    val type = when {
+        kind == "undo" -> "Undo"
+        kind == "clean" -> "Clean duplicates"
+        mode == "date.smart_days" -> "Busy days"
+        else -> "Date sort"
+    }
+    return HistoryOperationUi(
+        id = opId,
+        type = type,
+        countLabel = "$moved files",
+        timeLabel = optString("started").take(16).replace('T', ' '),
+        status = status,
+        libraryName = libraryName,
+        needsAttention = status in setOf(
+            OperationStatus.Stopped,
+            OperationStatus.Interrupted,
+            OperationStatus.Failed,
+            OperationStatus.PartiallyUndone,
+        ),
+    )
+}
+
+private fun PlanEdit.toJson(): JSONObject {
+    return when (this) {
+        is PlanEdit.Exclude -> JSONObject().put("exclude", JSONArray().put(itemId))
+        is PlanEdit.Include -> JSONObject().put("include", JSONArray().put(itemId))
+        is PlanEdit.RenameGroup -> JSONObject().put("rename_groups", JSONArray().put(JSONArray().put(groupId).put(name)))
+        is PlanEdit.SkipGroup -> JSONObject().put("skip_groups", JSONArray().put(groupId))
+        is PlanEdit.MergeGroups -> JSONObject().put("merge_groups", JSONArray())
+        is PlanEdit.SplitGroup -> JSONObject()
+        is PlanEdit.DayName -> JSONObject()
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    val mb = bytes / 1_000_000.0
+    return if (mb >= 1.0) String.format(Locale.US, "%.1f MB", mb) else "$bytes bytes"
+}

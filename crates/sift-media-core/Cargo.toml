@@ -46,5 +46,5 @@ libc.workspace = true
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
 trash = { version = "5.4", default-features = false, features = ["freedesktop"] }

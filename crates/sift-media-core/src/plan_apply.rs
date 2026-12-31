@@ -18,6 +18,7 @@ use crate::plan::{
     PathScope, PlanAction, PlanFile, PlanItem, PlanKind, PlanStatus, load_plan_file,
     load_stored_plan, replace_plan,
 };
+use crate::progress::{Progress, ProgressMode};
 
 #[derive(Debug, Serialize)]
 pub struct ApplyReport {
@@ -367,6 +368,15 @@ fn op_record(
 }
 
 pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
+    let progress = Progress::new("plan.apply", &library.state_dir(), ProgressMode::Never);
+    apply_plan_with_progress(library, target, &progress)
+}
+
+pub fn apply_plan_with_progress(
+    library: &Library,
+    target: &str,
+    progress: &Progress,
+) -> Result<ApplyReport> {
     let plan = resolve_plan(library, target)?;
     plan.validate_shape()?;
     if plan.library_id != library.meta().library_id {
@@ -448,10 +458,16 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
     let mut failed = 0u64;
     let mut errors: Vec<ErrorRecord> = Vec::new();
     let mut stop = false;
+    let mut stopped = false;
+    progress.set_phase("apply", prepared.len() as u64, "files");
 
     for (index, action) in prepared {
         let item = &plan.items[index];
         if stop {
+            break;
+        }
+        if progress.is_cancelled() {
+            stopped = true;
             break;
         }
         match action {
@@ -580,12 +596,15 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
                 }
             }
         }
+        progress.inc(1);
     }
 
     counts.insert("moved".into(), moved);
     counts.insert("skipped".into(), skipped);
     counts.insert("failed".into(), failed);
-    let final_state = if failed > 0 {
+    let final_state = if stopped {
+        "stopped"
+    } else if failed > 0 {
         if moved > 0 { "partial" } else { "failed" }
     } else {
         "applied"
@@ -614,6 +633,7 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
     let plan_status = match final_state {
         "applied" => PlanStatus::Applied,
         "partial" => PlanStatus::Partial,
+        "stopped" => PlanStatus::Stopped,
         _ => PlanStatus::Failed,
     };
     set_plan_status(library, &plan.plan_id, plan_status, Some(&op_id))?;
