@@ -132,6 +132,36 @@
       "items": {
         "$ref": "#/$defs/issue"
       }
+    },
+    "dedup": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/dedupBody"
+        }
+      ]
+    },
+    "clean": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/cleanBody"
+        }
+      ]
+    },
+    "restore": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/restoreBody"
+        }
+      ]
     }
   },
   "$defs": {
@@ -355,6 +385,393 @@
         },
         "message": {
           "type": "string"
+        }
+      }
+    },
+    "dedupFileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size",
+        "mtime_ns",
+        "hash"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mtime_ns": {
+          "type": "integer"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "dedupGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_id",
+        "kind",
+        "hash",
+        "keeper",
+        "copies",
+        "review_only"
+      ],
+      "properties": {
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "exact",
+            "creation",
+            "resized",
+            "similar",
+            "video"
+          ]
+        },
+        "hash": {
+          "type": "string"
+        },
+        "keeper": {
+          "$ref": "#/$defs/dedupFileRef"
+        },
+        "copies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/dedupFileRef"
+          }
+        },
+        "review_only": {
+          "type": "boolean"
+        }
+      }
+    },
+    "dedupThresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resized_max_bits",
+        "resized_max_mad_micros",
+        "aspect_tolerance_micros",
+        "similar_max_bits",
+        "video_max_bits",
+        "video_max_mad_micros",
+        "video_aspect_tolerance_micros",
+        "degenerate_bits"
+      ],
+      "properties": {
+        "resized_max_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resized_max_mad_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "aspect_tolerance_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "similar_max_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "video_max_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "video_max_mad_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "video_aspect_tolerance_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "degenerate_bits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "dedupBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_version",
+        "algorithm_version",
+        "kinds",
+        "scan_roots",
+        "thresholds",
+        "files_in_groups",
+        "copies",
+        "bytes_reclaimable",
+        "groups"
+      ],
+      "properties": {
+        "policy_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "algorithm_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "exact",
+              "creation",
+              "resized",
+              "similar",
+              "video"
+            ]
+          }
+        },
+        "scan_roots": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "thresholds": {
+          "$ref": "#/$defs/dedupThresholds"
+        },
+        "files_in_groups": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_reclaimable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dedupGroup"
+          }
+        }
+      }
+    },
+    "cleanItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "group_id",
+        "group_kind",
+        "source",
+        "content_hash",
+        "size",
+        "mtime_ns",
+        "keeper",
+        "keeper_hash",
+        "keeper_size",
+        "keeper_mtime_ns",
+        "trash_id",
+        "trash_path"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group_kind": {
+          "enum": [
+            "exact",
+            "creation",
+            "resized",
+            "similar",
+            "video"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mtime_ns": {
+          "type": "integer"
+        },
+        "keeper": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "keeper_hash": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "keeper_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "keeper_mtime_ns": {
+          "type": "integer"
+        },
+        "trash_id": {
+          "type": "string",
+          "pattern": "^tr-[A-Za-z0-9_-]+$"
+        },
+        "trash_path": {
+          "$ref": "#/$defs/relativePath"
+        }
+      }
+    },
+    "cleanBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dedup_plan_id",
+        "dedup_plan_digest",
+        "review_digest",
+        "keepers",
+        "items",
+        "count",
+        "bytes"
+      ],
+      "properties": {
+        "dedup_plan_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dedup_plan_digest": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "review_digest": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "keepers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relativePath"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cleanItem"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "restoreItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "trash_id",
+        "original",
+        "trash_path",
+        "content_hash",
+        "size",
+        "mtime_ns",
+        "action",
+        "warnings"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trash_id": {
+          "type": "string",
+          "pattern": "^tr-[A-Za-z0-9_-]+$"
+        },
+        "original": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "trash_path": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mtime_ns": {
+          "type": "integer"
+        },
+        "action": {
+          "enum": [
+            "move",
+            "blocked"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "restoreBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "clean_plan_id",
+        "clean_operation_id"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/restoreItem"
+          }
+        },
+        "clean_plan_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clean_operation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

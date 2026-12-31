@@ -28,10 +28,11 @@ fn choose_operation(library: &Library) -> Result<OperationRecord> {
     latest
         .into_values()
         .filter(|r| {
-            matches!(
-                r.state.as_str(),
-                "applied" | "partial" | "failed" | "stopped" | "partially_undone"
-            )
+            matches!(r.kind.as_str(), "sort" | "clean")
+                && matches!(
+                    r.state.as_str(),
+                    "applied" | "partial" | "failed" | "stopped" | "partially_undone"
+                )
         })
         .max_by_key(|r| started.get(&r.op_id).copied().unwrap_or(r.seq))
         .ok_or_else(|| coded(ErrorCode::NotFound, "no undoable operation found"))
@@ -99,8 +100,33 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
             )
         ));
     }
+    if target.kind == "empty_trash" {
+        bail!(coded(
+            ErrorCode::Conflict,
+            "empty trash is permanent and cannot be undone"
+        ));
+    }
+    if target.kind == "restore" {
+        bail!(coded(
+            ErrorCode::Conflict,
+            "undo of a trash restore is not supported in this slice"
+        ));
+    }
+    if target.kind == "clean" {
+        let plan = crate::trash_flow::prepare_clean_undo(library, &target)?;
+        return Ok((target.op_id, plan));
+    }
     if target.plan_id.is_empty() {
         return prepare_one_by_one_undo(library, &target);
+    }
+    if target.kind != "sort" {
+        bail!(coded(
+            ErrorCode::Conflict,
+            format!(
+                "operation {} of kind {} is not undoable",
+                target.op_id, target.kind
+            )
+        ));
     }
     let original_plan = load_stored_plan(library, &target.plan_id)?;
     let mut completed = BTreeMap::<String, ()>::new();

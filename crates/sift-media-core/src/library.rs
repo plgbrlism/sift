@@ -209,6 +209,9 @@ impl Library {
             "Sift/.sift/revision",
             "Sift/.sift/plans",
             "Sift/.sift/journal",
+            "Sift/.sift/review",
+            "Sift/.sift/trash",
+            "Sift/Trash",
         ] {
             crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
         }
@@ -246,6 +249,27 @@ impl Library {
 
     pub fn journal_dir(&self) -> PathBuf {
         self.state.join("journal")
+    }
+
+    pub fn review_dir(&self) -> PathBuf {
+        self.state.join("review")
+    }
+
+    pub fn trash_sidecar_dir(&self) -> PathBuf {
+        self.state.join("trash")
+    }
+
+    pub fn review_path(&self, dedup_digest: &str) -> Result<PathBuf> {
+        let hex = dedup_digest
+            .strip_prefix("blake3:")
+            .ok_or_else(|| coded(ErrorCode::InvalidInput, "review key is not a blake3 digest"))?;
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "review key has an invalid blake3 digest"
+            ));
+        }
+        Ok(self.review_dir().join(format!("{hex}.json")))
     }
 
     pub fn plan_path(&self, plan_id: &str) -> Result<PathBuf> {
@@ -288,6 +312,7 @@ impl Library {
     }
 
     fn reconcile_interrupted(&self) -> Result<()> {
+        crate::trash_flow::reconcile(self)?;
         crate::plan_apply::reconcile(self)
     }
 }
