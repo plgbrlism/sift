@@ -1,0 +1,8 @@
+
+app.sift.android.SemanticDeviceTest:.
+
+Time: 6.252
+
+OK (1 test)
+
+

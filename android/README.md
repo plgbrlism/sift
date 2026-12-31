@@ -16,7 +16,7 @@ Build the native facade, then the debug APK:
 
 ```text
 ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 ./scripts/build-android-ffi.sh
-# Optional semantic FFI build; needs Rust 1.92+ and produces the 49 MB library:
+# Optional semantic FFI build; needs Rust 1.92+, produces the 49 MB library, and copies NDK libc++_shared.so:
 SIFT_SEMANTIC=1 ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 ./scripts/build-android-ffi.sh
 ./android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest
 ./android/gradlew -p android :app:lintDebug

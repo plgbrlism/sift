@@ -107,3 +107,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Default no-semantic build stays unchanged and returns explicit semantic-gate error from `semantic.*` operations.
 - Build script now supports `SIFT_SEMANTIC=1`.
 - Not yet run on device: model import, semantic indexing, Smart groups.
+
+## Semantic device run (Android 14)
+
+- Installed semantic debug APK with `libc++_shared.so`.
+- Copied local MobileCLIP2-S2 files into app cache (no weights in APK or git).
+- Instrumented SemanticDeviceTest passed: indexed 3/3 fixture images, 0 errors, 1 batch, model revision `5ee5cc157edb6159c20e8d72b14a1a59feea3310`.
+- `semantic.groups` returned one virtual group with all three members.
+- Evidence: `evidence/semantic-device/instrumentation.txt` and `sift-semantic.log`.
