@@ -965,8 +965,10 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         match request.op.as_str() {
                             "one_by_one.finish" => {
                                 if let Some(session) = state.session.as_mut() {
+                                    state.moved_count = session.live_count();
                                     session.done()?;
                                 }
+                                state.session = None;
                                 state.finished = true;
                                 state.message = Some("Finished One by one.".into());
                             }
@@ -1004,7 +1006,7 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         Ok(json!({ "ok": true }))
                     })
                 }
-                "semantic.index" | "semantic.groups" => semantic_op(&info, &op, &request.payload),
+                "semantic.index" | "semantic.groups" | "semantic.materialize" => semantic_op(&info, &op, &request.payload),
                 "busy_days.list" => {
                     Library::open(&info.root).and_then(|library| {
                         let (files, _) = source_scan::media_sources(&library, false)?;

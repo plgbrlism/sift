@@ -123,3 +123,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Added repository `materializeGroup`.
 - Android JVM tests, lint, debug APK build passed. APK SHA-256: `bf4a343c101c0924ee4f2c266dc81a5b0a4b80422759d7edaf616567a720321b`.
 - Materialization UI not yet exercised on device.
+
+## Full Android 14 bridge workflow smoke
+
+- Instrumented `WorkflowDeviceTest` passed on Android 14 with semantic FFI and local S2 model.
+- Verified in one run: library init/scan, date calendar plan/apply/undo, Events plan, exact duplicate scan/groups, clean plan/apply to Trash, Trash restore plan/apply, One by one slot/start/move/finish, local S2 model hash validation, semantic indexing 3/3 images, Smart groups creation, and materialization copy plan/apply (3 copies).
+- Fixed One by one `finish` lock release: session now drops the library write lock so later operations can run.
+- Evidence: `evidence/workflow-device/instrumentation.txt` and `sift-workflow.log`.
+- Not covered: actual UI onboarding clicks, SAF folder picker for model import, and visual screen navigation.
