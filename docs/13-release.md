@@ -83,7 +83,9 @@ publish the GitHub release.
 - The Android job pins Rust 1.89.0, JDK 17, Android SDK platform 37.1,
   build-tools 36.0.0, NDK 28.2.13676358, and cargo-ndk 4.1.2. It builds the
   arm64 FFI library, strips it, builds the release APK, and signs it with
-  `apksigner` using the repository release key.
+  `apksigner` using the repository release key. The Android build must set
+  `ndk.abiFilters` to `arm64-v8a` because `androidx.graphics.path` otherwise
+  packages other ABIs.
 - `scripts/verify-release-artifacts.sh` checks signatures, package ID,
   version code, arm64-only ABIs, absent `INTERNET` permission, absent model
   files, required notices, and archive contents. The release job fails before
