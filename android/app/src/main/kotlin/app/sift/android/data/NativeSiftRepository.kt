@@ -395,7 +395,7 @@ class NativeSiftRepository private constructor(
         }
         return ApplyResult(
             state = result.optString("state"),
-            moved = result.optLong("moved"),
+            moved = result.optLong("moved") + result.optLong("copied") + result.optLong("linked") + result.optLong("removed"),
             skipped = result.optLong("skipped"),
             failed = result.optLong("failed"),
             operationId = result.optString("operation_id").takeIf { it.isNotEmpty() },
@@ -902,11 +902,17 @@ private fun JSONObject.toPlanSummary(): PlanSummaryUi {
         val raw = optJSONArray("warnings")
         if (raw != null) for (i in 0 until raw.length()) add(raw.getString(i))
     }
+    val copies = optInt("copies")
+    val linked = optInt("linked")
+    val materialize = copies + linked > 0
+    val totalWork = moves + copies + linked
     return PlanSummaryUi(
         id = optString("plan_id"),
-        title = "Review plan",
-        subtitle = if (moves == 0) "Nothing to move." else "$moves files will move into $groups folders.",
-        moveCount = moves,
+        title = if (materialize) "Review materialization plan" else "Review plan",
+        subtitle = if (materialize) "$copies copies and $linked links will be created." else if (moves == 0) "Nothing to move." else "$moves files will move into $groups folders.",
+        moveCount = totalWork,
+        itemNoun = if (materialize) "copies" else "files",
+        applyActionLabel = if (materialize) "Apply $totalWork copies" else null,
         inPlaceCount = optInt("in_place"),
         skippedCount = optInt("skips"),
         excludedCount = optInt("excluded"),

@@ -172,8 +172,11 @@ class UiSmokeTest {
             waitText("Index local photos")
             shot("11-smart-groups")
             compose.onAllNodesWithText("Copy into library")[0].performScrollTo().performClick()
-            waitText("Review plan", 20_000)
+            waitText("Review materialization plan", 20_000)
             shot("12-materialization-plan")
+            compose.onAllNodesWithText("Apply", substring = true)[0].performClick()
+            waitText("Done", 30_000)
+            shot("13-materialization-result")
         }
     }
 }

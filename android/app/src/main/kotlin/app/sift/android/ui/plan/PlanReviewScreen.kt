@@ -421,7 +421,10 @@ private fun PlanBottomBar(
                     enabled = summary.moveCount > 0,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (summary.moveCount == 0) "Nothing to move" else "Apply ${summary.moveCount} moves")
+                    Text(
+                        summary.applyActionLabel
+                            ?: if (summary.moveCount == 0) "Nothing to move" else "Apply ${summary.moveCount} moves",
+                    )
                 }
             }
             Row(

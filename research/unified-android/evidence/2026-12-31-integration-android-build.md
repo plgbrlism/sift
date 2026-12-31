@@ -159,3 +159,12 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Repeated 4-image S2 semantic indexing and Smart groups calls with cache reset each iteration.
 - Final report: `evidence/semantic-soak/soak-report.json`; logs: `sift-soak.log`, `instrumentation.txt`.
 - Zero failures across all iterations; peak memory recorded in report.
+
+## Materialization UI apply
+
+- Fixed materialization plan summary to count copies/links as work and enable Apply.
+- Plan review now shows copy count and Apply button for materialization plans.
+- Apply result includes copied/linked/removed counts.
+- UiSmokeTest settingsAndMaterializationSmoke passed on Android 14, clicked Apply, and captured result screen.
+- Screenshot: `evidence/ui-smoke/13-materialization-result.png`.
+- Remaining UI gap: SAF folder picker paths for onboarding and model import are still not automated.
