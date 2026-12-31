@@ -48,6 +48,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.sift.android.data.ActiveSift
+import app.sift.android.model.ModelConsentStore
+import app.sift.android.model.ModelImporter
+import app.sift.android.model.MobileClip2Model
+import app.sift.android.ui.about.AboutScreen
+import app.sift.android.ui.model.ModelSetupScreen
 import app.sift.android.data.ApplyUiState
 import app.sift.android.data.NativeSiftRepository
 import app.sift.android.data.SiftJobBus
@@ -115,6 +120,8 @@ private sealed interface AppScreen {
     data object OneByOne : AppScreen
     data object OneByOneViewer : AppScreen
     data class CleanResult(val result: CleanResultUi) : AppScreen
+    data object ModelSetup : AppScreen
+    data object About : AppScreen
 }
 
 @Composable
@@ -144,6 +151,24 @@ fun SiftRoot() {
     var duplicateFilter by remember { mutableStateOf(DuplicateFilter.NeedsReview) }
     var oneByOneOptions by remember { mutableStateOf<OneByOneOptionsUi?>(null) }
     var oneByOneSession by remember { mutableStateOf<OneByOneSessionUi?>(null) }
+    val modelConsentStore = remember { ModelConsentStore(context) }
+    var modelConsent by remember { mutableStateOf(modelConsentStore.consentFor(MobileClip2Model.S2)) }
+    var modelInstalled by remember { mutableStateOf(ModelImporter.modelDir(context, ModelImporter.S2_ID).isDirectory) }
+    var modelImporting by remember { mutableStateOf(false) }
+    var modelMessage by remember { mutableStateOf<String?>(null) }
+    val modelImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                modelImporting = true
+                val result = withContext(Dispatchers.IO) {
+                    ModelImporter.importFromTree(context, uri, ModelImporter.S2_ID)
+                }
+                modelImporting = false
+                modelInstalled = result.ok
+                modelMessage = result.message
+            }
+        }
+    }
     var cleanFlow by remember { mutableStateOf(false) }
 
     fun openRepository(root: String, onDone: () -> Unit) {
@@ -326,6 +351,34 @@ fun SiftRoot() {
                     },
                     onSkip = { },
                 )
+            }
+            screen == AppScreen.ModelSetup -> {
+                BackHandler { screen = AppScreen.Main(RootTab.Settings) }
+                Column(Modifier.fillMaxSize()) {
+                    ScreenHeader(title = "Smart groups", onBack = { screen = AppScreen.Main(RootTab.Settings) })
+                    ModelSetupScreen(
+                        model = MobileClip2Model.S2,
+                        consent = modelConsent,
+                        modelInstalled = modelInstalled,
+                        importInProgress = modelImporting,
+                        onAcceptLicense = {
+                            modelConsentStore.recordAcceptance(MobileClip2Model.S2)
+                            modelConsent = modelConsentStore.consentFor(MobileClip2Model.S2)
+                        },
+                        onImportModel = { modelImportLauncher.launch(null) },
+                        onEnableSemanticMode = {
+                            modelMessage = "Model imported. Semantic indexing requires the semantic build and is still gated by G-ONNX, G-MEMORY, and G-LICENSE."
+                        },
+                        statusMessage = modelMessage,
+                    )
+                }
+            }
+            screen == AppScreen.About -> {
+                BackHandler { screen = AppScreen.Main(RootTab.Settings) }
+                Column(Modifier.fillMaxSize()) {
+                    ScreenHeader(title = "About", onBack = { screen = AppScreen.Main(RootTab.Settings) })
+                    AboutScreen()
+                }
             }
             screen == AppScreen.MoreWays -> {
                 BackHandler { screen = AppScreen.Main(RootTab.Library) }
@@ -689,6 +742,8 @@ fun SiftRoot() {
                     onTrash = { screen = AppScreen.Trash },
                     onMoreWays = { screen = AppScreen.MoreWays },
                     onDuplicates = { screen = AppScreen.Duplicates },
+                    onModelSetup = { screen = AppScreen.ModelSetup },
+                    onAbout = { screen = AppScreen.About },
                     historyFilter = historyFilter,
                     onHistoryFilter = { historyFilter = it },
                     onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
@@ -732,6 +787,8 @@ private fun MainScaffold(
     onTrash: () -> Unit,
     onMoreWays: () -> Unit,
     onDuplicates: () -> Unit,
+    onModelSetup: () -> Unit,
+    onAbout: () -> Unit,
     historyFilter: HistoryFilter,
     onHistoryFilter: (HistoryFilter) -> Unit,
     onHistoryDetail: (String) -> Unit,
@@ -818,6 +875,8 @@ private fun MainScaffold(
                     library = lib.name,
                     path = lib.path,
                     onTrash = onTrash,
+                    onModelSetup = onModelSetup,
+                    onAbout = onAbout,
                 )
             }
         }

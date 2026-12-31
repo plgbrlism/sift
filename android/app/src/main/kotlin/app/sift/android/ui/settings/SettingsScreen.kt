@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import app.sift.android.ui.components.ScreenHeader
 
 @Composable
-fun SettingsScreen(library: String, path: String, onTrash: () -> Unit) {
+fun SettingsScreen(library: String, path: String, onTrash: () -> Unit, onModelSetup: () -> Unit = {}, onAbout: () -> Unit = {}) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Settings", subtitle = "sift 1.0.0")
         Column(
@@ -28,8 +28,20 @@ fun SettingsScreen(library: String, path: String, onTrash: () -> Unit) {
             Info("Folder", path)
             Info("Storage", "Primary shared storage")
             Info("Network", "No INTERNET permission. Sorting works offline.")
-            Info("Visual model", "MobileCLIP2-S2 default. No model installed. Import local files only.")
+            Info("Visual model", "MobileCLIP2-S2 default. Import local files only.")
             Info("License notice", "Apple Machine Learning Research Model License. Research purposes only.")
+            Surface(onClick = onModelSetup, color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Smart groups", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Model license, local import, and consent", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Surface(onClick = onAbout, color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Model notices and licenses", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             Surface(
                 onClick = onTrash,
                 color = MaterialTheme.colorScheme.surfaceVariant,

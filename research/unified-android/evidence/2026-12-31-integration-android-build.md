@@ -82,3 +82,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Added hash/inode verification, journal entries, revision updates, and crash reconcile rules.
 - Updated plan schema and worklog.
 - Verified: `cargo test --workspace`, `cargo test -p sift-media-core --features semantic --test materialize_plan` (4 passed), Android JVM tests, lint, debug APK build.
+
+## Android model license and local import UI
+
+- Ported MobileCLIP2 license metadata, consent store, license document dialog, Model Setup screen, About screen, and local folder importer.
+- Added Kotlin SHA-256 and byte-size validation for local S2/S0 model folders; no network or model weights bundled.
+- Wired Settings -> Smart groups and Settings -> About.
+- Android tests, lint, debug APK build passed. APK SHA-256: `7c2ad345b6b7271cbcb85d092973df2ba7abdce64a623e21473f42f0922589ce`.
+- Android 14 launch smoke passed; no fatal exception.
