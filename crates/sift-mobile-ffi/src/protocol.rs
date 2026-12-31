@@ -308,6 +308,10 @@ struct EditPayload {
     rename_groups: Vec<(String, String)>,
     #[serde(default)]
     merge_groups: Vec<(Vec<String>, String)>,
+    #[serde(default)]
+    split_groups: Vec<String>,
+    #[serde(default)]
+    day_names: Vec<(String, Option<String>)>,
 }
 
 impl From<EditPayload> for EditRequest {
@@ -319,6 +323,8 @@ impl From<EditPayload> for EditRequest {
             unskip_groups: value.unskip_groups,
             rename_groups: value.rename_groups,
             merge_groups: value.merge_groups,
+            split_groups: value.split_groups,
+            day_names: value.day_names,
         }
     }
 }
@@ -720,6 +726,7 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
                 .get("mode")
                 .and_then(Value::as_str)
                 .unwrap_or("date");
+            let mode_label = mode_str.to_string();
             let (mode, _) = match parse_mode(mode_str) {
                 Ok(v) => v,
                 Err(err) => {
@@ -768,6 +775,10 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
                             create_smart_days_plan(&library, layout, day_names.clone())?
                         }
                     }
+                    _ => bail!(coded(
+                        ErrorCode::InvalidInput,
+                        format!("plan mode {mode_label} is not supported by this bridge slice")
+                    )),
                 };
                 if job.cancel.is_cancelled() {
                     bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
