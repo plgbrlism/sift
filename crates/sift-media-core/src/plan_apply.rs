@@ -227,9 +227,12 @@ impl Prepared {
                 ErrorCode::Conflict,
                 "plan contains a blocked item; refresh or edit the plan before apply"
             )),
-            PlanAction::Copy => bail!(coded(
+            PlanAction::Copy
+            | PlanAction::Link
+            | PlanAction::RemoveCopy
+            | PlanAction::RemoveLink => bail!(coded(
                 ErrorCode::InvalidInput,
-                "copy action is not supported by this engine slice"
+                "action is not supported by this engine slice"
             )),
         }
     }

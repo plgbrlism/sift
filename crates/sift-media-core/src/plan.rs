@@ -21,6 +21,7 @@ pub enum PlanKind {
     Sort,
     Dedup,
     Clean,
+    Materialize,
     Undo,
 }
 
@@ -30,6 +31,7 @@ impl PlanKind {
             Self::Sort => "sort",
             Self::Dedup => "dedup",
             Self::Clean => "clean",
+            Self::Materialize => "materialize",
             Self::Undo => "undo",
         }
     }
@@ -55,6 +57,10 @@ pub enum PlanMode {
     AnyFilesDateCalendar,
     #[serde(rename = "any_files.date_smart_days")]
     AnyFilesDateSmartDays,
+    #[serde(rename = "materialize.tags")]
+    MaterializeTags,
+    #[serde(rename = "materialize.groups")]
+    MaterializeGroups,
 }
 
 impl PlanMode {
@@ -69,6 +75,8 @@ impl PlanMode {
             Self::Extension => "extension",
             Self::AnyFilesDateCalendar => "any_files.date_calendar",
             Self::AnyFilesDateSmartDays => "any_files.date_smart_days",
+            Self::MaterializeTags => "materialize.tags",
+            Self::MaterializeGroups => "materialize.groups",
         }
     }
 
@@ -83,6 +91,8 @@ impl PlanMode {
             Self::Extension => "Sift/Extensions/",
             Self::AnyFilesDateCalendar => "Sift/AnyFiles/",
             Self::AnyFilesDateSmartDays => "Sift/AnyFiles/SmartDays/",
+            Self::MaterializeTags => "Sift/Tags/",
+            Self::MaterializeGroups => "Sift/Groups/",
         }
     }
 
@@ -198,6 +208,9 @@ pub struct PlanGroup {
 pub enum PlanAction {
     Move,
     Copy,
+    Link,
+    RemoveCopy,
+    RemoveLink,
     Skip,
     Exclude,
     InPlace,
@@ -394,6 +407,17 @@ pub struct RestorePlanBody {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MaterializeMeta {
+    pub model_id: String,
+    pub model_revision: String,
+    pub recipe_id: String,
+    pub taxonomy_hash: Option<String>,
+    pub view_id: String,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanFile {
     pub schema: String,
     pub schema_version: u32,
@@ -407,6 +431,8 @@ pub struct PlanFile {
     pub undo_of: Option<String>,
     pub mode: Option<PlanMode>,
     pub options: Option<PlanOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub materialize: Option<MaterializeMeta>,
     pub groups: Vec<PlanGroup>,
     pub items: Vec<PlanItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -434,6 +460,8 @@ struct SignedPlan<'a> {
     undo_of: Option<&'a str>,
     mode: Option<PlanMode>,
     options: Option<&'a PlanOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    materialize: Option<&'a MaterializeMeta>,
     groups: &'a [PlanGroup],
     items: &'a [PlanItem],
     #[serde(skip_serializing_if = "slice_is_empty")]
@@ -464,6 +492,7 @@ impl PlanFile {
                 undo_of: self.undo_of.as_deref(),
                 mode: self.mode,
                 options: self.options.as_ref(),
+                materialize: self.materialize.as_ref(),
                 groups: &self.groups,
                 items: &self.items,
                 issues: &self.issues,
@@ -501,6 +530,7 @@ impl PlanFile {
             undo_of: None,
             mode: Some(mode),
             options: Some(options),
+            materialize: None,
             groups,
             items,
             issues: Vec::new(),
@@ -535,6 +565,7 @@ impl PlanFile {
             undo_of: None,
             mode: None,
             options: None,
+            materialize: None,
             groups: Vec::new(),
             items: Vec::new(),
             issues: Vec::new(),
@@ -569,6 +600,7 @@ impl PlanFile {
             undo_of: None,
             mode: None,
             options: None,
+            materialize: None,
             groups: Vec::new(),
             items: Vec::new(),
             issues: Vec::new(),
@@ -604,12 +636,51 @@ impl PlanFile {
             undo_of,
             mode: None,
             options: None,
+            materialize: None,
             groups: Vec::new(),
             items: Vec::new(),
             issues: Vec::new(),
             dedup: None,
             clean: None,
             restore: Some(body),
+            warnings,
+            status: PlanStatus::Sealed,
+            operation_id: None,
+            digest: String::new(),
+        };
+        plan.seal()?;
+        plan.validate_shape()?;
+        Ok(plan)
+    }
+
+    pub fn new_materialize(
+        library_id: &str,
+        base_revision: u64,
+        mode: PlanMode,
+        meta: MaterializeMeta,
+        groups: Vec<PlanGroup>,
+        items: Vec<PlanItem>,
+        warnings: Vec<String>,
+    ) -> Result<Self> {
+        let mut plan = Self {
+            schema: PLAN_SCHEMA.to_string(),
+            schema_version: PLAN_SCHEMA_VERSION,
+            plan_id: format!("p-{}", Uuid::new_v4().simple()),
+            kind: PlanKind::Materialize,
+            created_at: crate::library::now_rfc3339()?,
+            core_version: env!("CARGO_PKG_VERSION").to_string(),
+            library_id: library_id.to_string(),
+            base_revision,
+            undo_of: None,
+            mode: Some(mode),
+            options: None,
+            materialize: Some(meta),
+            groups,
+            items,
+            issues: Vec::new(),
+            dedup: None,
+            clean: None,
+            restore: None,
             warnings,
             status: PlanStatus::Sealed,
             operation_id: None,
@@ -664,6 +735,7 @@ impl PlanFile {
             undo_of: Some(undo_of.to_string()),
             mode: None,
             options: None,
+            materialize: None,
             groups: Vec::new(),
             items,
             issues: Vec::new(),
@@ -808,6 +880,12 @@ impl PlanFile {
                             ));
                         }
                     }
+                    PlanMode::MaterializeTags | PlanMode::MaterializeGroups => {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "sort plans cannot use materialization mode"
+                        ));
+                    }
                     PlanMode::Location
                     | PlanMode::Camera
                     | PlanMode::Type
@@ -862,9 +940,69 @@ impl PlanFile {
                 };
                 validate_clean_body(body)?;
             }
+            PlanKind::Materialize => {
+                let (Some(mode), Some(meta)) = (self.mode, self.materialize.as_ref()) else {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "materialization plans need mode and metadata"
+                    ));
+                };
+                if self.options.is_some()
+                    || self.dedup.is_some()
+                    || self.clean.is_some()
+                    || self.restore.is_some()
+                    || self.undo_of.is_some()
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "materialization plan has unexpected fields"
+                    ));
+                }
+                if meta.model_id.is_empty() || meta.recipe_id.is_empty() || meta.view_id.is_empty()
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "materialization metadata is incomplete"
+                    ));
+                }
+                let prefix = match mode {
+                    PlanMode::MaterializeTags => {
+                        if meta.taxonomy_hash.as_deref().unwrap_or("").is_empty() {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "tag materialization needs taxonomy hash"
+                            ));
+                        }
+                        "Sift/Tags/"
+                    }
+                    PlanMode::MaterializeGroups => "Sift/Groups/",
+                    _ => bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "materialization plan has date mode"
+                    )),
+                };
+                for item in &self.items {
+                    if !matches!(
+                        item.action,
+                        PlanAction::Copy | PlanAction::Link | PlanAction::Blocked
+                    ) {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "materialization items must copy, link, or block"
+                        ));
+                    }
+                    if !item.destination.as_str().starts_with(prefix) {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "materialization destination outside prefix"
+                        ));
+                    }
+                }
+            }
             PlanKind::Undo => {
                 if self.mode.is_some()
                     || self.options.is_some()
+                    || self.materialize.is_some()
                     || self.dedup.is_some()
                     || self.clean.is_some()
                 {
