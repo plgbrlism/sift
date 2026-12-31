@@ -106,6 +106,10 @@ has_android=0
 if [[ -f android/app/build.gradle.kts ]]; then
   has_android=1
 fi
+has_ffi=0
+if [[ -f crates/sift-mobile-ffi/Cargo.toml ]]; then
+  has_ffi=1
+fi
 
 bump_files() {
   if [[ $next != "$current" ]]; then
@@ -117,6 +121,9 @@ bump_files() {
     if [[ $has_android -eq 1 ]]; then
       perl -pi -e "s/^(\s*versionName = \")[^\"]*(\")/\${1}$next\${2}/" android/app/build.gradle.kts
     fi
+    if [[ $has_ffi -eq 1 ]]; then
+      perl -pi -e "s/(sift-media-core = \\{ path = \"\.\.\\/sift-media-core\", version = \")[^\"]*(\")/\${1}$next\${2}/" crates/sift-mobile-ffi/Cargo.toml
+    fi
   fi
   perl -pi -e "s/\"cli_version\": \"[^\"]+\"/\"cli_version\": \"$next\"/" docs/07-cli-and-config.md
   cargo update -w --quiet
@@ -127,6 +134,9 @@ rollback_worktree() {
   local files=(Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated)
   if [[ $has_android -eq 1 ]]; then
     files+=(android/app/build.gradle.kts)
+  fi
+  if [[ $has_ffi -eq 1 ]]; then
+    files+=(crates/sift-mobile-ffi/Cargo.toml)
   fi
   git checkout -- "${files[@]}"
 }
@@ -148,6 +158,9 @@ if [[ -n $(git status --porcelain) ]]; then
   files=(Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated)
   if [[ $has_android -eq 1 ]]; then
     files+=(android/app/build.gradle.kts)
+  fi
+  if [[ $has_ffi -eq 1 ]]; then
+    files+=(crates/sift-mobile-ffi/Cargo.toml)
   fi
   git add "${files[@]}"
   git commit -m "release: v$next"
