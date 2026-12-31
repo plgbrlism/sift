@@ -21,6 +21,7 @@ fun SmartGroupsScreen(
     message: String?,
     busy: Boolean,
     onIndex: () -> Unit,
+    onMaterialize: (SmartGroupUi, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -42,6 +43,17 @@ fun SmartGroupsScreen(
                         Text(group.label, style = MaterialTheme.typography.titleMedium)
                         Text("${group.paths.size} photos", style = MaterialTheme.typography.bodySmall)
                         group.paths.take(4).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        androidx.compose.foundation.layout.Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(onClick = { onMaterialize(group, true) }, modifier = Modifier.weight(1f)) {
+                                Text("Copy into library")
+                            }
+                            Button(onClick = { onMaterialize(group, false) }, modifier = Modifier.weight(1f)) {
+                                Text("Link into library")
+                            }
+                        }
                     }
                 }
             }

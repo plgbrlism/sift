@@ -115,3 +115,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Instrumented SemanticDeviceTest passed: indexed 3/3 fixture images, 0 errors, 1 batch, model revision `5ee5cc157edb6159c20e8d72b14a1a59feea3310`.
 - `semantic.groups` returned one virtual group with all three members.
 - Evidence: `evidence/semantic-device/instrumentation.txt` and `sift-semantic.log`.
+
+## Materialization UI
+
+- Added `semantic.materialize` JNI operation behind semantic feature.
+- Added Smart groups Copy/Link into library actions that create real materialization plans and open Plan review.
+- Added repository `materializeGroup`.
+- Android JVM tests, lint, debug APK build passed. APK SHA-256: `bf4a343c101c0924ee4f2c266dc81a5b0a4b80422759d7edaf616567a720321b`.
+- Materialization UI not yet exercised on device.

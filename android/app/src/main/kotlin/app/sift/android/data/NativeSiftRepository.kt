@@ -786,6 +786,19 @@ class NativeSiftRepository private constructor(
         }
     }
 
+    override fun materializeGroup(group: SmartGroupUi, copy: Boolean): PlanSummaryUi {
+        val payload = JSONObject()
+            .put("kind", "groups")
+            .put("view_id", group.id)
+            .put("label", group.label)
+            .put("sources", JSONArray(group.paths))
+            .put("copy", copy)
+        val result = SiftBridgeClient.call(handle, "semantic.materialize", payload).getJSONObject("result")
+        currentPlanJson = result
+        refreshGroups(result.optString("plan_id"))
+        return result.toPlanSummary()
+    }
+
     override fun applyCleanPlan(): CleanResultUi {
         val planId = currentPlanJson?.optString("plan_id").orEmpty()
         val jobId = SiftBridgeClient.startJob(handle, "plan.apply", JSONObject().put("plan_id", planId))

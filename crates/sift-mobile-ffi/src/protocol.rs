@@ -191,21 +191,73 @@ fn semantic_op(info: &SessionInfo, op: &str, payload: &Value) -> Result<Value> {
         )?;
         return serde_json::to_value(report).map_err(Into::into);
     }
-    let groups = semantic::list_groups(
-        &library,
-        &info.cache_dir,
-        model_id,
-        payload
+    if op == "semantic.groups" {
+        let groups = semantic::list_groups(
+            &library,
+            &info.cache_dir,
+            model_id,
+            payload
+                .get("recipe_id")
+                .and_then(Value::as_str)
+                .unwrap_or("rust-image-v1"),
+            payload.get("k").and_then(Value::as_u64).unwrap_or(10) as usize,
+            payload
+                .get("threshold")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.80) as f32,
+        )?;
+        return Ok(json!({ "groups": groups }));
+    }
+    let resolved = sift_media_core::model_manifest::resolve_model_id(model_id)?;
+    let manifest = sift_media_core::model_manifest::manifest_for(resolved)?;
+    let kind = match payload
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("groups")
+    {
+        "tags" => sift_media_core::materialize::ViewKind::Tags,
+        _ => sift_media_core::materialize::ViewKind::Groups,
+    };
+    let raw_sources: Vec<String> = payload
+        .get("sources")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    let mut sources = Vec::with_capacity(raw_sources.len());
+    for source in raw_sources {
+        sources.push(sift_media_core::paths::RelPath::parse(&source)?);
+    }
+    let request = sift_media_core::materialize::MaterializeRequest {
+        kind,
+        view_id: payload
+            .get("view_id")
+            .and_then(Value::as_str)
+            .unwrap_or("group")
+            .to_string(),
+        label: payload
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("Group")
+            .to_string(),
+        model_id: resolved.to_string(),
+        model_revision: manifest.revision.to_string(),
+        recipe_id: payload
             .get("recipe_id")
             .and_then(Value::as_str)
-            .unwrap_or("rust-image-v1"),
-        payload.get("k").and_then(Value::as_u64).unwrap_or(10) as usize,
-        payload
-            .get("threshold")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.80) as f32,
-    )?;
-    Ok(json!({ "groups": groups }))
+            .unwrap_or("rust-image-v1")
+            .to_string(),
+        taxonomy_hash: payload
+            .get("taxonomy_hash")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        sources,
+        copy: payload.get("copy").and_then(Value::as_bool).unwrap_or(true),
+    };
+    let write_library = Library::open_for_write(&info.root)?;
+    let plan = sift_media_core::materialize::create_materialization_plan(&write_library, &request)?;
+    store_new_plan(&write_library, &plan)?;
+    plan_summary(&write_library, &plan)
 }
 
 #[cfg(not(feature = "semantic"))]
@@ -232,7 +284,7 @@ pub fn hello() -> String {
                 "history.list", "history.detail", "undo.prepare", "undo.apply",
                 "duplicate.plan", "duplicate.groups", "duplicate.decide",
                 "duplicate.clean.create", "trash.list", "trash.preview",
-                "trash.empty", "trash.restore.plan", "job.status", "job.cancel"
+                "trash.empty", "trash.restore.plan", "busy_days.list", "semantic.index", "semantic.groups", "semantic.materialize", "job.status", "job.cancel"
             ],
         }),
     )

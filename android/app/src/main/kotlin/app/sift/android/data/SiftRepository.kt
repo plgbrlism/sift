@@ -79,4 +79,5 @@ interface SiftRepository {
     fun applyCleanPlan(): CleanResultUi
     fun semanticIndex(): String
     fun semanticGroups(): List<SmartGroupUi>
+    fun materializeGroup(group: SmartGroupUi, copy: Boolean): PlanSummaryUi
 }

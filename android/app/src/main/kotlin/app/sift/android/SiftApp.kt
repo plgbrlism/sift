@@ -380,25 +380,39 @@ fun SiftRoot() {
             screen == AppScreen.SmartGroups -> {
                 val repo = repository
                 BackHandler { screen = AppScreen.ModelSetup }
-                var groups by remember { mutableStateOf<List<SmartGroupUi>>(emptyList()) }
+                var smartGroups by remember { mutableStateOf<List<SmartGroupUi>>(emptyList()) }
                 var busy by remember { mutableStateOf(false) }
                 LaunchedEffect(refreshTick) {
                     if (repo != null) {
                         runCatching { withContext(Dispatchers.IO) { repo.semanticGroups() } }
-                            .onSuccess { groups = it }
+                            .onSuccess { smartGroups = it }
                     }
                 }
                 SmartGroupsScreen(
-                    groups = groups,
+                    groups = smartGroups,
                     message = modelMessage,
                     busy = busy,
                     onBack = { screen = AppScreen.ModelSetup },
+                    onMaterialize = { group, copy ->
+                        if (repo != null) scope.launch {
+                            try {
+                                val summary = withContext(Dispatchers.IO) { repo.materializeGroup(group, copy) }
+                                planSummary = summary
+                                groups = repo.planGroups()
+                                editMessage = null
+                                editError = null
+                                screen = AppScreen.Plan
+                            } catch (error: Throwable) {
+                                modelMessage = error.message ?: "Could not build materialization plan"
+                            }
+                        }
+                    },
                     onIndex = {
                         if (repo != null) scope.launch {
                             busy = true
                             try {
                                 modelMessage = withContext(Dispatchers.IO) { repo.semanticIndex() }
-                                groups = withContext(Dispatchers.IO) { repo.semanticGroups() }
+                                smartGroups = withContext(Dispatchers.IO) { repo.semanticGroups() }
                             } catch (error: Throwable) {
                                 modelMessage = error.message ?: "Semantic indexing is unavailable"
                             } finally {
