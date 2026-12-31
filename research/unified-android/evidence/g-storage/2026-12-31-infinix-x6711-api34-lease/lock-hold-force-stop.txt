@@ -1,0 +1,8 @@
+during hold:
+{
+  "acquired": false
+}
+after force-stop + lease:
+{
+  "acquired": true
+}

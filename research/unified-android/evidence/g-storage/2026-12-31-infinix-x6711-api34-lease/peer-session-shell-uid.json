@@ -1,0 +1,20 @@
+{
+  "finished_unix_ms": 1798707405999,
+  "local_cache": "/data/local/tmp/sift-storage-proof-cache-alt",
+  "metadata": {
+    "android_api": "34",
+    "android_release": "14",
+    "executable": "/data/local/tmp/sift-storage-probe-alt",
+    "fingerprint": "Infinix/X6711-GL/Infinix-X6711:14/UP1A.231005.007/250418V840:user/release-keys",
+    "mediaprovider_version": "2025-04-05",
+    "model": "Infinix X6711",
+    "uid": 2000,
+    "uname": "Linux localhost 5.10.209-android12-9-00016-g7c6bbcca33e1-ab12029497 #1 SMP PREEMPT Fri Jun 28 13:58:53 UTC 2024 aarch64 Toybox"
+  },
+  "requests_failed": 0,
+  "requests_handled": 23,
+  "root": "/sdcard/Documents/sift-storage-proof-20261231-1658",
+  "schema_version": 1,
+  "started_unix_ms": 1798707389321,
+  "surface": "termux"
+}

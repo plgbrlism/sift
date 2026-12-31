@@ -1,8 +1,8 @@
 # G-STORAGE Report
 
-Status: **Unpassed** (2026-12-31). Host proof passed. First Android device run failed the shared-storage lock check.
+Status: **Unpassed** (2026-12-31). Host proof passed. Android 14 passed with the new lease-lock primitive. Android 11 and real Termux peer evidence are still missing.
 
-This report records the storage proof harness, host evidence, the cache placement decision, the Android 14 device failure, and the missing device evidence. It does not close G-STORAGE.
+This report records the storage proof harness, host evidence, the cache placement decision, both Android 14 device runs, and the missing device evidence. It does not close G-STORAGE.
 
 ## Decision
 
@@ -116,6 +116,24 @@ Raw artifacts: `evidence/g-storage/2026-12-31-infinix-x6711-api34/`.
 - Extra app crash mode: `sqlitecrash` then `sqlitecheck` returned `integrity=ok`, `journal_mode=delete`, no WAL, 1000 rows. `journalfail after_mutation_before_result` reconciled as `ok_recovered`. Atomic failpoint `tmp_synced` left generation 0 complete.
 
 Consequence: design a lock primitive that works across Android shared-storage FUSE views, or reconsider lock placement, before G-STORAGE can pass. Keep portable JSON/JSONL authority unchanged. The full gate still needs physical Android 11 and Termux evidence.
+
+## Android 14 lease-lock rerun (2026-12-31)
+
+The harness now replaces POSIX `flock` with an exclusive directory claim at `Sift/.sift/lock`:
+
+- `mkdir` is the atomic claim. The holder writes `owner.json` with a unique token, pid, uid, created time, and heartbeat time.
+- Heartbeat updates every 250 ms. The lease is 1.5 s. A live holder is never stolen.
+- A stale claim is renamed aside, removed, and the exclusive `mkdir` picks one winner. Release removes the claim only when the owner token matches.
+- This works without POSIX advisory locks on Android shared-storage FUSE.
+
+Raw artifacts: `evidence/g-storage/2026-12-31-infinix-x6711-api34-lease/`.
+
+- App session on the same Android 14 / API 34 device: 18 checks, **17 pass, 0 fail, 1 pending** (`sqlite_app_local_crash_host_mode`).
+- Lock checks passed: app-held lock blocks peer; peer-held lock blocks app; holder death recovers after the lease; app reacquires after release.
+- `portable_journal_move_and_handoff` passed with 202 contiguous records.
+- App crash modes passed: local SQLite crash check returned `integrity=ok`, `journal_mode=delete`, no WAL, 1000 rows; lock hold then `force-stop` returned `acquired=false` during hold and `acquired=true` after the 2 s lease wait.
+- Peer was the probe binary over `adb shell` (UID 2000), not Termux. Termux `RUN_COMMAND` permission was not available to `adb`. The app side and peer side both passed the lock checks.
+- Still missing: physical Android 11 device run and real Termux peer run. G-STORAGE remains unpassed.
 
 ## Missing evidence
 

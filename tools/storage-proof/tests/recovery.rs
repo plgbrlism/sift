@@ -60,8 +60,19 @@ fn lock_excludes_another_process_and_releases_on_crash() {
     );
     let status = child.wait().unwrap();
     assert!(status.success());
-    let acquired = FileLock::try_acquire(&lock).unwrap();
-    assert!(acquired.is_some(), "lock was not released after holder died");
+    let start = std::time::Instant::now();
+    let mut acquired = None;
+    while start.elapsed() < Duration::from_secs(5) {
+        acquired = FileLock::try_acquire(&lock).unwrap();
+        if acquired.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        acquired.is_some(),
+        "stale lock was not recovered after holder died"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

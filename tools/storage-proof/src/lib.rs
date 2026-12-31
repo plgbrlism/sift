@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub type PResult<T> = Result<T, String>;
@@ -163,9 +165,109 @@ pub fn read_envelope(path: &Path) -> PResult<Envelope> {
     Ok(env)
 }
 
-#[derive(Debug)]
+/// Lease and heartbeat for the shared-storage lock.
+/// Android shared-storage FUSE returns ENOSYS for POSIX flock, so the lock is
+/// an exclusive directory claim with an owner record and lease-based recovery.
+pub const LOCK_LEASE_MS: u64 = 1500;
+pub const LOCK_HEARTBEAT_MS: u64 = 250;
+
 pub struct FileLock {
-    _file: File,
+    path: PathBuf,
+    token: String,
+    stop: Arc<AtomicBool>,
+    heartbeat: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for FileLock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileLock")
+            .field("path", &self.path)
+            .field("token", &self.token)
+            .finish()
+    }
+}
+
+fn lock_owner_json(token: &str, created_ms: u64, updated_ms: u64) -> String {
+    let uid = unsafe { libc::getuid() };
+    json!({
+        "version": 1,
+        "token": token,
+        "pid": std::process::id(),
+        "uid": uid,
+        "created_ms": created_ms,
+        "updated_ms": updated_ms,
+    })
+    .to_string()
+}
+
+fn write_lock_owner(lock_dir: &Path, body: &str) -> PResult<()> {
+    let tmp = tmp_path(&lock_dir.join("owner.json"));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| ctx(&format!("create lock owner tmp {}", tmp.display()), e))?;
+    let res = (|| -> PResult<()> {
+        f.write_all(body.as_bytes())
+            .map_err(|e| ctx(&format!("write lock owner {}", tmp.display()), e))?;
+        f.sync_all()
+            .map_err(|e| ctx(&format!("sync lock owner {}", tmp.display()), e))?;
+        drop(f);
+        fs::rename(&tmp, lock_dir.join("owner.json"))
+            .map_err(|e| ctx(&format!("rename lock owner {}", tmp.display()), e))?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+fn lock_owner_token(lock_dir: &Path) -> Option<String> {
+    let bytes = fs::read(lock_dir.join("owner.json")).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    value["token"].as_str().map(str::to_string)
+}
+
+fn lock_updated_ms(lock_dir: &Path) -> u64 {
+    if let Ok(bytes) = fs::read(lock_dir.join("owner.json"))
+        && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(ms) = value["updated_ms"].as_u64()
+    {
+        return ms;
+    }
+    let Ok(meta) = fs::metadata(lock_dir) else {
+        return 0;
+    };
+    let Ok(modified) = meta.modified() else {
+        return 0;
+    };
+    modified
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn lock_is_stale(lock_dir: &Path) -> bool {
+    let Ok(meta) = fs::metadata(lock_dir) else {
+        return true;
+    };
+    if !meta.is_dir() {
+        return true;
+    }
+    let updated = lock_updated_ms(lock_dir);
+    unix_ms().saturating_sub(updated) > LOCK_LEASE_MS
+}
+
+fn remove_lock_path(path: &Path) -> PResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            fs::remove_dir_all(path).map_err(|e| ctx(&format!("remove lock dir {}", path.display()), e))
+        }
+        Ok(_) => fs::remove_file(path).map_err(|e| ctx(&format!("remove lock file {}", path.display()), e)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ctx(&format!("stat lock {}", path.display()), e)),
+    }
 }
 
 impl FileLock {
@@ -174,22 +276,73 @@ impl FileLock {
             fs::create_dir_all(parent)
                 .map_err(|e| ctx(&format!("create lock dir {}", parent.display()), e))?;
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(|e| ctx(&format!("open lock {}", path.display()), e))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Self { _file: file })),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(ctx(&format!("lock {}", path.display()), e)),
+        for _ in 0..16 {
+            match fs::create_dir(path) {
+                Ok(()) => {
+                    let token = unique_id("lock");
+                    let created = unix_ms();
+                    let body = lock_owner_json(&token, created, created);
+                    if let Err(e) = write_lock_owner(path, &body) {
+                        let _ = remove_lock_path(path);
+                        return Err(e);
+                    }
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let stop_thread = Arc::clone(&stop);
+                    let heartbeat_path = path.to_path_buf();
+                    let heartbeat_token = token.clone();
+                    let heartbeat = thread::spawn(move || {
+                        while !stop_thread.load(Ordering::Relaxed) {
+                            sleep_ms(LOCK_HEARTBEAT_MS);
+                            if stop_thread.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let body = lock_owner_json(&heartbeat_token, created, unix_ms());
+                            if write_lock_owner(&heartbeat_path, &body).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    return Ok(Some(Self {
+                        path: path.to_path_buf(),
+                        token,
+                        stop,
+                        heartbeat: Some(heartbeat),
+                    }));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if !lock_is_stale(path) {
+                        return Ok(None);
+                    }
+                    // Move the stale claim aside first. Only one contender can
+                    // rename it; the exclusive mkdir above picks the winner.
+                    let stale = tmp_path(path);
+                    match fs::rename(path, &stale) {
+                        Ok(()) => {
+                            let _ = remove_lock_path(&stale);
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                Err(e) => return Err(ctx(&format!("create lock dir {}", path.display()), e)),
+            }
         }
+        Ok(None)
     }
 
     pub fn acquire(path: &Path) -> PResult<Self> {
         Self::try_acquire(path)?.ok_or_else(|| "catalog_busy".to_string())
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.heartbeat.take() {
+            let _ = handle.join();
+        }
+        if lock_owner_token(&self.path).as_deref() == Some(self.token.as_str()) {
+            let _ = remove_lock_path(&self.path);
+        }
     }
 }
 

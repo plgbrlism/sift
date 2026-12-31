@@ -160,7 +160,7 @@ Expect `acquired=false`. Then from the host:
 adb shell am force-stop app.sift.storageprobe
 ```
 
-Run the Termux `lock-try` again. Expect `acquired=true`.
+Wait for the lock lease to expire (2 seconds is safe). Run the Termux `lock-try` again. Expect `acquired=true` via stale-lock recovery. The shared-storage lock is an exclusive directory claim with a 1.5 s heartbeat lease because Android FUSE returns `ENOSYS` for `flock`.
 
 ## Limits
 

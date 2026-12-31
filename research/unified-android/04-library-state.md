@@ -183,7 +183,7 @@ Cache placement decision (Accepted 2026-12-31):
 - Do not move authoritative records into app-private storage. That would break the accepted shared-state decision.
 - Do not change the authority rules because a cache test passes or fails.
 
-G-STORAGE still needs device evidence. Host tests do not close it. First Android 14 device run on 2026-12-31 failed the shared-storage `flock` check with `ENOSYS`; replace the lock primitive before implementation. See `16-g-storage-report.md`.
+G-STORAGE still needs device evidence. Host tests do not close it. Android 14 passed with the exclusive-directory lease lock on 2026-12-31; Android 11 and real Termux peer evidence remain missing. See `16-g-storage-report.md`.
 
 **Do not start state-dependent implementation until G-STORAGE has a recorded result.**
 
@@ -251,12 +251,14 @@ These rules extend the current sift reconcile behavior. The current code is in `
 
 ## Locking
 
-- Use one lock file at `Sift/.sift/lock`.
-- Acquire an exclusive lock for any mutation, catalog update, or plan seal that advances a plan id.
+- Use one lock directory at `Sift/.sift/lock`. Android shared-storage FUSE returns `ENOSYS` for POSIX `flock`, so do not use advisory file locks.
+- Acquire an exclusive claim with `mkdir`. The holder writes `owner.json` with a unique token, pid, uid, created time, and heartbeat time.
+- Acquire an exclusive claim for any mutation, catalog update, or plan seal that advances a plan id.
 - A second writer returns `catalog_busy`.
-- The Android app shows a clear busy state if the CLI holds the lock. The CLI shows the holder hint. Never steal a lock.
-- Locks are advisory. A crash releases the OS lock. Do not use a stale PID file as proof of ownership.
-- Verify lock behavior across app and Termux as part of G-STORAGE. If POSIX advisory locks do not work across storage views, do not share a mutable library between the two processes at the same time. Add a strict session protocol and record the limit.
+- The Android app shows a clear busy state if the CLI holds the lock. The CLI shows the holder hint. Never steal a live claim.
+- Heartbeat every 250 ms with a 1.5 s lease. A live holder is never stolen. A stale claim can be renamed aside, removed, and reclaimed after lease expiry. A crash leaves a claim until the lease expires.
+- Release removes the claim only when its owner token matches. Do not use a stale PID file as proof of ownership.
+- Verified on Android 14 shared storage in `16-g-storage-report.md`. Still verify on Android 11 and Termux as part of G-STORAGE.
 
 ## Revision model
 
