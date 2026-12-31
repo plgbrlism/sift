@@ -11,6 +11,10 @@ license = "Apache-2.0"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+semantic = ["sift-media-core/semantic"]
+
 [dependencies]
 anyhow.workspace = true
 jni = "0.22.5"

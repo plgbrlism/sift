@@ -11,6 +11,7 @@ import app.sift.android.ui.model.DuplicateFilter
 import app.sift.android.ui.model.DuplicateGroupUi
 import app.sift.android.ui.model.DuplicatePlanUi
 import app.sift.android.ui.model.ReviewState
+import app.sift.android.ui.model.SmartGroupUi
 import app.sift.android.ui.model.TrashEmptyPreviewUi
 import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ModeRequest
@@ -76,4 +77,6 @@ interface SiftRepository {
     fun removeAllExactDuplicates(groupId: String)
     fun createCleanPlan(): PlanSummaryUi
     fun applyCleanPlan(): CleanResultUi
+    fun semanticIndex(): String
+    fun semanticGroups(): List<SmartGroupUi>
 }

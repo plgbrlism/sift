@@ -14,6 +14,7 @@ import app.sift.android.ui.model.DuplicateGroupUi
 import app.sift.android.ui.model.DuplicateKind
 import app.sift.android.ui.model.DuplicatePlanUi
 import app.sift.android.ui.model.ReviewState
+import app.sift.android.ui.model.SmartGroupUi
 import app.sift.android.ui.model.TrashEmptyPreviewUi
 import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ModeOptions
@@ -758,6 +759,31 @@ class NativeSiftRepository private constructor(
         currentPlanJson = result
         refreshGroups(result.optString("plan_id"))
         return result.toPlanSummary()
+    }
+
+    override fun semanticIndex(): String {
+        val result = SiftBridgeClient.call(handle, "semantic.index", JSONObject()).getJSONObject("result")
+        val indexed = result.optInt("indexed")
+        val total = result.optInt("total_images")
+        val failed = result.optInt("failed")
+        return "Indexed $indexed of $total images${if (failed > 0) " · $failed failed" else ""}."
+    }
+
+    override fun semanticGroups(): List<SmartGroupUi> {
+        val result = SiftBridgeClient.call(handle, "semantic.groups", JSONObject()).getJSONObject("result")
+        val raw = result.optJSONArray("groups") ?: JSONArray()
+        return buildList {
+            for (i in 0 until raw.length()) {
+                val group = raw.getJSONObject(i)
+                val members = group.optJSONArray("members") ?: JSONArray()
+                val paths = buildList {
+                    for (j in 0 until members.length()) {
+                        add(members.getJSONObject(j).optString("path"))
+                    }
+                }
+                add(SmartGroupUi(group.optString("id"), group.optString("label"), paths))
+            }
+        }
     }
 
     override fun applyCleanPlan(): CleanResultUi {

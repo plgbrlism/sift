@@ -311,3 +311,9 @@ data class CleanResultUi(
     val copiesMoved: Int,
     val trashCount: Int,
 )
+
+data class SmartGroupUi(
+    val id: String,
+    val label: String,
+    val paths: List<String>,
+)

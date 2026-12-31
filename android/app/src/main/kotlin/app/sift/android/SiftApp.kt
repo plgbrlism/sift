@@ -80,6 +80,8 @@ import app.sift.android.ui.model.DuplicateGroupUi
 import app.sift.android.ui.model.DuplicatePlanUi
 import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.PlanSummaryUi
+import app.sift.android.ui.model.SmartGroupUi
+import app.sift.android.ui.model.SmartGroupsScreen
 import app.sift.android.ui.model.ReviewState
 import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.TrashPageUi
@@ -121,6 +123,7 @@ private sealed interface AppScreen {
     data object OneByOneViewer : AppScreen
     data class CleanResult(val result: CleanResultUi) : AppScreen
     data object ModelSetup : AppScreen
+    data object SmartGroups : AppScreen
     data object About : AppScreen
 }
 
@@ -367,11 +370,43 @@ fun SiftRoot() {
                         },
                         onImportModel = { modelImportLauncher.launch(null) },
                         onEnableSemanticMode = {
-                            modelMessage = "Model imported. Semantic indexing requires the semantic build and is still gated by G-ONNX, G-MEMORY, and G-LICENSE."
+                            modelMessage = null
+                            screen = AppScreen.SmartGroups
                         },
                         statusMessage = modelMessage,
                     )
                 }
+            }
+            screen == AppScreen.SmartGroups -> {
+                val repo = repository
+                BackHandler { screen = AppScreen.ModelSetup }
+                var groups by remember { mutableStateOf<List<SmartGroupUi>>(emptyList()) }
+                var busy by remember { mutableStateOf(false) }
+                LaunchedEffect(refreshTick) {
+                    if (repo != null) {
+                        runCatching { withContext(Dispatchers.IO) { repo.semanticGroups() } }
+                            .onSuccess { groups = it }
+                    }
+                }
+                SmartGroupsScreen(
+                    groups = groups,
+                    message = modelMessage,
+                    busy = busy,
+                    onBack = { screen = AppScreen.ModelSetup },
+                    onIndex = {
+                        if (repo != null) scope.launch {
+                            busy = true
+                            try {
+                                modelMessage = withContext(Dispatchers.IO) { repo.semanticIndex() }
+                                groups = withContext(Dispatchers.IO) { repo.semanticGroups() }
+                            } catch (error: Throwable) {
+                                modelMessage = error.message ?: "Semantic indexing is unavailable"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                )
             }
             screen == AppScreen.About -> {
                 BackHandler { screen = AppScreen.Main(RootTab.Settings) }

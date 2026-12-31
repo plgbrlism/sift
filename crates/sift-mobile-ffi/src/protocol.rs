@@ -155,6 +155,69 @@ fn one_by_one_session_json(state: &OneByOneState) -> Value {
     })
 }
 
+#[cfg(feature = "semantic")]
+fn semantic_op(info: &SessionInfo, op: &str, payload: &Value) -> Result<Value> {
+    use sift_media_core::progress::CancelToken;
+    use sift_media_core::semantic;
+    let library = Library::open(&info.root)?;
+    let model_id = payload.get("model_id").and_then(Value::as_str);
+    if op == "semantic.index" {
+        let resolved = sift_media_core::model_manifest::resolve_model_id(model_id)?;
+        let dir_name = resolved.replace('/', "__");
+        let model_dir = payload
+            .get("model_dir")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| info.cache_dir.join("models").join(&dir_name));
+        let recipe = payload
+            .get("recipe_id")
+            .and_then(Value::as_str)
+            .unwrap_or("rust-image-v1");
+        let batch = payload
+            .get("batch_size")
+            .and_then(Value::as_u64)
+            .unwrap_or(4) as usize;
+        let cancel = CancelToken::new();
+        let report = semantic::index_images(
+            &library,
+            &semantic::IndexOptions {
+                model_id,
+                model_dir: &model_dir,
+                cache_dir: &info.cache_dir,
+                recipe_id: recipe,
+                batch_size: batch,
+                cancel: &cancel,
+            },
+        )?;
+        return serde_json::to_value(report).map_err(Into::into);
+    }
+    let groups = semantic::list_groups(
+        &library,
+        &info.cache_dir,
+        model_id,
+        payload
+            .get("recipe_id")
+            .and_then(Value::as_str)
+            .unwrap_or("rust-image-v1"),
+        payload.get("k").and_then(Value::as_u64).unwrap_or(10) as usize,
+        payload
+            .get("threshold")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.80) as f32,
+    )?;
+    Ok(json!({ "groups": groups }))
+}
+
+#[cfg(not(feature = "semantic"))]
+fn semantic_op(_info: &SessionInfo, op: &str, _payload: &Value) -> Result<Value> {
+    bail!(coded(
+        ErrorCode::InvalidInput,
+        format!(
+            "{op} requires the semantic build of sift-mobile-ffi; G-ONNX, G-MEMORY, and G-LICENSE remain open"
+        )
+    ))
+}
+
 pub fn hello() -> String {
     Response::ok(
         None,
@@ -889,6 +952,7 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         Ok(json!({ "ok": true }))
                     })
                 }
+                "semantic.index" | "semantic.groups" => semantic_op(&info, &op, &request.payload),
                 "busy_days.list" => {
                     Library::open(&info.root).and_then(|library| {
                         let (files, _) = source_scan::media_sources(&library, false)?;

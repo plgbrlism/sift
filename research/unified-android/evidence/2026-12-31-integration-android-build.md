@@ -90,3 +90,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Wired Settings -> Smart groups and Settings -> About.
 - Android tests, lint, debug APK build passed. APK SHA-256: `7c2ad345b6b7271cbcb85d092973df2ba7abdce64a623e21473f42f0922589ce`.
 - Android 14 launch smoke passed; no fatal exception.
+
+## Semantic JNI and Smart groups UI
+
+- Added feature-gated `semantic.index` and `semantic.groups` FFI operations; default build returns explicit semantic-gate error.
+- Added Smart groups screen with explicit Index local photos action and virtual group list.
+- Wired Model ready -> Smart groups navigation.
+- Verified default and `--features semantic` FFI checks; workspace tests pass; Android tests, lint, APK build pass. APK SHA-256: `44b0a7891b96917994d87c828393223bbe6f0dcde3fa73cb33b16da4b8f02a12`.
+- Android 14 launch smoke passed; no fatal exception.
