@@ -176,7 +176,8 @@ Review result: no clipped Apply label at 200 percent, no overlapping text, no co
 
 ## Not passed
 
-- `G-FFI`, `G-STORAGE`, `G-DEVICE`, and all other gates in `15-open-questions.md` remain unpassed.
+- `G-FFI` passed on Android 14 arm64 on 2026-12-31. `G-STORAGE`, `G-DEVICE`, and remaining gates in `15-open-questions.md` remain unpassed.
+- `G-STORAGE` Android 14 run failed shared-storage `flock` with `ENOSYS`; a replacement lock design is required.
 - The shell does not prove real file safety. Rust core apply, undo, trash, scanning, and paging must replace fixtures.
 - TalkBack device testing and the `UX-15` usability study remain open.
 - Dynamic color behavior on a real Android 12+ device remains open.
