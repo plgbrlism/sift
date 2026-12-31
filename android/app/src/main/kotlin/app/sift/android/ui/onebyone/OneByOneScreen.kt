@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.onebyone
 
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +61,7 @@ fun OneByOneScreen(
         bottomBar = {
             StickyActionBar {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = onStart,
                     enabled = options.queueCount > 0,
                     modifier = Modifier.fillMaxWidth(),
@@ -117,7 +122,7 @@ fun OneByOneScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
-                TextButton(onClick = { showAddDialog = true }) { Text("Add target") }
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { showAddDialog = true }) { Text("Add target") }
             }
             options.slots.forEach { slot ->
                 Surface(
@@ -138,6 +143,7 @@ fun OneByOneScreen(
                             )
                         }
                         TextButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = { onRemoveSlot(slot.name) },
                             modifier = Modifier.semantics {
                                 contentDescription = "Remove target ${slot.name}"
@@ -215,6 +221,7 @@ private fun AddTargetPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         val result = onAdd(name, path)
                         error = result.error
@@ -223,6 +230,7 @@ private fun AddTargetPanel(
                     modifier = Modifier.weight(1f).testTag("add-target-confirm"),
                 ) { Text("Add target") }
                 OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = onCancel,
                     modifier = Modifier.weight(1f),
                 ) { Text("Cancel") }

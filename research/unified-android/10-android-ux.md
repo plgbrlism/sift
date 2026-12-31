@@ -490,7 +490,7 @@ Use the Material 3 Expressive support in the Compose Material 3 version chosen f
 
 ### Colour
 
-- **UX-06:** Use dynamic colour on Android 12 and later when the user keeps the system theme. Use a sift fallback palette that matches the existing cyan identity without the fixed GitHub-dark page colour.
+- **UX-06:** Use dynamic colour on Android 12 and later in System, Light, and Dark modes. Offer the seven Material Kolor palette styles. Use a sift cyan seed on Android 11 without the fixed GitHub-dark page colour.
 - **UX-07:** Support light, dark, and system modes.
 - **UX-08:** Use semantic colour roles: primary for main action, error for blocking failure and destructive actions, tertiary for informative highlights. Do not use error red for normal Undo.
 - **UX-09:** Contrast must pass WCAG AA in both themes. Do not use colour alone to mark errors or selected items.
@@ -507,6 +507,7 @@ Use the Material 3 Expressive support in the Compose Material 3 version chosen f
 
 - Use one large library surface and a small number of tonal surfaces. Avoid many thin bordered cards.
 - Use shape to separate levels: large rounded library hero, medium preset cards, small chips and input fields.
+- Use expressive shape morphing on icon buttons, filled and outlined buttons, text buttons, filter chips, and grouped menus. Keep list rows static.
 - Use the real thumbnails and folder previews for visual interest. Do not spend screen space on decorative blobs.
 - The apply and undo state can use a meaningful shape change. Do not animate every list row.
 

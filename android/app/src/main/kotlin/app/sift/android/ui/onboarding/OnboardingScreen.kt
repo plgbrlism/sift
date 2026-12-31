@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.onboarding
 
 import android.os.Environment
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -92,29 +96,29 @@ fun OnboardingScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (step == 2 && !hasFileAccess) {
-                        OutlinedButton(onClick = onRetryAccess, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onRetryAccess, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (step > 0) {
-                            OutlinedButton(onClick = { step-- }, modifier = Modifier.weight(1f)) { Text("Back") }
+                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { step-- }, modifier = Modifier.weight(1f)) { Text("Back") }
                         }
                         when (step) {
                             0 -> {
-                                TextButton(onClick = { onSkip(); step = 2 }, modifier = Modifier.weight(1f)) { Text("Skip") }
-                                Button(onClick = { step = 1 }, modifier = Modifier.weight(1f)) { Text("Get started") }
+                                TextButton(shapes = ButtonDefaults.shapes(), onClick = { onSkip(); step = 2 }, modifier = Modifier.weight(1f)) { Text("Skip") }
+                                Button(shapes = ButtonDefaults.shapes(), onClick = { step = 1 }, modifier = Modifier.weight(1f)) { Text("Get started") }
                             }
-                            1 -> Button(onClick = { step = 2 }, modifier = Modifier.weight(1f)) { Text("Next") }
+                            1 -> Button(shapes = ButtonDefaults.shapes(), onClick = { step = 2 }, modifier = Modifier.weight(1f)) { Text("Next") }
                             2 -> {
                                 if (hasFileAccess) {
-                                    Button(onClick = { step = 3 }, modifier = Modifier.weight(1f)) { Text("Continue") }
+                                    Button(shapes = ButtonDefaults.shapes(), onClick = { step = 3 }, modifier = Modifier.weight(1f)) { Text("Continue") }
                                 } else {
-                                    Button(onClick = onOpenSettings, modifier = Modifier.weight(1f)) { Text("Open settings") }
+                                    Button(shapes = ButtonDefaults.shapes(), onClick = onOpenSettings, modifier = Modifier.weight(1f)) { Text("Open settings") }
                                 }
                             }
-                            else -> Button(
+                            else -> Button(shapes = ButtonDefaults.shapes(),
                                 onClick = { selectedPath?.let(onComplete) },
                                 enabled = selectedPath != null,
                                 modifier = Modifier.weight(2f),

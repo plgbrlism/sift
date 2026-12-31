@@ -12,6 +12,7 @@ The reference Compose BOM `2026.02.01` pins Material 3 `1.4.0`. Material 3 `1.4.
 | Android Gradle Plugin | `9.5.1` | Meets `minAndroidGradlePluginVersion=9.1.0` |
 | Kotlin | `2.4.21` | Uses AGP 9 built-in Kotlin; do not apply `org.jetbrains.kotlin.android` |
 | Gradle wrapper | `9.9.0` | Reference version |
+| Material Kolor | `5.0.1` | Generates Material Expressive schemes with selectable palette styles |
 | compileSdk | `37` with `compileSdkMinor = 1` | Compose `1.13.1` AAR metadata requires 37.1 or later |
 | targetSdk | `36` | Current accepted target candidate |
 | minSdk | `30` | Android 11 floor |
@@ -20,18 +21,24 @@ The reference Compose BOM `2026.02.01` pins Material 3 `1.4.0`. Material 3 `1.4.
 API verification on 2026-12-31:
 
 - `MaterialExpressiveTheme` is stable in Material 3 `1.5.0`. Its default is light only.
-- `MotionScheme.expressive()`, `expressiveLightColorScheme()`, `dynamicLightColorScheme()`, and `dynamicDarkColorScheme()` exist. Pass dynamic colors into `MaterialExpressiveTheme`; there is no dynamic Expressive scheme.
+- Material Kolor `5.0.1` provides `DynamicMaterialExpressiveTheme` and `rememberDynamicMaterialThemeState` with `ColorSpec.SpecVersion.SPEC_2025` and Material palette styles.
+- `MotionScheme.expressive()`, `expressiveLightColorScheme()`, `dynamicLightColorScheme()`, and `dynamicDarkColorScheme()` exist.
 - Stable components used: `LargeFlexibleTopAppBar`, `MediumFlexibleTopAppBar`, `NavigationSuiteScaffold`, `NavigationSuiteItem`.
 - `ModalBottomSheet` still requires `@ExperimentalMaterial3Api`. The opt-in stays inside the plan sheet.
-- `LoadingIndicator` and `MaterialShapes` remain experimental and are not used.
+- Expressive shape APIs used with per-file opt-in: `IconButtonDefaults.shapes()`, `ButtonDefaults.shapes()`, `FilterChipDefaults.shapes()`, `MenuDefaults.groupShapes()`, `MenuDefaults.leadingItemShape`.
+- `LoadingIndicator` and `MaterialShapes` are not used.
 - Material 3 `1.5.0` AAR metadata requires compileSdk 37 and AGP 9.1.0. Compose `1.13.1` AAR metadata requires compileSdk 37.1.
 
 ### Theme rules
 
-- Use `MaterialExpressiveTheme` with `MotionScheme.expressive()`.
-- Use dynamic color on Android 12 and later when the theme mode follows the system.
-- Use the sift cyan fallback palette for explicit light or dark mode and for older Android versions.
-- Test fallback contrast for all main role pairs. The test passes WCAG AA at 4.5:1 or better.
+- Use `DynamicMaterialExpressiveTheme` with `MotionScheme.expressive()`, `SPEC_2025`, and a palette style.
+- Use the system wallpaper primary as the seed on Android 12 and later in System, Light, and Dark modes. Use the sift cyan seed on Android 11.
+- Offer System, Light, and Dark theme modes plus the seven Material Kolor palette styles. Store both in the existing `sift` SharedPreferences: `theme_mode` and `palette_style`.
+- Default to System and Fidelity. Reject unknown stored values and fall back to the defaults.
+- Keep the sift cyan schemas as the Android 11 seed source.
+- Wrap app content in a `Surface` with the theme background so dark mode covers full-screen flows.
+- Update system bar icon appearance when the resolved theme changes.
+- Test generated schemes for all palette styles across primary, surface, and secondary-container role pairs. Tests pass WCAG AA at 4.5:1 or better.
 - Keep light and dark modes. Do not use error red for normal undo.
 
 ## Screen specs
@@ -49,7 +56,7 @@ API verification on 2026-12-31:
 
 ### Library home
 
-- Use a large flexible top app bar with library name, short path, file count, and scan state.
+- Use a large flexible top app bar with library name, short path, file count, and scan state. Keep the library name on one line with ellipsis and allow up to three metadata lines.
 - Show a status card for missing root, revoked access, busy lock, or newer state. A busy lock says `sift CLI is using this library. Wait for it to finish.`
 - The primary card is `Sort by date`. Presets are large single-choice rows: Week of month, Month, and Busy days. Each row shows its meaning. The selected preset shows its destination example.
 - Primary action is `Review plan`. A secondary link opens plan settings.
@@ -157,7 +164,7 @@ Results:
 - APK permission dump has the five approved permissions and no `INTERNET` permission.
 - JVM Compose and unit tests: 41 tests, 0 failures, 0 errors, 0 skipped.
 - Lint: 0 errors, 11 warnings. Expected warnings: `MANAGE_EXTERNAL_STORAGE` policy, target 36, newer dependency versions, `allowBackup` deprecation, missing app icon, KTX suggestions. None block this shell.
-- Test classes cover onboarding, Library home, plan review and edit, History, undo conflicts and blockers, Trash confirmation, One by one opt-in, adaptive navigation, accessibility, manifest policy, and fallback theme contrast.
+- Test classes cover onboarding, Library home, plan review and edit, History, undo conflicts and blockers, Trash confirmation, One by one opt-in, adaptive navigation, accessibility, manifest policy, and generated theme contrast and preferences.
 - Robolectric tests run on API 35. Real-device tests remain part of `G-DEVICE`.
 
 Screen review screenshots rendered from Robolectric native graphics on 2026-12-31 into `android/app/build/screen-review/`:

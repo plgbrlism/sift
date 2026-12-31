@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.about
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,7 +66,7 @@ fun AboutScreen(
         )
         Text(APPLE_MODEL_RESEARCH_PURPOSES_NOTICE)
         Text(APPLE_MODEL_MODIFICATION_NOTICE)
-        TextButton(onClick = { document = LicenseDocument.APPLE_MODEL }) {
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = { document = LicenseDocument.APPLE_MODEL }) {
             Text("View full Apple license")
         }
 
@@ -71,10 +75,10 @@ fun AboutScreen(
             "sift uses ONNX Runtime 1.31.0 to run imported ONNX models on this device. " +
                 "Copyright (c) Microsoft Corporation. ONNX Runtime is licensed under the MIT License.",
         )
-        TextButton(onClick = { document = LicenseDocument.ONNX_RUNTIME_MIT }) {
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = { document = LicenseDocument.ONNX_RUNTIME_MIT }) {
             Text("View MIT license")
         }
-        TextButton(onClick = { document = LicenseDocument.ONNX_RUNTIME_THIRD_PARTY }) {
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = { document = LicenseDocument.ONNX_RUNTIME_THIRD_PARTY }) {
             Text("View third-party notices")
         }
     }
@@ -98,7 +102,7 @@ private fun ModelNoticeCard(
             Text("Source: ${model.sourceName}")
             Text("ONNX Model Derivative of ${model.originalName}")
             Text(APPLE_MODEL_ATTRIBUTION)
-            TextButton(onClick = onOpenSource) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = onOpenSource) {
                 Text("Open model source")
             }
         }

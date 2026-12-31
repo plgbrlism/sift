@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.trash
 
 import androidx.compose.foundation.clickable
@@ -16,13 +18,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -68,19 +74,22 @@ fun TrashScreen(
                 subtitle = "$totalCount ${if (totalCount == 1) "item" else "items"} · ${formatBytes(totalBytes)}",
                 onBack = onBack,
                 actions = {
-                    IconButton(onClick = { menu = true }, enabled = totalCount > 0) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }, enabled = totalCount > 0) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Trash actions")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Empty all") },
-                            enabled = totalCount > 0,
-                            onClick = {
-                                menu = false
-                                confirmIds = null
-                                confirmAll = true
-                            },
-                        )
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
+                            DropdownMenuItem(
+                                text = { Text("Empty all") },
+                                shape = MenuDefaults.leadingItemShape,
+                                enabled = totalCount > 0,
+                                onClick = {
+                                    menu = false
+                                    confirmIds = null
+                                    confirmAll = true
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -93,12 +102,14 @@ fun TrashScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = { onRestore(selected) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Restore ${selected.size} ${if (selected.size == 1) "item" else "items"}")
                         }
                         Button(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = {
                                 confirmAll = false
                                 confirmIds = selected
@@ -140,6 +151,7 @@ fun TrashScreen(
                 if (onLoadMore != null && items.size < totalCount) {
                     item {
                         TextButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = onLoadMore,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Load more items") }
@@ -254,6 +266,7 @@ private fun EmptyConfirmDialog(
         },
         confirmButton = {
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = onConfirm,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
@@ -261,6 +274,6 @@ private fun EmptyConfirmDialog(
                 ),
             ) { Text("Empty trash") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
 }

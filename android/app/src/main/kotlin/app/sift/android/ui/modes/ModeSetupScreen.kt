@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.modes
 
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -76,6 +80,7 @@ private fun EventsSetup(
         bottomBar = {
             StickyActionBar {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         if (gap != null && minFiles != null) {
                             onCreatePlan(ModeRequest(SortMode.Events, ModeOptions.Events(gap, minFiles)))
@@ -156,6 +161,7 @@ private fun DateAllFilesSetup(
         bottomBar = {
             StickyActionBar {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         onCreatePlan(
                             ModeRequest(
@@ -259,6 +265,7 @@ private fun SimpleModeSetup(
         bottomBar = {
             StickyActionBar {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = { onCreatePlan(ModeRequest(mode, ModeOptions.None)) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Review plan") }

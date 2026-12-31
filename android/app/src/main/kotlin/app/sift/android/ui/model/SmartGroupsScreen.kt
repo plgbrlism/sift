@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.model
 
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,7 +33,7 @@ fun SmartGroupsScreen(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Groups are virtual. Nothing moves unless you create a materialization plan.", style = MaterialTheme.typography.bodyMedium)
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Button(onClick = onIndex, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Button(shapes = ButtonDefaults.shapes(), onClick = onIndex, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (busy) "Indexing local photos" else "Index local photos")
             }
         }
@@ -47,10 +51,10 @@ fun SmartGroupsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = { onMaterialize(group, true) }, modifier = Modifier.weight(1f)) {
+                            Button(shapes = ButtonDefaults.shapes(), onClick = { onMaterialize(group, true) }, modifier = Modifier.weight(1f)) {
                                 Text("Copy into library")
                             }
-                            Button(onClick = { onMaterialize(group, false) }, modifier = Modifier.weight(1f)) {
+                            Button(shapes = ButtonDefaults.shapes(), onClick = { onMaterialize(group, false) }, modifier = Modifier.weight(1f)) {
                                 Text("Link into library")
                             }
                         }

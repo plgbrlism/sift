@@ -19,7 +19,7 @@ Date: 2026-12-31. Branch: `phase2/integration`.
 - G-LICENSE: Apple `apple-amlr` limits model use to research purposes; owner deferred the determination under D-24. No release gate pass. No weights in APK/git.
 - G-STORAGE: physical Android 11 device evidence missing (D-25); Android 14 and real Termux pass.
 - G-DEVICE: Android 11 tier not tested; Android 14 device workflow passes.
-- G-FDROID: blocked by build environment, ONNX Runtime build-time download, and MSRV/toolchain constraints; GitHub releases first.
+- G-FDROID: blocked by build environment, ONNX Runtime build-time download, and MSRV/toolchain constraints; GitHub releases first. Material Kolor 5.0.1 added for dynamic palettes; verify dependency policy before any F-Droid build.
 - G-FORMAT: AVIF returned unsupported on the Android 14 test device; HEIC passed.
 
 ## Release rule

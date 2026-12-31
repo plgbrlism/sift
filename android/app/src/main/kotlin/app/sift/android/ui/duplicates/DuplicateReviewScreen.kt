@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.duplicates
 
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +13,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -57,7 +62,7 @@ fun DuplicateReviewScreen(
             topBar = { ScreenHeader(title = "Duplicate cleanup", onBack = onBack) },
             bottomBar = {
                 StickyActionBar {
-                    Button(onClick = onPlanDuplicates, modifier = Modifier.fillMaxWidth()) {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onPlanDuplicates, modifier = Modifier.fillMaxWidth()) {
                         Text("Plan duplicates")
                     }
                 }
@@ -104,6 +109,7 @@ fun DuplicateReviewScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = onReviewCleanPlan,
                         enabled = plan.removeCount > 0,
                         modifier = Modifier.fillMaxWidth(),
@@ -121,6 +127,7 @@ fun DuplicateReviewScreen(
             ) {
                 DuplicateFilter.entries.forEach { item ->
                     FilterChip(
+                        shapes = FilterChipDefaults.shapes(),
                         selected = filter == item,
                         onClick = { onFilter(item) },
                         label = { Text(item.label) },
@@ -204,17 +211,19 @@ private fun DuplicateGroupCard(
                 )
             }
             if (group.copyCount > group.loadedCount) {
-                TextButton(onClick = onLoadMore) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onLoadMore) {
                     Text("Show more copies (${group.loadedCount} of ${group.copyCount})")
                 }
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = onKeepAll,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Keep all") }
                 if (group.kind == DuplicateKind.Exact) {
                     OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = onRemoveAllExact,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Remove all exact copies") }
@@ -280,10 +289,12 @@ private fun CopyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = { onDecide(ReviewState.Keep) },
                     modifier = Modifier.weight(1f),
                 ) { Text("Keep copy") }
                 OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = { onDecide(ReviewState.Remove) },
                     modifier = Modifier.weight(1f),
                 ) { Text("Remove copy") }

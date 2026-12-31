@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.onebyone
 
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +15,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -73,6 +77,7 @@ fun OneByOneViewerScreen(
             StickyActionBar {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = { onMoveHere(selectedSlotName) },
                         enabled = selectedSlotName.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
@@ -82,10 +87,12 @@ fun OneByOneViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = onNotNeeded,
                             modifier = Modifier.weight(1f),
                         ) { Text("Not needed") }
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = onSkip,
                             modifier = Modifier.weight(1f),
                         ) { Text("Skip") }
@@ -95,17 +102,20 @@ fun OneByOneViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = onPrevious,
                             enabled = session.position > 1,
                             modifier = Modifier.weight(1f),
                         ) { Text("Previous") }
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = onUndoLast,
                             enabled = session.canUndoLast,
                             modifier = Modifier.weight(1f),
                         ) { Text("Undo last") }
                     }
                     TextButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = onFinish,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Done") }
@@ -233,7 +243,7 @@ private fun OneByOneResult(
         topBar = { ScreenHeader(title = "One by one", onBack = onDone) },
         bottomBar = {
             StickyActionBar {
-                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
             }
         },
     ) { padding ->

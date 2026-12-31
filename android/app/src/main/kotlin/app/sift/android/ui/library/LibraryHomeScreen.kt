@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.library
 
 import androidx.compose.foundation.clickable
@@ -13,6 +15,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.sift.android.ui.model.DatePreset
 import app.sift.android.ui.model.LibraryStatus
@@ -49,8 +54,20 @@ fun LibraryHomeScreen(
 ) {
     Column(Modifier.fillMaxWidth()) {
         LargeFlexibleTopAppBar(
-            title = { Text(library.name) },
-            subtitle = { Text("${library.path} · ${library.fileCountLabel} · ${library.scanState}") },
+            title = {
+                Text(
+                    library.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            subtitle = {
+                Text(
+                    "${library.path} · ${library.fileCountLabel} · ${library.scanState}",
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
         )
         Column(
             modifier = Modifier
@@ -127,7 +144,7 @@ fun LibraryHomeScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
-                    Button(onClick = onReviewPlan, modifier = Modifier.fillMaxWidth()) {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onReviewPlan, modifier = Modifier.fillMaxWidth()) {
                         Text("Review plan")
                     }
                 }

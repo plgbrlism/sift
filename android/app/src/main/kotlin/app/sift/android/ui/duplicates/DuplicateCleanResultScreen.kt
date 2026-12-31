@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.duplicates
 
 import androidx.compose.foundation.layout.Arrangement
@@ -6,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -33,9 +37,9 @@ fun DuplicateCleanResultScreen(
         bottomBar = {
             StickyActionBar {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onUndoClean, modifier = Modifier.fillMaxWidth()) { Text("Undo clean") }
-                    OutlinedButton(onClick = onOpenTrash, modifier = Modifier.fillMaxWidth()) { Text("Open Trash") }
-                    TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onUndoClean, modifier = Modifier.fillMaxWidth()) { Text("Undo clean") }
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onOpenTrash, modifier = Modifier.fillMaxWidth()) { Text("Open Trash") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
                 }
             }
         },

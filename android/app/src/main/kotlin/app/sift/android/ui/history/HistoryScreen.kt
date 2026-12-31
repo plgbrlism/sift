@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.history
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,10 +22,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +71,7 @@ fun HistoryScreen(
         ) {
             HistoryFilter.entries.forEach { item ->
                 FilterChip(
+                    shapes = FilterChipDefaults.shapes(),
                     selected = filter == item,
                     onClick = { onFilter(item) },
                     label = { Text(item.label) },
@@ -139,20 +148,23 @@ private fun HistoryCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (operation.status == OperationStatus.Done || operation.status == OperationStatus.Stopped) {
-                    TextButton(onClick = onUndo) { Text("Undo this...") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onUndo) { Text("Undo this...") }
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { menu = true }) {
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Archive") },
-                        onClick = {
-                            menu = false
-                            onArchive()
-                        },
-                    )
+                    DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
+                        DropdownMenuItem(
+                            text = { Text("Archive") },
+                            shape = MenuDefaults.leadingItemShape,
+                            onClick = {
+                                menu = false
+                                onArchive()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -211,16 +223,16 @@ fun OperationDetailScreen(
                 PlanItemRow(item)
             }
             if (detail.operation.status == OperationStatus.Done || detail.operation.status == OperationStatus.Stopped) {
-                TextButton(onClick = { onUndo(detail.operation.id) }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { onUndo(detail.operation.id) }) {
                     Text("Review undo")
                 }
             }
             if (detail.operation.status == OperationStatus.Undone) {
-                TextButton(onClick = { onUndo(detail.operation.id) }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { onUndo(detail.operation.id) }) {
                     Text("Redo")
                 }
             }
-            TextButton(onClick = { showLog = !showLog }) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { showLog = !showLog }) {
                 Text(if (showLog) "Hide log details" else "Open log details")
             }
             if (showLog) {

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android
 
 import android.Manifest
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -85,7 +89,6 @@ import app.sift.android.ui.model.SmartGroupsScreen
 import app.sift.android.ui.model.ReviewState
 import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.TrashPageUi
-import app.sift.android.ui.model.ThemeMode
 import app.sift.android.ui.model.UndoPlanUi
 import app.sift.android.ui.modes.BusyDaysNamesScreen
 import app.sift.android.ui.modes.ModeSetupScreen
@@ -95,7 +98,11 @@ import app.sift.android.ui.onebyone.OneByOneViewerScreen
 import app.sift.android.ui.plan.ApplyScreen
 import app.sift.android.ui.plan.PlanReviewScreen
 import app.sift.android.ui.settings.SettingsScreen
+import app.sift.android.ui.theme.SiftPalette
 import app.sift.android.ui.theme.SiftTheme
+import app.sift.android.ui.theme.SiftThemePreferences
+import app.sift.android.ui.theme.readThemePreferences
+import app.sift.android.ui.theme.writeThemePreferences
 import app.sift.android.ui.trash.TrashScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -173,6 +180,7 @@ fun SiftRoot() {
         }
     }
     var cleanFlow by remember { mutableStateOf(false) }
+    var themePreferences by remember { mutableStateOf(readThemePreferences(prefs)) }
 
     fun openRepository(root: String, onDone: () -> Unit) {
         scope.launch {
@@ -323,7 +331,7 @@ fun SiftRoot() {
         }
     }
 
-    SiftTheme(themeMode = ThemeMode.System) {
+    SiftTheme(themeMode = themePreferences.mode, palette = themePreferences.palette) {
         when {
             !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -537,7 +545,7 @@ fun SiftRoot() {
                 ) {
                     Text(loadingMessage, style = MaterialTheme.typography.headlineSmall)
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp))
-                    OutlinedButton(onClick = {
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
                         repository?.cancelJob()
                     }) { Text("Stop") }
                 }
@@ -793,6 +801,11 @@ fun SiftRoot() {
                     onDuplicates = { screen = AppScreen.Duplicates },
                     onModelSetup = { screen = AppScreen.ModelSetup },
                     onAbout = { screen = AppScreen.About },
+                    themePreferences = themePreferences,
+                    onThemePreferences = {
+                        themePreferences = it
+                        writeThemePreferences(prefs, it)
+                    },
                     historyFilter = historyFilter,
                     onHistoryFilter = { historyFilter = it },
                     onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
@@ -818,7 +831,7 @@ fun SiftRoot() {
                 onDismissRequest = { onboardingError = null },
                 title = { Text("sift") },
                 text = { Text(message) },
-                confirmButton = { Button(onClick = { onboardingError = null }) { Text("OK") } },
+                confirmButton = { Button(shapes = ButtonDefaults.shapes(), onClick = { onboardingError = null }) { Text("OK") } },
             )
         }
     }
@@ -838,6 +851,8 @@ private fun MainScaffold(
     onDuplicates: () -> Unit,
     onModelSetup: () -> Unit,
     onAbout: () -> Unit,
+    themePreferences: SiftThemePreferences,
+    onThemePreferences: (SiftThemePreferences) -> Unit,
     historyFilter: HistoryFilter,
     onHistoryFilter: (HistoryFilter) -> Unit,
     onHistoryDetail: (String) -> Unit,
@@ -883,7 +898,7 @@ private fun MainScaffold(
                 RootTab.Library -> {
                     Column(Modifier.fillMaxSize()) {
                         if (lib.status == app.sift.android.ui.model.LibraryStatus.Busy) {
-                            OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onScan, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Retry")
                             }
                         }
@@ -926,6 +941,8 @@ private fun MainScaffold(
                     onTrash = onTrash,
                     onModelSetup = onModelSetup,
                     onAbout = onAbout,
+                    themePreferences = themePreferences,
+                    onThemePreferences = onThemePreferences,
                 )
             }
         }

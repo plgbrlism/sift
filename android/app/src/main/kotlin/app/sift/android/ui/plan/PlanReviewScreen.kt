@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.plan
 
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -347,12 +351,12 @@ private fun GroupDetail(
         }
         if (editMode && capabilities.canRenameGroups) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
                     renaming = !renaming
                     name = group.label
                 }) { Text(if (renaming) "Cancel rename" else "Rename group") }
                 if (capabilities.canSkipGroups) {
-                    OutlinedButton(onClick = onSkip) { Text("Skip group") }
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onSkip) { Text("Skip group") }
                 }
             }
         }
@@ -369,6 +373,7 @@ private fun GroupDetail(
                 modifier = Modifier.fillMaxWidth(),
             )
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = {
                     renaming = false
                     onRename(name)
@@ -383,11 +388,11 @@ private fun GroupDetail(
                 trailing = if (editMode && item.action != PlanAction.Blocked && item.action != PlanAction.Skip && item.action != PlanAction.InPlace) {
                     {
                         if (item.action == PlanAction.Exclude) {
-                            TextButton(onClick = {
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                                 onRequestEdit(EditDialog.Include(item, onPreviewEdit(PlanEdit.Include(item.id))))
                             }) { Text("Include") }
                         } else {
-                            TextButton(onClick = {
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                                 onRequestEdit(EditDialog.Exclude(item, onPreviewEdit(PlanEdit.Exclude(item.id))))
                             }) { Text("Exclude") }
                         }
@@ -414,9 +419,10 @@ private fun PlanBottomBar(
     Surface(tonalElevation = 2.dp, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (summary.stale) {
-                Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Refresh plan") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Refresh plan") }
             } else {
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = onApply,
                     enabled = summary.moveCount > 0,
                     modifier = Modifier.fillMaxWidth(),
@@ -432,9 +438,9 @@ private fun PlanBottomBar(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 if (canEdit && !summary.stale) {
-                    TextButton(onClick = onEditMode) { Text(if (editMode) "Done editing" else "Edit plan") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onEditMode) { Text(if (editMode) "Done editing" else "Edit plan") }
                 }
-                TextButton(onClick = onShowAll) { Text("Show all moves") }
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onShowAll) { Text("Show all moves") }
             }
         }
     }
@@ -452,8 +458,8 @@ private fun ConfirmEditDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
-        confirmButton = { Button(onClick = onConfirm) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { Button(shapes = ButtonDefaults.shapes(), onClick = onConfirm) { Text(confirmLabel) } },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

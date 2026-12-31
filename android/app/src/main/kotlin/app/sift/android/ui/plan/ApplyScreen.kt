@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.plan
 
 import androidx.compose.foundation.layout.Arrangement
@@ -6,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +61,7 @@ fun ApplyScreen(
                     }
                     Text("You can leave the app or turn off the screen. The job continues.", style = MaterialTheme.typography.bodyLarge)
                     OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = onStop,
                         enabled = !progress.stopping,
                         modifier = Modifier.fillMaxWidth(),
@@ -73,8 +78,8 @@ fun ApplyScreen(
                     )
                     Text(state.message, style = MaterialTheme.typography.bodyLarge)
                     Text("Files changed since this plan. Refresh the plan.", style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to plan") }
-                    TextButton(onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("View history") }
+                    Button(shapes = ButtonDefaults.shapes(), onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to plan") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("View history") }
                 }
                 ApplyUiState.Idle -> {
                     Text("Preparing apply", style = MaterialTheme.typography.headlineMedium)
@@ -110,15 +115,15 @@ private fun ApplyResultBody(
     }
     val opId = result.operationId
     if (result.moved > 0 && opId != null) {
-        Button(onClick = { onUndo(opId) }, modifier = Modifier.fillMaxWidth()) {
+        Button(shapes = ButtonDefaults.shapes(), onClick = { onUndo(opId) }, modifier = Modifier.fillMaxWidth()) {
             Text("Undo ${result.moved} moves")
         }
     }
     if (failed) {
-        Button(onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("Review errors") }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to plan") }
+        Button(shapes = ButtonDefaults.shapes(), onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("Review errors") }
+        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to plan") }
     } else {
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
-        TextButton(onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("View history") }
+        Button(shapes = ButtonDefaults.shapes(), onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("View history") }
     }
 }

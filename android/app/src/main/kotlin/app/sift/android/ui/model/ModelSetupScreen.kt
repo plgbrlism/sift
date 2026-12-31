@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.sift.android.ui.model
 
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -89,10 +93,10 @@ fun ModelSetupScreen(
                 Text(APPLE_MODEL_RESEARCH_PURPOSES_NOTICE)
                 Text(APPLE_MODEL_MODIFICATION_NOTICE)
 
-                TextButton(onClick = { showLicense = true }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { showLicense = true }) {
                     Text("View full license")
                 }
-                TextButton(onClick = { runCatching { uriHandler.openUri(model.sourceUrl) } }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { runCatching { uriHandler.openUri(model.sourceUrl) } }) {
                     Text("Open source page")
                 }
             }
@@ -115,6 +119,7 @@ fun ModelSetupScreen(
             }
             Text(APPLE_MODEL_CONSENT_WARNING)
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = onAcceptLicense,
                 enabled = checked,
                 modifier = Modifier.fillMaxWidth(),
@@ -127,6 +132,7 @@ fun ModelSetupScreen(
         } else if (!modelInstalled) {
             Text("Model not installed. Import the model folder you saved on this device.")
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = onImportModel,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -135,6 +141,7 @@ fun ModelSetupScreen(
         } else {
             Text("Model ready.")
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = onEnableSemanticMode,
                 modifier = Modifier.fillMaxWidth(),
             ) {
