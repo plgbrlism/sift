@@ -940,6 +940,96 @@ pub fn plan_with_options(
     )
 }
 
+/// Group precomputed library-relative rows with signatures supplied by the caller.
+/// Paths are never resolved against the host filesystem here.
+pub fn plan_from_parts(
+    kinds: &[String],
+    all_rows: Vec<Row>,
+    image_rows: Vec<Row>,
+    video_rows: Vec<Row>,
+    sigs: &HashMap<String, Signature>,
+    video_sigs: &HashMap<String, Vec<VideoFrameSig>>,
+) -> Result<(Vec<String>, Vec<Group>)> {
+    let known = ["exact", "creation", "resized", "similar", "video"];
+    let mut wanted: Vec<String> = Vec::new();
+    for k in kinds {
+        if !known.contains(&k.as_str()) {
+            anyhow::bail!(
+                "unknown dedup kind {k:?}; expected one of {}",
+                known.join(", ")
+            );
+        }
+        if !wanted.contains(k) {
+            wanted.push(k.clone());
+        }
+    }
+    if wanted.is_empty() {
+        wanted = known.iter().map(|s| s.to_string()).collect();
+    }
+    wanted.sort_by_key(|k| match k.as_str() {
+        "exact" => 0,
+        "creation" => 1,
+        "resized" => 2,
+        "similar" => 3,
+        _ => 4,
+    });
+    let exact = if wanted.iter().any(|k| k == "exact") {
+        plan_exact(&all_rows)
+    } else {
+        Vec::new()
+    };
+    let canonical = canonical_map(&image_rows, &exact);
+    let creation = if wanted.iter().any(|k| k == "creation") {
+        creation_groups(&image_rows)
+    } else {
+        Vec::new()
+    };
+    let mut edits = HashSet::new();
+    for (_, edit) in creation_pairs(&image_rows) {
+        edits.insert(edit);
+    }
+    let need_sigs = wanted.iter().any(|k| k == "resized" || k == "similar");
+    let reps = if need_sigs {
+        reps(&image_rows, sigs, &edits, &canonical)
+    } else {
+        Vec::new()
+    };
+    let resized = if wanted.iter().any(|k| k == "resized") {
+        resized_groups(&reps)
+    } else {
+        Vec::new()
+    };
+    let similar = if wanted.iter().any(|k| k == "similar") {
+        similar_groups(&reps)
+    } else {
+        Vec::new()
+    };
+    let video = if wanted.iter().any(|k| k == "video") {
+        video_groups(&video_rows, video_sigs, &exact)
+    } else {
+        Vec::new()
+    };
+    let mut groups = Vec::new();
+    groups.extend(exact);
+    groups.extend(creation);
+    groups.extend(resized);
+    groups.extend(similar);
+    groups.extend(video);
+    groups.sort_by(|a, b| {
+        let rank = |k: &str| match k {
+            "exact" => 0,
+            "creation" => 1,
+            "resized" => 2,
+            "similar" => 3,
+            _ => 4,
+        };
+        rank(&a.kind)
+            .cmp(&rank(&b.kind))
+            .then(a.keeper.path.cmp(&b.keeper.path))
+    });
+    Ok((wanted, groups))
+}
+
 fn plan_inner(
     cat: &mut Catalog,
     kinds: &[String],

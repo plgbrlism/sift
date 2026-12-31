@@ -344,10 +344,16 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
             "plan belongs to a different library"
         ));
     }
-    if !matches!(plan.kind, PlanKind::Sort | PlanKind::Undo) {
+    if plan.kind == PlanKind::Clean {
+        return crate::trash_flow::apply_clean_plan(library, plan);
+    }
+    if plan.kind == PlanKind::Undo && plan.restore.is_some() {
+        return crate::trash_flow::apply_restore_plan(library, plan);
+    }
+    if plan.kind == PlanKind::Dedup {
         bail!(coded(
             ErrorCode::InvalidInput,
-            "this engine slice applies sort and undo plans only"
+            "dedup plans are for review and clean planning; they do not move files"
         ));
     }
     match plan.status {
@@ -591,7 +597,9 @@ pub fn reconcile(library: &Library) -> Result<()> {
     for record in latest.values() {
         max_revision = max_revision.max(record.revision);
     }
-    for record in latest.values().filter(|r| r.state == "applying") {
+    for record in latest.values().filter(|r| {
+        r.state == "applying" && !matches!(r.kind.as_str(), "clean" | "restore" | "empty_trash")
+    }) {
         let entries = read_entries(library)?;
         let mut intents: HashSet<String> = HashSet::new();
         let mut results: HashSet<String> = HashSet::new();

@@ -154,6 +154,123 @@ pub enum PlanStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DedupThresholds {
+    pub resized_max_bits: u32,
+    pub resized_max_mad_micros: u32,
+    pub aspect_tolerance_micros: u32,
+    pub similar_max_bits: u32,
+    pub video_max_bits: u32,
+    pub video_max_mad_micros: u32,
+    pub video_aspect_tolerance_micros: u32,
+    pub degenerate_bits: u32,
+}
+
+impl Default for DedupThresholds {
+    fn default() -> Self {
+        use crate::dedup;
+        Self {
+            resized_max_bits: dedup::resized_max_bits,
+            resized_max_mad_micros: (dedup::resized_max_mad * 1_000_000.0).round() as u32,
+            aspect_tolerance_micros: (dedup::aspect_tolerance * 1_000_000.0).round() as u32,
+            similar_max_bits: dedup::similar_max_bits,
+            video_max_bits: dedup::video_max_bits,
+            video_max_mad_micros: (dedup::video_max_mad * 1_000_000.0).round() as u32,
+            video_aspect_tolerance_micros: (dedup::video_aspect_tolerance * 1_000_000.0).round()
+                as u32,
+            degenerate_bits: 6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DedupFileRef {
+    pub path: RelPath,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DedupGroup {
+    pub group_id: String,
+    pub kind: String,
+    pub hash: String,
+    pub keeper: DedupFileRef,
+    pub copies: Vec<DedupFileRef>,
+    pub review_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DedupPlanBody {
+    pub policy_version: u32,
+    pub algorithm_version: u32,
+    pub kinds: Vec<String>,
+    pub scan_roots: Vec<String>,
+    pub thresholds: DedupThresholds,
+    pub files_in_groups: usize,
+    pub copies: usize,
+    pub bytes_reclaimable: u64,
+    pub groups: Vec<DedupGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanItem {
+    pub item_id: String,
+    pub group_id: String,
+    pub group_kind: String,
+    pub source: RelPath,
+    pub content_hash: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub keeper: RelPath,
+    pub keeper_hash: String,
+    pub keeper_size: u64,
+    pub keeper_mtime_ns: i64,
+    pub trash_id: String,
+    pub trash_path: RelPath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanPlanBody {
+    pub dedup_plan_id: String,
+    pub dedup_plan_digest: String,
+    pub review_digest: String,
+    pub keepers: Vec<RelPath>,
+    pub items: Vec<CleanItem>,
+    pub count: usize,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreItem {
+    pub item_id: String,
+    pub trash_id: String,
+    pub original: RelPath,
+    pub trash_path: RelPath,
+    pub content_hash: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub action: PlanAction,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestorePlanBody {
+    pub items: Vec<RestoreItem>,
+    pub clean_plan_id: Option<String>,
+    pub clean_operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanFile {
     pub schema: String,
     pub schema_version: u32,
@@ -167,6 +284,14 @@ pub struct PlanFile {
     pub options: Option<PlanOptions>,
     pub groups: Vec<PlanGroup>,
     pub items: Vec<PlanItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dedup: Option<DedupPlanBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean: Option<CleanPlanBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<RestorePlanBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
     pub warnings: Vec<String>,
     pub status: PlanStatus,
     pub operation_id: Option<String>,
@@ -184,6 +309,14 @@ struct SignedPlan<'a> {
     options: Option<&'a PlanOptions>,
     groups: &'a [PlanGroup],
     items: &'a [PlanItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dedup: Option<&'a DedupPlanBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clean: Option<&'a CleanPlanBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restore: Option<&'a RestorePlanBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo_of: Option<&'a str>,
     warnings: &'a [String],
 }
 
@@ -201,6 +334,10 @@ impl PlanFile {
                 options: self.options.as_ref(),
                 groups: &self.groups,
                 items: &self.items,
+                dedup: self.dedup.as_ref(),
+                clean: self.clean.as_ref(),
+                restore: self.restore.as_ref(),
+                undo_of: self.undo_of.as_deref(),
                 warnings: &self.warnings,
             },
         )
@@ -233,6 +370,110 @@ impl PlanFile {
             options: Some(options),
             groups,
             items,
+            dedup: None,
+            clean: None,
+            restore: None,
+            undo_of: None,
+            warnings,
+            status: PlanStatus::Sealed,
+            operation_id: None,
+            digest: String::new(),
+        };
+        plan.seal()?;
+        plan.validate_shape()?;
+        Ok(plan)
+    }
+
+    pub fn new_dedup(
+        library_id: &str,
+        base_revision: u64,
+        body: DedupPlanBody,
+        warnings: Vec<String>,
+    ) -> Result<Self> {
+        let mut plan = Self {
+            schema: PLAN_SCHEMA.to_string(),
+            schema_version: PLAN_SCHEMA_VERSION,
+            plan_id: format!("p-{}", Uuid::new_v4().simple()),
+            kind: PlanKind::Dedup,
+            created_at: crate::library::now_rfc3339()?,
+            core_version: env!("CARGO_PKG_VERSION").to_string(),
+            library_id: library_id.to_string(),
+            base_revision,
+            mode: None,
+            options: None,
+            groups: Vec::new(),
+            items: Vec::new(),
+            dedup: Some(body),
+            clean: None,
+            restore: None,
+            undo_of: None,
+            warnings,
+            status: PlanStatus::Sealed,
+            operation_id: None,
+            digest: String::new(),
+        };
+        plan.seal()?;
+        plan.validate_shape()?;
+        Ok(plan)
+    }
+
+    pub fn new_clean(
+        library_id: &str,
+        base_revision: u64,
+        body: CleanPlanBody,
+        warnings: Vec<String>,
+    ) -> Result<Self> {
+        let mut plan = Self {
+            schema: PLAN_SCHEMA.to_string(),
+            schema_version: PLAN_SCHEMA_VERSION,
+            plan_id: format!("p-{}", Uuid::new_v4().simple()),
+            kind: PlanKind::Clean,
+            created_at: crate::library::now_rfc3339()?,
+            core_version: env!("CARGO_PKG_VERSION").to_string(),
+            library_id: library_id.to_string(),
+            base_revision,
+            mode: None,
+            options: None,
+            groups: Vec::new(),
+            items: Vec::new(),
+            dedup: None,
+            clean: Some(body),
+            restore: None,
+            undo_of: None,
+            warnings,
+            status: PlanStatus::Sealed,
+            operation_id: None,
+            digest: String::new(),
+        };
+        plan.seal()?;
+        plan.validate_shape()?;
+        Ok(plan)
+    }
+
+    pub fn new_restore(
+        library_id: &str,
+        base_revision: u64,
+        body: RestorePlanBody,
+        undo_of: Option<String>,
+        warnings: Vec<String>,
+    ) -> Result<Self> {
+        let mut plan = Self {
+            schema: PLAN_SCHEMA.to_string(),
+            schema_version: PLAN_SCHEMA_VERSION,
+            plan_id: format!("p-{}", Uuid::new_v4().simple()),
+            kind: PlanKind::Undo,
+            created_at: crate::library::now_rfc3339()?,
+            core_version: env!("CARGO_PKG_VERSION").to_string(),
+            library_id: library_id.to_string(),
+            base_revision,
+            mode: None,
+            options: None,
+            groups: Vec::new(),
+            items: Vec::new(),
+            dedup: None,
+            clean: None,
+            restore: Some(body),
+            undo_of,
             warnings,
             status: PlanStatus::Sealed,
             operation_id: None,
@@ -262,6 +503,10 @@ impl PlanFile {
             options: None,
             groups: Vec::new(),
             items,
+            dedup: None,
+            clean: None,
+            restore: None,
+            undo_of: None,
             warnings,
             status: PlanStatus::Sealed,
             operation_id: None,
@@ -288,6 +533,16 @@ impl PlanFile {
         validate_plan_id(&self.plan_id)?;
         match self.kind {
             PlanKind::Sort => {
+                if self.dedup.is_some()
+                    || self.clean.is_some()
+                    || self.restore.is_some()
+                    || self.undo_of.is_some()
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "sort plan cannot carry dedup, clean, restore, or undo metadata"
+                    ));
+                }
                 let (Some(mode), Some(options)) = (self.mode, self.options.as_ref()) else {
                     bail!(coded(
                         ErrorCode::InvalidInput,
@@ -320,19 +575,66 @@ impl PlanFile {
                     }
                 }
             }
-            PlanKind::Undo => {
-                if self.mode.is_some() || self.options.is_some() {
+            PlanKind::Dedup => {
+                if self.mode.is_some()
+                    || self.options.is_some()
+                    || !self.groups.is_empty()
+                    || !self.items.is_empty()
+                    || self.clean.is_some()
+                    || self.restore.is_some()
+                    || self.undo_of.is_some()
+                {
                     bail!(coded(
                         ErrorCode::InvalidInput,
-                        "undo plans cannot have mode or options"
+                        "dedup plan has fields that belong to another plan kind"
                     ));
                 }
+                let Some(body) = self.dedup.as_ref() else {
+                    bail!(coded(ErrorCode::InvalidInput, "dedup plan is missing body"));
+                };
+                validate_dedup_body(body)?;
             }
-            PlanKind::Dedup | PlanKind::Clean => {
-                bail!(coded(
-                    ErrorCode::InvalidInput,
-                    format!("plan kind {:?} is not supported yet", self.kind)
-                ));
+            PlanKind::Clean => {
+                if self.mode.is_some()
+                    || self.options.is_some()
+                    || !self.groups.is_empty()
+                    || !self.items.is_empty()
+                    || self.dedup.is_some()
+                    || self.restore.is_some()
+                    || self.undo_of.is_some()
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "clean plan has fields that belong to another plan kind"
+                    ));
+                }
+                let Some(body) = self.clean.as_ref() else {
+                    bail!(coded(ErrorCode::InvalidInput, "clean plan is missing body"));
+                };
+                validate_clean_body(body)?;
+            }
+            PlanKind::Undo => {
+                if self.mode.is_some()
+                    || self.options.is_some()
+                    || self.dedup.is_some()
+                    || self.clean.is_some()
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "undo plan has fields that belong to another plan kind"
+                    ));
+                }
+                if let Some(body) = self.restore.as_ref() {
+                    if !self.items.is_empty() || !self.groups.is_empty() {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "restore undo plan cannot also contain move items"
+                        ));
+                    }
+                    validate_restore_body(body)?;
+                } else if self.restore.is_none() {
+                    // Normal sort undo uses the regular item list.
+                }
             }
         }
         let mut group_ids = HashSet::new();
@@ -446,6 +748,270 @@ pub fn replace_plan(library: &Library, plan: &PlanFile) -> Result<()> {
     }
     let bytes = format!("{}\n", serde_json::to_string_pretty(plan)?);
     fsutil::atomic_write(&path, bytes.as_bytes())
+}
+
+fn validate_dedup_body(body: &DedupPlanBody) -> Result<()> {
+    let known = ["exact", "creation", "resized", "similar", "video"];
+    if body.kinds.is_empty() || body.kinds.iter().any(|k| !known.contains(&k.as_str())) {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "dedup plan has invalid kinds"
+        ));
+    }
+    if body.scan_roots.is_empty() || body.scan_roots.iter().any(|r| r.is_empty()) {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "dedup plan needs at least one library-relative scan root"
+        ));
+    }
+    let mut group_ids = HashSet::new();
+    let mut keepers = HashSet::new();
+    let mut files = 0usize;
+    let mut copies = 0usize;
+    let mut bytes = 0u64;
+    for group in &body.groups {
+        if !group_ids.insert(group.group_id.as_str()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate dedup group id"));
+        }
+        if !known.contains(&group.kind.as_str()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "dedup group has invalid kind"
+            ));
+        }
+        if group.review_only == crate::dedup::can_auto_act(&group.kind) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "dedup group review_only does not match kind"
+            ));
+        }
+        validate_dedup_ref(&group.keeper)?;
+        if !keepers.insert(group.keeper.path.clone()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "same keeper path appears in more than one dedup group"
+            ));
+        }
+        if group.copies.is_empty() {
+            bail!(coded(ErrorCode::InvalidInput, "dedup group has no copies"));
+        }
+        let mut paths = HashSet::new();
+        for copy in &group.copies {
+            validate_dedup_ref(copy)?;
+            if copy.path == group.keeper.path {
+                bail!(coded(
+                    ErrorCode::InvalidInput,
+                    "dedup keeper also appears as copy"
+                ));
+            }
+            if !paths.insert(copy.path.folded()) {
+                bail!(coded(
+                    ErrorCode::InvalidInput,
+                    "dedup group has duplicate copy path"
+                ));
+            }
+            if group.kind == "exact" && copy.hash != group.keeper.hash {
+                bail!(coded(
+                    ErrorCode::InvalidInput,
+                    "exact dedup copy hash differs from keeper"
+                ));
+            }
+            if crate::dedup::can_auto_act(&group.kind) {
+                copies += 1;
+                bytes = bytes.saturating_add(copy.size);
+            }
+        }
+        files += 1 + group.copies.len();
+    }
+    if body.files_in_groups != files || body.copies != copies || body.bytes_reclaimable != bytes {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "dedup plan counts do not match groups"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dedup_ref(file: &DedupFileRef) -> Result<()> {
+    if file.hash.is_empty() || !file.hash.starts_with("blake3:") {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "dedup file needs content hash"
+        ));
+    }
+    if is_protected_path(&file.path) {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "dedup file is in a protected path"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_clean_body(body: &CleanPlanBody) -> Result<()> {
+    if body.dedup_plan_id.is_empty()
+        || body.dedup_plan_digest.is_empty()
+        || body.review_digest.is_empty()
+    {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "clean plan is missing references"
+        ));
+    }
+    let mut keeper_set = HashSet::new();
+    for k in &body.keepers {
+        if !keeper_set.insert(k.clone()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate clean keeper"));
+        }
+        if is_protected_path(k) {
+            bail!(coded(ErrorCode::InvalidInput, "clean keeper is protected"));
+        }
+    }
+    if keeper_set.is_empty() && !body.items.is_empty() {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "clean items need at least one keeper"
+        ));
+    }
+    let mut item_ids = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut destinations = HashSet::new();
+    let mut trash_ids = HashSet::new();
+    let mut bytes = 0u64;
+    for item in &body.items {
+        if !item_ids.insert(item.item_id.as_str()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate clean item id"));
+        }
+        if !sources.insert(item.source.folded()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate clean source"));
+        }
+        if !destinations.insert(item.trash_path.folded()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "duplicate trash destination"
+            ));
+        }
+        if !trash_ids.insert(item.trash_id.as_str()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate trash id"));
+        }
+        if !keeper_set.contains(&item.keeper) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "clean item keeper is not in the keeper set"
+            ));
+        }
+        if item.source == item.keeper || keeper_set.contains(&item.source) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "clean item names a keeper as the removable copy"
+            ));
+        }
+        if is_protected_path(&item.source) || is_protected_path(&item.keeper) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "clean item references a protected path"
+            ));
+        }
+        validate_trash_id(&item.trash_id)?;
+        let prefix = format!("Sift/Trash/{}/", item.trash_id);
+        if !item.trash_path.as_str().starts_with(&prefix)
+            || item.trash_path.as_str().split('/').count() != 4
+        {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "clean trash path does not match trash id"
+            ));
+        }
+        if item.content_hash.is_empty() || item.keeper_hash.is_empty() {
+            bail!(coded(ErrorCode::InvalidInput, "clean item missing hashes"));
+        }
+        if item.group_kind == "exact" && item.content_hash != item.keeper_hash {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "exact clean copy hash differs from keeper"
+            ));
+        }
+        bytes = bytes.saturating_add(item.size);
+    }
+    if body.count != body.items.len() || body.bytes != bytes {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "clean plan counts do not match items"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_restore_body(body: &RestorePlanBody) -> Result<()> {
+    if body.items.is_empty() {
+        bail!(coded(ErrorCode::InvalidInput, "restore plan has no items"));
+    }
+    let mut item_ids = HashSet::new();
+    let mut originals = HashSet::new();
+    let mut trash_paths = HashSet::new();
+    for item in &body.items {
+        if !item_ids.insert(item.item_id.as_str()) {
+            bail!(coded(ErrorCode::InvalidInput, "duplicate restore item id"));
+        }
+        if !originals.insert(item.original.folded()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "duplicate restore original path"
+            ));
+        }
+        if !trash_paths.insert(item.trash_path.folded()) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "duplicate restore trash path"
+            ));
+        }
+        if is_protected_path(&item.original) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "restore destination is a protected path"
+            ));
+        }
+        validate_trash_id(&item.trash_id)?;
+        let prefix = format!("Sift/Trash/{}/", item.trash_id);
+        if !item.trash_path.as_str().starts_with(&prefix)
+            || item.trash_path.as_str().split('/').count() != 4
+        {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "restore trash path does not match trash id"
+            ));
+        }
+        if item.content_hash.is_empty() {
+            bail!(coded(ErrorCode::InvalidInput, "restore item missing hash"));
+        }
+        if !matches!(item.action, PlanAction::Move | PlanAction::Blocked) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "restore item has invalid action"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_trash_id(id: &str) -> Result<()> {
+    if !id.starts_with("tr-")
+        || id.len() < 4
+        || id.len() > 80
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            format!("invalid trash id: {id}")
+        ));
+    }
+    Ok(())
+}
+
+fn is_protected_path(path: &RelPath) -> bool {
+    crate::paths::is_protected(path)
 }
 
 pub fn item_id(library_id: &str, source: &RelPath, content_hash: &str) -> String {
