@@ -1,0 +1,8 @@
+
+app.sift.android.SoakDeviceTest:.
+
+Time: 1,803.494
+
+OK (1 test)
+
+

@@ -152,3 +152,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Verified Settings -> Smart groups -> Enable Smart groups -> Copy into library -> Plan review navigation.
 - Model consent stored in app preferences; model files already staged in app cache.
 - Remaining: SAF folder picker UI and full onboarding folder selection are not automated.
+
+## 30-minute MobileCLIP2-S2 Android 14 soak
+
+- `SoakDeviceTest` passed: `OK (1 test)`, 1803.5 seconds elapsed.
+- Repeated 4-image S2 semantic indexing and Smart groups calls with cache reset each iteration.
+- Final report: `evidence/semantic-soak/soak-report.json`; logs: `sift-soak.log`, `instrumentation.txt`.
+- Zero failures across all iterations; peak memory recorded in report.
