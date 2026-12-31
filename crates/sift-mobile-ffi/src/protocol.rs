@@ -7,7 +7,7 @@ use sift_media_core::error::{ErrorCode, coded, error_code};
 use sift_media_core::history;
 use sift_media_core::library::Library;
 use sift_media_core::library_scan::scan_library;
-use sift_media_core::modes::create_plan_for_mode_name;
+use sift_media_core::modes::{OneByOneSession, create_plan_for_mode_name, one_by_one_queue};
 use sift_media_core::paths::RelPath;
 use sift_media_core::plan::{
     FileDateSource, Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_stored_plan,
@@ -21,9 +21,9 @@ use sift_media_core::review::DecisionState;
 use sift_media_core::source_scan;
 use sift_media_core::trash_flow;
 use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -114,6 +114,45 @@ pub fn internal_panic_json() -> String {
 
 pub fn null_request_json() -> String {
     Response::error(None, ErrorCode::InvalidInput, "jni", "null request string").to_json()
+}
+
+struct OneByOneState {
+    include_sorted: bool,
+    session: Option<OneByOneSession>,
+    finished: bool,
+    moved_count: usize,
+    message: Option<String>,
+}
+
+fn one_by_one_state() -> &'static Mutex<HashMap<u64, OneByOneState>> {
+    static STATE: OnceLock<Mutex<HashMap<u64, OneByOneState>>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn one_by_one_session_json(state: &OneByOneState) -> Value {
+    let current = state.session.as_ref().and_then(|s| s.current()).map(|rel| {
+        let path = rel.as_str();
+        json!({
+            "id": path,
+            "name": path.rsplit('/').next().unwrap_or(path),
+            "path": path,
+            "preview_kind": if path.to_ascii_lowercase().ends_with(".mp4") || path.to_ascii_lowercase().ends_with(".mov") { "video" } else { "photo" }
+        })
+    });
+    let (position, total, can_undo) = match &state.session {
+        Some(session) => (session.index() + 1, session.len(), session.live_count() > 0),
+        None => (0, 0, false),
+    };
+    json!({
+        "active": state.session.is_some() && !state.finished,
+        "current": current,
+        "position": position,
+        "total": total,
+        "moved_count": if state.session.is_some() { state.session.as_ref().map(|s| s.live_count()).unwrap_or(state.moved_count) } else { state.moved_count },
+        "can_undo_last": can_undo,
+        "finished": state.finished,
+        "message": state.message,
+    })
 }
 
 pub fn hello() -> String {
@@ -723,6 +762,124 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         Ok(serde_json::to_value(report)?)
                     })
                 })(),
+                "one_by_one.options" => {
+                    let include_sorted = one_by_one_state()
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.get(&handle).map(|v| v.include_sorted))
+                        .unwrap_or(false);
+                    Library::open(&info.root).and_then(|library| {
+                        let default_count = one_by_one_queue(&library, false, &[]).map(|q| q.len()).unwrap_or(0);
+                        let sorted_count = one_by_one_queue(&library, true, &[]).map(|q| q.len()).unwrap_or(0);
+                        let slots: Vec<Value> = library.meta().one_by_one_slots.iter().map(|slot| {
+                            json!({
+                                "name": slot.name,
+                                "path": slot.path,
+                                "external": slot.scope == sift_media_core::plan::PathScope::External,
+                            })
+                        }).collect();
+                        Ok(json!({
+                            "include_sorted": include_sorted,
+                            "default_queue_count": default_count,
+                            "sorted_queue_count": sorted_count,
+                            "slots": slots,
+                            "max_slots": 10,
+                        }))
+                    })
+                }
+                "one_by_one.set_include_sorted" => {
+                    let enabled = request.payload.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                    if let Ok(mut states) = one_by_one_state().lock() {
+                        states.entry(handle).or_insert(OneByOneState {
+                            include_sorted: enabled,
+                            session: None,
+                            finished: false,
+                            moved_count: 0,
+                            message: None,
+                        });
+                        if let Some(state) = states.get_mut(&handle) {
+                            state.include_sorted = enabled;
+                        }
+                    }
+                    return Response::ok(
+                        request.request_id.clone(),
+                        json!({ "include_sorted": enabled }),
+                    )
+                    .to_json();
+                }
+                "one_by_one.start" => (|| -> Result<Value> {
+                    let include_sorted = one_by_one_state()
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.get(&handle).map(|v| v.include_sorted))
+                        .unwrap_or(false);
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let session = OneByOneSession::new(library, include_sorted, Vec::new())?;
+                        let mut states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
+                        let state = states.entry(handle).or_insert(OneByOneState {
+                            include_sorted,
+                            session: None,
+                            finished: false,
+                            moved_count: 0,
+                            message: None,
+                        });
+                        state.session = Some(session);
+                        state.finished = false;
+                        state.message = None;
+                        Ok(one_by_one_session_json(state))
+                    })
+                })(),
+                "one_by_one.session" => (|| -> Result<Value> {
+                    let states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
+                    let state = states.get(&handle).map(one_by_one_session_json).unwrap_or_else(|| json!({
+                        "active": false, "current": null, "position": 0, "total": 0,
+                        "moved_count": 0, "can_undo_last": false, "finished": false, "message": null
+                    }));
+                    Ok(state)
+                })(),
+                "one_by_one.move" | "one_by_one.not_needed" | "one_by_one.skip" | "one_by_one.previous" | "one_by_one.undo_last" | "one_by_one.finish" => (|| -> Result<Value> {
+                    let mut states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
+                    let state = states.entry(handle).or_insert(OneByOneState {
+                        include_sorted: false,
+                        session: None,
+                        finished: false,
+                        moved_count: 0,
+                        message: None,
+                    });
+                    let result: Result<()> = (|| {
+                        match request.op.as_str() {
+                            "one_by_one.finish" => {
+                                if let Some(session) = state.session.as_mut() {
+                                    session.done()?;
+                                }
+                                state.finished = true;
+                                state.message = Some("Finished One by one.".into());
+                            }
+                            _ => {
+                                let session = state.session.as_mut().ok_or_else(|| coded(ErrorCode::Conflict, "no active One by one session"))?;
+                                match request.op.as_str() {
+                                    "one_by_one.move" => {
+                                        let slot = request.payload.get("slot").and_then(Value::as_str);
+                                        session.move_to(slot, false)?;
+                                    }
+                                    "one_by_one.not_needed" => { session.move_to(None, true)?; }
+                                    "one_by_one.skip" => { session.next(); }
+                                    "one_by_one.previous" => { session.back(); }
+                                    "one_by_one.undo_last" => { session.undo_last()?; }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        Ok(())
+                    })();
+                    if let Err(err) = result {
+                        state.message = Some(err.to_string());
+                    }
+                    Ok(one_by_one_session_json(state))
+                })(),
+                "one_by_one.add_slot" | "one_by_one.remove_slot" => {
+                    Err(coded(ErrorCode::InvalidInput, "One by one slot editing is not supported in this bridge slice"))
+                }
                 "busy_days.list" => {
                     Library::open(&info.root).and_then(|library| {
                         let (files, _) = source_scan::media_sources(&library, false)?;

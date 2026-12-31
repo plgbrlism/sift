@@ -14,6 +14,8 @@ import app.sift.android.ui.model.ReviewState
 import app.sift.android.ui.model.TrashEmptyPreviewUi
 import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ModeRequest
+import app.sift.android.ui.model.OneByOneEditResult
+import app.sift.android.ui.model.OneByOneSessionUi
 import app.sift.android.ui.model.OneByOneOptionsUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.PlanCapabilities
@@ -50,6 +52,16 @@ interface SiftRepository {
     fun emptyTrash(ids: Set<String>): Int
     fun oneByOne(): OneByOneOptionsUi
     fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi
+    fun addOneByOneSlot(name: String, path: String): OneByOneEditResult
+    fun removeOneByOneSlot(name: String): OneByOneOptionsUi
+    fun oneByOneSession(): OneByOneSessionUi
+    fun startOneByOne(): OneByOneSessionUi
+    fun oneByOneMove(slotName: String): OneByOneSessionUi
+    fun oneByOneNotNeeded(): OneByOneSessionUi
+    fun oneByOneSkip(): OneByOneSessionUi
+    fun oneByOnePrevious(): OneByOneSessionUi
+    fun oneByOneUndoLast(): OneByOneSessionUi
+    fun finishOneByOne(): OneByOneSessionUi
 
     fun trashPage(offset: Int = 0, limit: Int = 50): TrashPageUi
     fun trashEmptyPreview(ids: Set<String>?): TrashEmptyPreviewUi

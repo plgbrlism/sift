@@ -19,7 +19,12 @@ import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ModeOptions
 import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.SortMode
+import app.sift.android.ui.model.OneByOneEditResult
 import app.sift.android.ui.model.OneByOneOptionsUi
+import app.sift.android.ui.model.OneByOneQueueItemUi
+import app.sift.android.ui.model.OneByOneSessionUi
+import app.sift.android.ui.model.OneByOneSlotUi
+import app.sift.android.ui.model.QueuePreviewKind
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.OperationErrorUi
 import app.sift.android.ui.model.OperationStatus
@@ -773,12 +778,60 @@ class NativeSiftRepository private constructor(
         )
     }
 
-    override fun oneByOne(): OneByOneOptionsUi = oneByOne
-
-    override fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi {
-        oneByOne = oneByOne.copy(includeSorted = enabled)
+    override fun oneByOne(): OneByOneOptionsUi {
+        val result = SiftBridgeClient.call(handle, "one_by_one.options", JSONObject()).getJSONObject("result")
+        val slotsRaw = result.optJSONArray("slots") ?: JSONArray()
+        val slots = buildList {
+            for (i in 0 until slotsRaw.length()) {
+                val slot = slotsRaw.getJSONObject(i)
+                add(
+                    OneByOneSlotUi(
+                        name = slot.optString("name"),
+                        path = slot.optString("path"),
+                        external = slot.optBoolean("external"),
+                    ),
+                )
+            }
+        }
+        oneByOne = OneByOneOptionsUi(
+            includeSorted = result.optBoolean("include_sorted"),
+            defaultQueueCount = result.optInt("default_queue_count"),
+            sortedQueueCount = result.optInt("sorted_queue_count"),
+            slots = slots,
+            maxSlots = result.optInt("max_slots", 10),
+        )
         return oneByOne
     }
+
+    override fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi {
+        SiftBridgeClient.call(
+            handle,
+            "one_by_one.set_include_sorted",
+            JSONObject().put("enabled", enabled),
+        )
+        return oneByOne()
+    }
+
+    override fun addOneByOneSlot(name: String, path: String): OneByOneEditResult =
+        OneByOneEditResult(error = "One by one slot editing is not supported in this bridge slice")
+
+    override fun removeOneByOneSlot(name: String): OneByOneOptionsUi = oneByOne()
+
+    override fun oneByOneSession(): OneByOneSessionUi = oneByOneAction("one_by_one.session")
+
+    private fun oneByOneAction(op: String, payload: JSONObject = JSONObject()): OneByOneSessionUi {
+        val result = SiftBridgeClient.call(handle, op, payload).getJSONObject("result")
+        return result.toOneByOneSession()
+    }
+
+    override fun startOneByOne(): OneByOneSessionUi = oneByOneAction("one_by_one.start")
+    override fun oneByOneMove(slotName: String): OneByOneSessionUi =
+        oneByOneAction("one_by_one.move", JSONObject().put("slot", slotName))
+    override fun oneByOneNotNeeded(): OneByOneSessionUi = oneByOneAction("one_by_one.not_needed")
+    override fun oneByOneSkip(): OneByOneSessionUi = oneByOneAction("one_by_one.skip")
+    override fun oneByOnePrevious(): OneByOneSessionUi = oneByOneAction("one_by_one.previous")
+    override fun oneByOneUndoLast(): OneByOneSessionUi = oneByOneAction("one_by_one.undo_last")
+    override fun finishOneByOne(): OneByOneSessionUi = oneByOneAction("one_by_one.finish")
 
     fun close() {
         runCatching { SiftBridgeClient.close(handle) }
@@ -895,4 +948,25 @@ private fun PlanEdit.toJson(): JSONObject {
 private fun formatBytes(bytes: Long): String {
     val mb = bytes / 1_000_000.0
     return if (mb >= 1.0) String.format(Locale.US, "%.1f MB", mb) else "$bytes bytes"
+}
+
+private fun JSONObject.toOneByOneSession(): OneByOneSessionUi {
+    val current = optJSONObject("current")?.let { item ->
+        OneByOneQueueItemUi(
+            id = item.optString("id"),
+            name = item.optString("name"),
+            path = item.optString("path"),
+            previewKind = if (item.optString("preview_kind") == "video") QueuePreviewKind.Video else QueuePreviewKind.Photo,
+        )
+    }
+    return OneByOneSessionUi(
+        active = optBoolean("active"),
+        current = current,
+        position = optInt("position"),
+        total = optInt("total"),
+        movedCount = optInt("moved_count"),
+        canUndoLast = optBoolean("can_undo_last"),
+        finished = optBoolean("finished"),
+        message = if (isNull("message")) null else optString("message"),
+    )
 }
