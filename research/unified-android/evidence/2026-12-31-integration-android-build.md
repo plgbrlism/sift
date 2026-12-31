@@ -61,3 +61,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Wired TrashScreen to real page, restore plan, empty selected, and empty all operations.
 - Added Duplicates entry in Library tools.
 - Android verification rerun: JVM tests pass, lint passes with warnings only, debug APK builds. APK SHA-256: `f0dfeaad17cd56362e34da6263e98d226b37e5cff1451ff5caf199676308e221`.
+
+## One by one UI and smoke
+
+- Ported `OneByOneScreen` and `OneByOneViewerScreen`; wired More ways navigation and real repository actions.
+- Run/move/skip/back/undo/finish map to One by one JNI session operations. Slot editing still returns explicit unsupported.
+- Android tests, lint, debug APK build passed. APK SHA-256: `567f3ee5ce0889cf4ce202b9ca5934ab7868f4d4929ce5cf31c8d81908514dbf`.
+- Android 14 device smoke: APK installed, MainActivity launched and became top resumed activity, process alive, no FATAL EXCEPTION in logcat.

@@ -62,6 +62,9 @@ import app.sift.android.ui.library.MoreWaysScreen
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.OperationDetailUi
+import app.sift.android.ui.model.OneByOneEditResult
+import app.sift.android.ui.model.OneByOneOptionsUi
+import app.sift.android.ui.model.OneByOneSessionUi
 import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanGroupUi
 import app.sift.android.ui.model.BusyDayUi
@@ -79,6 +82,8 @@ import app.sift.android.ui.model.UndoPlanUi
 import app.sift.android.ui.modes.BusyDaysNamesScreen
 import app.sift.android.ui.modes.ModeSetupScreen
 import app.sift.android.ui.onboarding.OnboardingScreen
+import app.sift.android.ui.onebyone.OneByOneScreen
+import app.sift.android.ui.onebyone.OneByOneViewerScreen
 import app.sift.android.ui.plan.ApplyScreen
 import app.sift.android.ui.plan.PlanReviewScreen
 import app.sift.android.ui.settings.SettingsScreen
@@ -106,6 +111,8 @@ private sealed interface AppScreen {
     data object Undo : AppScreen
     data object Trash : AppScreen
     data object Duplicates : AppScreen
+    data object OneByOne : AppScreen
+    data object OneByOneViewer : AppScreen
 }
 
 @Composable
@@ -133,6 +140,8 @@ fun SiftRoot() {
     var ready by remember { mutableStateOf(false) }
     var initialScanPending by remember { mutableStateOf(false) }
     var duplicateFilter by remember { mutableStateOf(DuplicateFilter.NeedsReview) }
+    var oneByOneOptions by remember { mutableStateOf<OneByOneOptionsUi?>(null) }
+    var oneByOneSession by remember { mutableStateOf<OneByOneSessionUi?>(null) }
 
     fun openRepository(root: String, onDone: () -> Unit) {
         scope.launch {
@@ -319,7 +328,7 @@ fun SiftRoot() {
                 BackHandler { screen = AppScreen.Main(RootTab.Library) }
                 MoreWaysScreen(
                     onBack = { screen = AppScreen.Main(RootTab.Library) },
-                    onOneByOne = { },
+                    onOneByOne = { screen = AppScreen.OneByOne },
                     onMode = { screen = AppScreen.ModeSetup(it) },
                 )
             }
@@ -343,6 +352,66 @@ fun SiftRoot() {
                     onBack = { screen = AppScreen.Main(RootTab.Library) },
                     onSkipNames = { startBusyDaysPlan(emptyMap()) },
                     onNext = { names -> startBusyDaysPlan(names) },
+                )
+            }
+            screen == AppScreen.OneByOne -> {
+                val repo = repository
+                BackHandler { screen = AppScreen.MoreWays }
+                val options by produceState<OneByOneOptionsUi?>(oneByOneOptions, refreshTick) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.oneByOne() } else oneByOneOptions
+                    oneByOneOptions = value
+                }
+                val current = options ?: OneByOneOptionsUi()
+                OneByOneScreen(
+                    options = current,
+                    onToggleIncludeSorted = { enabled ->
+                        if (repo != null) scope.launch {
+                            oneByOneOptions = withContext(Dispatchers.IO) { repo.setIncludeSorted(enabled) }
+                            refreshTick++
+                        }
+                    },
+                    onBack = { screen = AppScreen.MoreWays },
+                    onDone = { screen = AppScreen.MoreWays },
+                    onStart = {
+                        if (repo != null) scope.launch {
+                            val session = withContext(Dispatchers.IO) { repo.startOneByOne() }
+                            oneByOneSession = session
+                            screen = AppScreen.OneByOneViewer
+                        }
+                    },
+                    onAddSlot = { _, _ ->
+                        OneByOneEditResult(error = "Target editing is not supported in this bridge slice")
+                    },
+                    onRemoveSlot = { },
+                )
+            }
+            screen == AppScreen.OneByOneViewer -> {
+                val repo = repository
+                BackHandler {
+                    if (repo != null) scope.launch {
+                        withContext(Dispatchers.IO) { repo.finishOneByOne() }
+                        refreshTick++
+                        screen = AppScreen.MoreWays
+                    } else screen = AppScreen.MoreWays
+                }
+                val session = oneByOneSession ?: OneByOneSessionUi()
+                val slots = oneByOneOptions?.slots ?: emptyList()
+                fun update(action: suspend () -> OneByOneSessionUi) {
+                    scope.launch {
+                        oneByOneSession = withContext(Dispatchers.IO) { action() }
+                        refreshTick++
+                    }
+                }
+                OneByOneViewerScreen(
+                    session = session,
+                    slots = slots,
+                    onMoveHere = { slot -> if (repo != null) update { repo.oneByOneMove(slot) } },
+                    onNotNeeded = { if (repo != null) update { repo.oneByOneNotNeeded() } },
+                    onSkip = { if (repo != null) update { repo.oneByOneSkip() } },
+                    onPrevious = { if (repo != null) update { repo.oneByOnePrevious() } },
+                    onUndoLast = { if (repo != null) update { repo.oneByOneUndoLast() } },
+                    onFinish = { if (repo != null) update { repo.finishOneByOne() } },
+                    onExit = { screen = AppScreen.MoreWays },
                 )
             }
             screen == AppScreen.LoadingPlan -> {
