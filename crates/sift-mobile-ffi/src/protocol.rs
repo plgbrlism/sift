@@ -2,18 +2,23 @@ use crate::session::{self, Job, SessionInfo};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sift_media_core::duplicate;
 use sift_media_core::error::{ErrorCode, coded, error_code};
 use sift_media_core::history;
 use sift_media_core::library::Library;
 use sift_media_core::library_scan::scan_library;
 use sift_media_core::modes::create_plan_for_mode_name;
+use sift_media_core::paths::RelPath;
 use sift_media_core::plan::{
     FileDateSource, Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_stored_plan,
     replace_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan_with_progress;
 use sift_media_core::plan_edit::{EditRequest, edit_plan, preview_edit};
+use sift_media_core::portable_trash;
 use sift_media_core::progress::Progress;
+use sift_media_core::review::DecisionState;
+use sift_media_core::trash_flow;
 use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -122,7 +127,9 @@ pub fn hello() -> String {
                 "plan.create", "plan.summary", "plan.groups", "plan.items",
                 "plan.preview.edit", "plan.edit", "plan.discard", "plan.apply",
                 "history.list", "history.detail", "undo.prepare", "undo.apply",
-                "job.status", "job.cancel"
+                "duplicate.plan", "duplicate.groups", "duplicate.decide",
+                "duplicate.clean.create", "trash.list", "trash.preview",
+                "trash.empty", "trash.restore.plan", "job.status", "job.cancel"
             ],
         }),
     )
@@ -612,6 +619,122 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         }))
                     })
                 }
+                "duplicate.plan" => (|| -> Result<Value> {
+                    let kinds: Vec<String> = request
+                        .payload
+                        .get("kinds")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()?
+                        .unwrap_or_default();
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let plan = duplicate::create_dedup_plan(&library, &info.cache_dir, &kinds)?;
+                        plan_summary(&library, &plan)
+                    })
+                })(),
+                "duplicate.groups" => {
+                    let plan_id = request
+                        .payload
+                        .get("plan_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    Library::open(&info.root).and_then(|library| {
+                        let groups = duplicate::list_review_groups(&library, plan_id)?;
+                        Ok(json!({ "plan_id": plan_id, "groups": groups }))
+                    })
+                }
+                "duplicate.decide" => (|| -> Result<Value> {
+                    let plan_id = request
+                        .payload
+                        .get("plan_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let raw_updates = request
+                        .payload
+                        .get("updates")
+                        .cloned()
+                        .unwrap_or(Value::Array(Vec::new()));
+                    let parsed = serde_json::from_value::<Vec<Value>>(raw_updates)?;
+                    let mut updates = Vec::with_capacity(parsed.len());
+                    for item in parsed {
+                        let path = item
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| coded(ErrorCode::InvalidInput, "update needs path"))?;
+                        let state = match item.get("state").and_then(Value::as_str) {
+                            Some("keep") => DecisionState::Keep,
+                            Some("remove") => DecisionState::Remove,
+                            Some("undecided") | None => DecisionState::Undecided,
+                            Some(other) => {
+                                return Err(coded(
+                                    ErrorCode::InvalidInput,
+                                    format!("unknown review state {other}"),
+                                ));
+                            }
+                        };
+                        updates.push((RelPath::parse(path)?, state));
+                    }
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let groups =
+                            duplicate::update_review_decisions(&library, &plan_id, &updates)?;
+                        Ok(json!({ "plan_id": plan_id, "groups": groups }))
+                    })
+                })(),
+                "duplicate.clean.create" => {
+                    let plan_id = request
+                        .payload
+                        .get("plan_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let plan = duplicate::create_clean_plan(&library, plan_id)?;
+                        plan_summary(&library, &plan)
+                    })
+                }
+                "trash.list" => Library::open(&info.root).and_then(|library| {
+                    let items = portable_trash::active_sidecars(&library)?;
+                    Ok(json!({ "items": items }))
+                }),
+                "trash.preview" => (|| -> Result<Value> {
+                    let ids: Option<Vec<String>> = request
+                        .payload
+                        .get("ids")
+                        .cloned()
+                        .filter(|v| !v.is_null())
+                        .map(serde_json::from_value)
+                        .transpose()?;
+                    Library::open(&info.root).and_then(|library| {
+                        let preview = trash_flow::preview_empty_trash(&library, ids.as_deref())?;
+                        Ok(serde_json::to_value(preview)?)
+                    })
+                })(),
+                "trash.empty" => (|| -> Result<Value> {
+                    let ids: Option<Vec<String>> = request
+                        .payload
+                        .get("ids")
+                        .cloned()
+                        .filter(|v| !v.is_null())
+                        .map(serde_json::from_value)
+                        .transpose()?;
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let report = trash_flow::empty_trash(&library, ids.as_deref(), true)?;
+                        Ok(serde_json::to_value(report)?)
+                    })
+                })(),
+                "trash.restore.plan" => (|| -> Result<Value> {
+                    let ids: Vec<String> = request
+                        .payload
+                        .get("ids")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()?
+                        .unwrap_or_default();
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let plan = trash_flow::create_restore_plan(&library, &ids)?;
+                        plan_summary(&library, &plan)
+                    })
+                })(),
                 _ => Err(coded(
                     ErrorCode::InvalidInput,
                     format!("unknown operation: {op}"),
