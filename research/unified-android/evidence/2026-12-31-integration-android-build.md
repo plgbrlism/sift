@@ -144,3 +144,11 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - UiSmokeTest passed 2/2 on Android 14.
 - Screens captured: onboarding steps 1-2, Library home, Duplicates, Plan review, Trash, More ways, One by one.
 - Screens not yet driven: Settings model import picker, Smart groups, materialization UI.
+
+## Settings and Smart groups UI smoke
+
+- `UiSmokeTest#settingsAndMaterializationSmoke` passed on Android 14.
+- Captured Settings, Model setup, Smart groups, and materialization plan screens.
+- Verified Settings -> Smart groups -> Enable Smart groups -> Copy into library -> Plan review navigation.
+- Model consent stored in app preferences; model files already staged in app cache.
+- Remaining: SAF folder picker UI and full onboarding folder selection are not automated.

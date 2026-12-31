@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import android.accessibilityservice.AccessibilityService
+import app.sift.android.model.ModelConsentStore
 import app.sift.android.model.ModelImporter
+import app.sift.android.model.MobileClip2Model
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -113,6 +115,65 @@ class UiSmokeTest {
             compose.onNodeWithText("One by one").performScrollTo().performClick()
             waitText("Start One by one")
             shot("08-one-by-one")
+        }
+    }
+
+    @Test
+    fun settingsAndMaterializationSmoke() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val modelDir = ModelImporter.modelDir(context, ModelImporter.S2_ID)
+        org.junit.Assume.assumeTrue("model not staged", modelDir.isDirectory)
+        val root = File(context.filesDir, "ui-semantic-fixture").apply { deleteRecursively(); mkdirs() }
+        val pictures = File(root, "Pictures").apply { mkdirs() }
+        for ((name, color) in listOf("a.jpg" to Color.RED, "b.jpg" to Color.RED, "c.jpg" to Color.BLUE)) {
+            val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            FileOutputStream(File(pictures, name)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        val cache = File(context.cacheDir, "sift")
+        val open = JSONObject(SiftNative.nativeOpen(JSONObject().put("version", 1).put("op", "library.init")
+            .put("request_id", "ui-sem-init").put("payload", JSONObject().put("root", root.absolutePath)
+                .put("cache_dir", cache.absolutePath).put("name", "UI semantic").put("time_zone", TimeZone.getDefault().id)).toString()))
+        if (!open.optBoolean("ok")) throw AssertionError(open.toString())
+        val handle = open.getJSONObject("result").getLong("handle")
+        fun call(op: String): JSONObject {
+            val r = JSONObject(SiftNative.nativeCall(handle, JSONObject().put("version", 1).put("op", op)
+                .put("request_id", "ui-$op").put("payload", JSONObject()).toString()))
+            if (!r.optBoolean("ok")) throw AssertionError("$op: $r")
+            return r.getJSONObject("result")
+        }
+        call("semantic.index")
+        call("semantic.groups")
+        ModelConsentStore(context).recordAcceptance(MobileClip2Model.S2)
+        context.getSharedPreferences("sift", 0).edit().putString("root", root.absolutePath).commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun waitText(text: String, timeout: Long = 20_000) {
+                compose.waitUntil(timeout) {
+                    compose.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            waitText("Sort by date")
+            compose.onNodeWithText("Settings").performClick()
+            waitText("Visual model")
+            shot("09-settings")
+            compose.onNodeWithText("Smart groups").performScrollTo().performClick()
+            waitText("Set up Smart groups")
+            shot("10-model-setup")
+            val consent = "I have read the license and understand this model is for Research Purposes only."
+            if (compose.onAllNodes(androidx.compose.ui.test.hasText(consent)).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithText(consent).performClick()
+                compose.onNodeWithText("Accept and continue").performClick()
+                Thread.sleep(300)
+            }
+            if (compose.onAllNodes(androidx.compose.ui.test.hasText("Enable Smart groups")).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithText("Enable Smart groups").performScrollTo().performClick()
+            }
+            waitText("Index local photos")
+            shot("11-smart-groups")
+            compose.onAllNodesWithText("Copy into library")[0].performScrollTo().performClick()
+            waitText("Review plan", 20_000)
+            shot("12-materialization-plan")
         }
     }
 }
