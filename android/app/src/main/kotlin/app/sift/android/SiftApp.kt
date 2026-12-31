@@ -57,15 +57,22 @@ import app.sift.android.ui.history.HistoryScreen
 import app.sift.android.ui.history.OperationDetailScreen
 import app.sift.android.ui.history.UndoPlanScreen
 import app.sift.android.ui.library.LibraryHomeScreen
+import app.sift.android.ui.duplicates.DuplicateReviewScreen
 import app.sift.android.ui.library.MoreWaysScreen
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanGroupUi
+import app.sift.android.ui.model.CleanResultUi
+import app.sift.android.ui.model.DuplicateFilter
+import app.sift.android.ui.model.DuplicateGroupUi
+import app.sift.android.ui.model.DuplicatePlanUi
 import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.PlanSummaryUi
+import app.sift.android.ui.model.ReviewState
 import app.sift.android.ui.model.SortMode
+import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.ThemeMode
 import app.sift.android.ui.model.UndoPlanUi
 import app.sift.android.ui.modes.ModeSetupScreen
@@ -95,6 +102,7 @@ private sealed interface AppScreen {
     data class HistoryDetail(val operationId: String) : AppScreen
     data object Undo : AppScreen
     data object Trash : AppScreen
+    data object Duplicates : AppScreen
 }
 
 @Composable
@@ -121,6 +129,7 @@ fun SiftRoot() {
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
     var initialScanPending by remember { mutableStateOf(false) }
+    var duplicateFilter by remember { mutableStateOf(DuplicateFilter.NeedsReview) }
 
     fun openRepository(root: String, onDone: () -> Unit) {
         scope.launch {
@@ -374,8 +383,99 @@ fun SiftRoot() {
                 )
             }
             screen == AppScreen.Trash -> {
+                val repo = repository
+                val page by produceState<TrashPageUi?>(null, refreshTick) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.trashPage(0, 50) } else null
+                }
                 BackHandler { screen = AppScreen.Main(RootTab.Library) }
-                TrashScreen(onBack = { screen = AppScreen.Main(RootTab.Library) })
+                val current = page
+                if (current == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    TrashScreen(
+                        items = current.items,
+                        totalCount = current.totalCount,
+                        totalBytes = current.totalBytes,
+                        onBack = { screen = AppScreen.Main(RootTab.Library) },
+                        onRestore = { ids ->
+                            if (repo != null) scope.launch {
+                                undoPlan = withContext(Dispatchers.IO) { repo.trashRestorePlan(ids) }
+                                undoResult = null
+                                screen = AppScreen.Undo
+                            }
+                        },
+                        onEmpty = { ids ->
+                            if (repo != null) scope.launch {
+                                withContext(Dispatchers.IO) { repo.emptyTrash(ids) }
+                                refreshTick++
+                            }
+                        },
+                        onEmptyAll = if (repo != null) {
+                            {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { repo.emptyAllTrash() }
+                                    refreshTick++
+                                }
+                            }
+                        } else null,
+                    )
+                }
+            }
+            screen == AppScreen.Duplicates -> {
+                val repo = repository
+                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                val planResult by produceState<DuplicatePlanUi?>(repo?.duplicatePlan(), refreshTick) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicatePlan() } else null
+                }
+                val groupResult by produceState<List<DuplicateGroupUi>>(emptyList(), refreshTick, duplicateFilter) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicateGroups(duplicateFilter) } else emptyList()
+                }
+                DuplicateReviewScreen(
+                    plan = planResult,
+                    filter = duplicateFilter,
+                    groups = groupResult,
+                    onFilter = { duplicateFilter = it },
+                    onBack = { screen = AppScreen.Main(RootTab.Library) },
+                    onPlanDuplicates = {
+                        if (repo != null) scope.launch {
+                            withContext(Dispatchers.IO) { repo.planDuplicates() }
+                            refreshTick++
+                        }
+                    },
+                    onLoadMoreCopies = { groupId -> repo?.loadMoreDuplicateCopies(groupId) },
+                    onDecide = { groupId, copyId, state ->
+                        if (repo != null) scope.launch {
+                            withContext(Dispatchers.IO) { repo.decideDuplicate(groupId, copyId, state) }
+                            refreshTick++
+                        }
+                    },
+                    onKeepAll = { groupId ->
+                        if (repo != null) scope.launch {
+                            withContext(Dispatchers.IO) { repo.keepAllDuplicates(groupId) }
+                            refreshTick++
+                        }
+                    },
+                    onRemoveAllExact = { groupId ->
+                        if (repo != null) scope.launch {
+                            withContext(Dispatchers.IO) { repo.removeAllExactDuplicates(groupId) }
+                            refreshTick++
+                        }
+                    },
+                    onReviewCleanPlan = {
+                        if (repo != null) scope.launch {
+                            try {
+                                val summary = withContext(Dispatchers.IO) { repo.createCleanPlan() }
+                                planSummary = summary
+                                groups = repo.planGroups()
+                                editMessage = null
+                                editError = null
+                                screen = AppScreen.Plan
+                            } catch (error: Throwable) {
+                                onboardingError = error.message ?: "Could not build clean plan"
+                            }
+                        }
+                    },
+                )
             }
             screen == AppScreen.Undo -> {
                 val plan = undoPlan
@@ -439,6 +539,7 @@ fun SiftRoot() {
                     },
                     onTrash = { screen = AppScreen.Trash },
                     onMoreWays = { screen = AppScreen.MoreWays },
+                    onDuplicates = { screen = AppScreen.Duplicates },
                     historyFilter = historyFilter,
                     onHistoryFilter = { historyFilter = it },
                     onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
@@ -481,6 +582,7 @@ private fun MainScaffold(
     onReviewPlan: () -> Unit,
     onTrash: () -> Unit,
     onMoreWays: () -> Unit,
+    onDuplicates: () -> Unit,
     historyFilter: HistoryFilter,
     onHistoryFilter: (HistoryFilter) -> Unit,
     onHistoryDetail: (String) -> Unit,
@@ -539,6 +641,7 @@ private fun MainScaffold(
                             onReviewPlan = onReviewPlan,
                             onTrash = onTrash,
                             onMoreWays = onMoreWays,
+                            onDuplicates = onDuplicates,
                         )
                     }
                 }

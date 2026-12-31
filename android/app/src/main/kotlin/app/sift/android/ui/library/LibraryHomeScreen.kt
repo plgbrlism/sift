@@ -45,6 +45,7 @@ fun LibraryHomeScreen(
     onReviewPlan: () -> Unit,
     onTrash: () -> Unit,
     onMoreWays: () -> Unit = {},
+    onDuplicates: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
         LargeFlexibleTopAppBar(
@@ -144,6 +145,11 @@ fun LibraryHomeScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() },
+                )
+                ToolRow(
+                    title = "Duplicates",
+                    detail = "Find exact copies and near matches. Review before cleanup.",
+                    onClick = onDuplicates,
                 )
                 ToolRow(
                     title = "Trash",

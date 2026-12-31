@@ -54,3 +54,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - NativeSiftRepository maps `duplicate.*` and `trash.*` JNI results to UI models.
 - Duplicate screens not wired into SiftApp yet; existing Trash screen still uses old read-only callback.
 - Android verification rerun: JVM tests pass, lint passes with warnings only, debug APK builds. APK SHA-256: `e8c00cc33a539fd29f7439be2638551b2d01af7c3d6c593c6efb8f85b7d50648`.
+
+## Duplicate and Trash screen wiring
+
+- Wired DuplicateReviewScreen to NativeSiftRepository duplicate plan/review/clean methods.
+- Wired TrashScreen to real page, restore plan, empty selected, and empty all operations.
+- Added Duplicates entry in Library tools.
+- Android verification rerun: JVM tests pass, lint passes with warnings only, debug APK builds. APK SHA-256: `f0dfeaad17cd56362e34da6263e98d226b37e5cff1451ff5caf199676308e221`.
