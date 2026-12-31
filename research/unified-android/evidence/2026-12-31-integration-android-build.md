@@ -168,3 +168,19 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - UiSmokeTest settingsAndMaterializationSmoke passed on Android 14, clicked Apply, and captured result screen.
 - Screenshot: `evidence/ui-smoke/13-materialization-result.png`.
 - Remaining UI gap: SAF folder picker paths for onboarding and model import are still not automated.
+
+## SAF onboarding folder picker (Android 14)
+
+- Cleared only app `sift` prefs, kept model cache, granted `MANAGE_EXTERNAL_STORAGE`.
+- Drove real onboarding:
+  1. Step 1 Get started
+  2. Step 2 How apply works, Next
+  3. Step 3 file access granted, Continue
+  4. Step 4 Other folder
+  5. DocumentsUI picker navigated to `/storage/emulated/0/Documents/ui-saf-library-20261231`
+  6. Use this folder
+  7. Step 4 showed selected `Library: /storage/emulated/0/Documents/ui-saf-library-20261231`
+  8. Use this folder opened Library home with that path, 0 files, scanned state
+- App prefs stored root `/storage/emulated/0/Documents/ui-saf-library-20261231`.
+- Screenshot: `evidence/ui-smoke/14-saf-picker-library-home.png`.
+- Not yet automated: model-import SAF picker while uninstalled/import action.
