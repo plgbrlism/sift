@@ -75,6 +75,23 @@ Use these as candidates, not as automatic choices. Check compatibility with the 
 - The Rust workspace MSRV is 1.89. Confirm every new Android dependency and FFI crate builds with it, or agree to raise the MSRV in a normal release decision.
 - Verify that the chosen Compose Material 3 version has the Material 3 Expressive components used in [10-android-ux.md](10-android-ux.md). Do not copy API names from blog posts.
 
+### Verified UI shell pin (2026-12-31)
+
+The reference BOM `2026.02.01` pins Material 3 `1.4.0`, which has no Expressive APIs. The UI shell uses BOM `2026.12.00`:
+
+| Item | Pin |
+|---|---|
+| Compose BOM | `2026.12.00` (Compose `1.13.1`, Material 3 `1.5.0`, adaptive `1.3.0`) |
+| Android Gradle Plugin | `9.5.1` |
+| Kotlin | `2.4.21` with AGP 9 built-in Kotlin |
+| Gradle wrapper | `9.9.0` |
+| compileSdk | `37` with `compileSdkMinor = 1` |
+| targetSdk | `36` |
+| JDK | `17` |
+| Compose tests | Robolectric `4.18.1`, API 35 |
+
+Compose `1.13.1` AAR metadata requires compileSdk 37.1. Material 3 `1.5.0` requires compileSdk 37 and AGP 9.1.0. See [17-android-screen-spec.md](17-android-screen-spec.md) for API evidence and test results.
+
 ## Android module details
 
 - Application ID: `app.sift.android` (accepted 2026-12-31). Do not reuse `com.atanu.photosorter`; the combined app is a separate product.
@@ -164,7 +181,9 @@ On `v*` tags:
 
 F-Droid is a target, pending dependency and build-policy verification. GitHub releases can come first. No gate has passed.
 
-F-Droid builds from source in a controlled environment. It does not permit arbitrary network access during build.
+Verification check 2026-12-31: **blocked**; see [references/g-fdroid-report.md](references/g-fdroid-report.md). The branch tested had no Android app or JNI crate. The current semantic build also uses a build-time ONNX Runtime download and requires Rust 1.92 against the 1.89 workspace MSRV. Ship GitHub releases first. Add no F-Droid recipe until a no-network build and recipe test exist.
+
+F-Droid builds from source in an isolated throwaway VM. The official docs do not state a global build-time no-network rule, and current Rust recipes use network for toolchains and dependencies. The sift G-FDROID rule requires a no-network build, so it is stricter than the documented F-Droid rule.
 
 The project must verify:
 
