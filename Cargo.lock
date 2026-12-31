@@ -3485,6 +3485,7 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "blake3",
+ "flate2",
  "half",
  "hf-hub",
  "image",

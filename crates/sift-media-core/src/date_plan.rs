@@ -296,9 +296,12 @@ pub fn create_date_plan(
                 mtime_ns: file.mtime_ns,
                 capture_date: file.date,
                 capture_source: file.date_source,
+                capture_datetime: None,
                 group_id: Some(gid.clone()),
                 destination: dest,
                 destination_scope: crate::plan::PathScope::Library,
+                source_external: None,
+                destination_external: None,
                 action,
                 reason,
                 warnings: Vec::new(),
@@ -325,8 +328,11 @@ pub fn create_date_plan(
     let options = PlanOptions {
         granularity: Some(granularity),
         layout: Some(layout),
-        time_zone: library.meta().time_zone.clone(),
+        time_zone: Some(library.meta().time_zone.clone()),
         day_names: BTreeMap::new(),
+        gap_hours: None,
+        min_files: None,
+        date_source: None,
     };
     let plan = PlanFile::new_sort(
         library_id,
@@ -474,9 +480,12 @@ fn push_flat_group(
             mtime_ns: file.mtime_ns,
             capture_date: file.date,
             capture_source: file.date_source,
+            capture_datetime: None,
             group_id: Some(gid.clone()),
             destination: dest,
             destination_scope: crate::plan::PathScope::Library,
+            source_external: None,
+            destination_external: None,
             action,
             reason,
             warnings: Vec::new(),
@@ -600,8 +609,11 @@ pub fn create_smart_days_plan(
     let options = PlanOptions {
         granularity: None,
         layout: Some(Layout::Flat),
-        time_zone: library.meta().time_zone.clone(),
+        time_zone: Some(library.meta().time_zone.clone()),
         day_names,
+        gap_hours: None,
+        min_files: None,
+        date_source: None,
     };
     PlanFile::new_sort(
         &library_id,

@@ -510,6 +510,251 @@ fn copied_library_keeps_plan_digest_and_relative_paths() {
     assert!(text.contains("Pictures/IMG_20261209_101500.jpg"));
 }
 
+#[test]
+fn scan_after_apply_and_cache_delete_keeps_revision() {
+    let s = Sandbox::new("scan-apply");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    assert_eq!(s.json(&["scan"])["revision"], 1);
+    let (id, _) = s.plan_create();
+    assert_eq!(s.json(&["plan", "apply", &id])["moved"], 1);
+    let after_apply = s.json(&["scan"]);
+    assert_eq!(after_apply["revision"], 2);
+    assert_eq!(after_apply["revision_changed"], false);
+    assert_eq!(after_apply["added"], 0);
+    fs::remove_dir_all(s.dir.join("surface-cache")).unwrap();
+    let rebuilt = s.json(&["scan"]);
+    assert_eq!(rebuilt["revision"], 2);
+    assert_eq!(rebuilt["revision_changed"], false);
+    assert_eq!(rebuilt["added"], 0);
+    assert_eq!(rebuilt["files"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_apply_returns_partial_envelope_and_keeps_revision() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Sandbox::new("partial");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let (id, _) = s.plan_create();
+    let dates = s.root.join("Sift/Dates");
+    fs::create_dir_all(&dates).unwrap();
+    fs::set_permissions(&dates, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = dates.join("probe");
+    if fs::write(&probe, b"x").is_ok() {
+        let _ = fs::remove_file(&probe);
+        let _ = fs::set_permissions(&dates, fs::Permissions::from_mode(0o755));
+        return;
+    }
+    let out = s.run(&["plan", "apply", &id]);
+    let _ = fs::set_permissions(&dates, fs::Permissions::from_mode(0o755));
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let value = parse_one_json(&out.stdout);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["partial"], true);
+    assert_eq!(value["errors"][0]["code"], "permission");
+    assert!(value["errors"][0]["path"].is_string());
+    assert_eq!(value["errors"][0]["stage"], "move");
+    assert!(value["errors"][0]["retryable"].is_boolean());
+    assert!(value["errors"][0]["hint"].is_string());
+    assert_eq!(value["data"]["state"], "failed");
+    assert_eq!(value["data"]["failed"], 1);
+    assert_eq!(
+        fs::read_to_string(s.root.join("Sift/.sift/revision"))
+            .unwrap()
+            .trim(),
+        "0"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn partial_apply_keeps_completed_moves_and_reports_them() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Sandbox::new("partial-moves");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.source("IMG_20261216_101500.jpg", b"two");
+    s.init();
+    let (id, _) = s.plan_create();
+    let blocked = s.root.join("Sift/Dates/2026-12/week-3");
+    fs::create_dir_all(&blocked).unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = blocked.join("probe");
+    if fs::write(&probe, b"x").is_ok() {
+        let _ = fs::remove_file(&probe);
+        let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
+        return;
+    }
+    let out = s.run(&["plan", "apply", &id]);
+    let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let value = parse_one_json(&out.stdout);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["partial"], true);
+    assert_eq!(value["data"]["state"], "partial");
+    assert_eq!(value["data"]["moved"], 1);
+    assert_eq!(value["data"]["failed"], 1);
+    assert_eq!(value["errors"][0]["code"], "permission");
+    assert!(
+        s.root
+            .join("Sift/Dates/2026-12/week-2/IMG_20261209_101500.jpg")
+            .is_file()
+    );
+    assert!(s.root.join("Pictures/IMG_20261216_101500.jpg").is_file());
+    assert_eq!(
+        fs::read_to_string(s.root.join("Sift/.sift/revision"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+}
+
+#[test]
+fn newer_schema_is_read_only_for_info_and_refuses_mutations() {
+    let s = Sandbox::new("newer");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let meta_path = s.root.join("Sift/.sift/library.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    meta["schema_version"] = serde_json::json!(99);
+    meta["future_field"] = serde_json::json!(true);
+    let bytes = serde_json::to_vec_pretty(&meta).unwrap();
+    fs::write(&meta_path, &bytes).unwrap();
+
+    let info = s.json(&["library", "info"]);
+    assert_eq!(info["read_only"], true);
+    assert_eq!(info["update_required"], true);
+    assert_eq!(info["schema_version"], 99);
+    assert_eq!(info["library"]["future_field"], true);
+
+    let out = s.run(&["plan", "create", "--mode", "date"]);
+    let value = assert_json_error(&out, "invalid_input", 2);
+    assert!(
+        value["errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("newer")
+    );
+    assert_eq!(fs::read(&meta_path).unwrap(), bytes);
+}
+
+#[test]
+fn copied_library_plan_digest_matches_at_second_path() {
+    let s = Sandbox::new("digest-paths");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let copy = s.dir.join("copy");
+    copy_tree(&s.root, &copy);
+    let (_, original) = s.plan_create();
+    let out = Command::new(env!("CARGO_BIN_EXE_sift"))
+        .arg("--json")
+        .arg("--library")
+        .arg(&copy)
+        .args(["plan", "create", "--mode", "date"])
+        .output()
+        .unwrap();
+    let copied = assert_json_ok(&out);
+    assert_eq!(copied["digest"], original["digest"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_destination_component_refuses_apply() {
+    let s = Sandbox::new("symlink");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let (id, _) = s.plan_create();
+    let dates = s.root.join("Sift/Dates");
+    let outside = s.dir.join("outside");
+    fs::create_dir_all(&dates).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, dates.join("2026-12")).unwrap();
+    let out = s.run(&["plan", "apply", &id]);
+    assert_json_error(&out, "conflict", 4);
+    assert!(s.root.join("Pictures/IMG_20261209_101500.jpg").is_file());
+    assert!(fs::read_dir(&outside).unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_utf8_filename_fails_plan_create_without_moving() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let s = Sandbox::new("utf8");
+    s.init();
+    let name = OsString::from_vec(b"bad_\xff.jpg".to_vec());
+    let path = s.root.join("Pictures").join(name);
+    fs::write(&path, b"one").unwrap();
+    let out = s.run(&["plan", "create", "--mode", "date"]);
+    assert_json_error(&out, "invalid_input", 2);
+    assert!(path.is_file());
+}
+
+#[test]
+fn case_only_destination_collision_refuses_apply() {
+    let s = Sandbox::new("case");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let (id, _) = s.plan_create();
+    let parent = s.root.join("Sift/Dates/2026-12");
+    fs::create_dir_all(parent.join("WEEK-2")).unwrap();
+    let out = s.run(&["plan", "apply", &id]);
+    assert_json_error(&out, "conflict", 4);
+    assert!(s.root.join("Pictures/IMG_20261209_101500.jpg").is_file());
+}
+
+#[test]
+fn cache_deletion_does_not_break_undo() {
+    let s = Sandbox::new("cache-undo");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    s.json(&["scan"]);
+    let (id, _) = s.plan_create();
+    let applied = s.json(&["plan", "apply", &id]);
+    let op = applied["operation_id"].as_str().unwrap().to_string();
+    fs::remove_dir_all(s.dir.join("surface-cache")).unwrap();
+    let dry = s.json(&["undo", "--op", &op, "--dry-run"]);
+    let undo_id = dry["plan"]["plan_id"].as_str().unwrap().to_string();
+    let report = s.json(&["plan", "apply", &undo_id]);
+    assert_eq!(report["moved"], 1);
+    assert!(s.root.join("Pictures/IMG_20261209_101500.jpg").is_file());
+}
+
+#[test]
+fn lock_held_returns_catalog_busy() {
+    let s = Sandbox::new("busy");
+    s.source("IMG_20261209_101500.jpg", b"one");
+    s.init();
+    let lock = s.root.join("Sift/.sift/lock");
+    fs::create_dir_all(&lock).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    fs::write(
+        lock.join("owner.json"),
+        format!("{{\"token\":\"test\",\"updated_ms\":{now}}}"),
+    )
+    .unwrap();
+    let out = s.run(&["plan", "create", "--mode", "date"]);
+    assert_json_error(&out, "catalog_busy", 1);
+    assert!(s.root.join("Pictures/IMG_20261209_101500.jpg").is_file());
+}
+
 fn copy_tree(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
     for entry in fs::read_dir(src).unwrap() {
@@ -518,7 +763,11 @@ fn copy_tree(src: &Path, dst: &Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &to);
         } else {
-            fs::copy(entry.path(), to).unwrap();
+            let meta = entry.metadata().unwrap();
+            fs::copy(entry.path(), &to).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(&to).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(meta.modified().unwrap()))
+                .unwrap();
         }
     }
 }

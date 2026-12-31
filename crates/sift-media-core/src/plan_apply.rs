@@ -5,16 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
+use walkdir::WalkDir;
 
-use crate::error::{ErrorCode, coded};
+use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::journal::{
     EntryRecord, OperationRecord, append_entry, append_operation, read_entries, read_operations,
 };
 use crate::library::{Library, now_rfc3339};
-use crate::paths::{RelPath, ensure_no_symlink, is_protected};
+use crate::paths::{ensure_no_symlink, is_protected};
 use crate::plan::{
-    PlanAction, PlanFile, PlanItem, PlanKind, PlanMode, PlanStatus, load_plan_file,
+    PathScope, PlanAction, PlanFile, PlanItem, PlanKind, PlanStatus, load_plan_file,
     load_stored_plan, replace_plan,
 };
 
@@ -28,7 +29,11 @@ pub struct ApplyReport {
     pub copied: u64,
     pub skipped: u64,
     pub failed: u64,
-    pub errors: Vec<String>,
+    pub errors: Vec<ErrorRecord>,
+}
+
+fn item_error(err: &anyhow::Error, stage: &str, path: &str) -> ErrorRecord {
+    ErrorRecord::new(error_code(err), stage, path, err.to_string())
 }
 
 fn mtime_ns(meta: &fs::Metadata) -> i64 {
@@ -62,127 +67,143 @@ pub fn resolve_plan(library: &Library, target: &str) -> Result<PlanFile> {
 }
 
 fn check_source(library: &Library, item: &PlanItem) -> Result<(PathBuf, fs::Metadata)> {
-    if item.source_scope != crate::plan::PathScope::Library
-        || item.destination_scope != crate::plan::PathScope::Library
-    {
-        bail!(coded(
-            ErrorCode::InvalidInput,
-            "sort plans accept library-scoped paths only"
-        ));
+    let abs = item.source_abs(library.root());
+    if item.source_scope == PathScope::Library {
+        if is_protected(&item.source) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "source is in a protected folder"
+            ));
+        }
+        ensure_no_symlink(library.root(), &item.source)?;
     }
-    if is_protected(&item.source) || is_protected(&item.destination) {
-        bail!(coded(
-            ErrorCode::Conflict,
-            "plan item references a protected path"
-        ));
-    }
-    ensure_no_symlink(library.root(), &item.source)?;
-    let abs = library.to_absolute(&item.source);
-    let meta = fs::symlink_metadata(&abs).map_err(|_| {
-        coded(
-            ErrorCode::SourceMissing,
-            format!("source is missing: {}", item.source),
-        )
-    })?;
-    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+    let meta = match fs::symlink_metadata(&abs) {
+        Ok(m) => m,
+        Err(_) => bail!(coded(
+            ErrorCode::SourceChanged,
+            format!("source is missing: {}", item.source_key())
+        )),
+    };
+    if !meta.file_type().is_file() {
         bail!(coded(
             ErrorCode::SourceChanged,
-            format!("source is not a regular file: {}", item.source)
+            format!("source is not a regular file: {}", item.source_key())
         ));
     }
     if meta.len() != item.size || mtime_ns(&meta) != item.mtime_ns {
         bail!(coded(
             ErrorCode::SourceChanged,
-            format!("source metadata changed: {}", item.source)
+            format!("source metadata changed: {}", item.source_key())
         ));
     }
-    let actual = format!("blake3:{}", crate::scan::hash_file(&abs)?);
+    let actual = crate::scan::hash_file(&abs)
+        .map(|h| format!("blake3:{h}"))
+        .unwrap_or_default();
     if actual != item.content_hash {
         bail!(coded(
             ErrorCode::SourceChanged,
-            format!("source content changed: {}", item.source)
+            format!("source content changed: {}", item.source_key())
         ));
     }
     Ok((abs, meta))
 }
 
 fn check_destination_policy(plan: &PlanFile, item: &PlanItem) -> Result<()> {
+    if item.destination_scope == PathScope::Library && is_protected(&item.destination) {
+        bail!(coded(
+            ErrorCode::Conflict,
+            "plan item references a protected destination"
+        ));
+    }
     if plan.kind == PlanKind::Undo {
         return Ok(());
     }
+    let mode = plan
+        .mode
+        .ok_or_else(|| coded(ErrorCode::InvalidInput, "sort plan has no mode"))?;
     let dest = item.destination.as_str();
-    match plan.mode {
-        Some(PlanMode::DateCalendar) => {
-            if !dest.starts_with("Sift/Dates/") {
+    if !dest.starts_with(mode.tree_prefix()) {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            format!("destination is outside {}: {dest}", mode.tree_prefix())
+        ));
+    }
+    Ok(())
+}
+
+fn check_case_collision(dir: &Path, part: &str, key: &str) -> Result<()> {
+    let folded = part.to_lowercase();
+    if dir.is_dir()
+        && let Ok(entries) = fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name != part && name.to_lowercase() == folded {
                 bail!(coded(
-                    ErrorCode::InvalidInput,
-                    format!("date plan destination is outside Sift/Dates: {dest}")
+                    ErrorCode::Conflict,
+                    format!("case-folded destination collision: {key} conflicts with {name}")
                 ));
             }
         }
-        Some(PlanMode::DateSmartDays) => {
-            if !dest.starts_with("Sift/Dates/SmartDays/") {
-                bail!(coded(
-                    ErrorCode::InvalidInput,
-                    format!("Busy days destination is outside Sift/Dates/SmartDays: {dest}")
-                ));
-            }
-        }
-        None => bail!(coded(ErrorCode::InvalidInput, "sort plan has no mode")),
     }
     Ok(())
 }
 
 /// Check destination absence and case-folded component collisions.
-fn check_destination_absent(library: &Library, rel: &RelPath) -> Result<()> {
-    ensure_no_symlink(library.root(), rel)?;
-    let parts: Vec<&str> = rel.as_str().split('/').collect();
-    let mut current = library.root().to_path_buf();
-    for (index, part) in parts.iter().enumerate() {
-        if !current.is_dir() {
-            break;
-        }
-        let folded = part.to_lowercase();
-        let mut exact = false;
-        let mut folded_other = None;
-        for entry in fs::read_dir(&current)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if name == *part {
-                exact = true;
-            } else if name.to_lowercase() == folded {
-                folded_other = Some(name.to_string());
+fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
+    let abs = item.destination_abs(library.root());
+    let library_scope = item.destination_scope == PathScope::Library;
+    if library_scope {
+        ensure_no_symlink(library.root(), &item.destination)?;
+        let mut current = library.root().to_path_buf();
+        let parts: Vec<&str> = item.destination.as_str().split('/').collect();
+        for (index, part) in parts.iter().enumerate() {
+            check_case_collision(&current, part, &item.destination_key())?;
+            if !current.join(part).exists() {
+                return Ok(());
+            }
+            current.push(part);
+            let meta = fs::symlink_metadata(&current)?;
+            if index + 1 == parts.len() {
+                bail!(coded(
+                    ErrorCode::Conflict,
+                    format!("destination already exists: {}", item.destination_key())
+                ));
+            }
+            if !meta.is_dir() {
+                bail!(coded(
+                    ErrorCode::Conflict,
+                    format!(
+                        "destination path component is not a directory: {}",
+                        item.destination_key()
+                    )
+                ));
             }
         }
-        if let Some(other) = folded_other {
-            bail!(coded(
-                ErrorCode::Conflict,
-                format!(
-                    "case-folded destination collision: {} conflicts with {}",
-                    rel, other
-                )
-            ));
-        }
-        if !exact {
-            break;
-        }
-        current.push(part);
-        let meta = fs::symlink_metadata(&current)?;
-        if index + 1 == parts.len() {
-            bail!(coded(
-                ErrorCode::Conflict,
-                format!("destination already exists: {rel}")
-            ));
-        }
-        if !meta.is_dir() {
-            bail!(coded(
-                ErrorCode::Conflict,
-                format!("destination path component is not a directory: {rel}")
-            ));
-        }
+        return Ok(());
+    }
+    let Some(parent) = abs.parent() else {
+        bail!(coded(ErrorCode::InvalidInput, "destination has no parent"));
+    };
+    if !parent.is_dir() {
+        bail!(coded(
+            ErrorCode::NotFound,
+            format!(
+                "external destination folder is missing: {}",
+                parent.display()
+            )
+        ));
+    }
+    if let Some(name) = abs.file_name().and_then(|n| n.to_str()) {
+        check_case_collision(parent, name, &item.destination_key())?;
+    }
+    if fs::symlink_metadata(&abs).is_ok() {
+        bail!(coded(
+            ErrorCode::Conflict,
+            format!("destination already exists: {}", item.destination_key())
+        ));
     }
     Ok(())
 }
@@ -221,17 +242,21 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
             Prepared::Move => {
                 check_destination_policy(plan, item)?;
                 check_source(library, item)?;
-                if item.source == item.destination {
+                if item.source_scope == item.destination_scope
+                    && item.source_key() == item.destination_key()
+                {
                     bail!(coded(
                         ErrorCode::Conflict,
                         format!("move source equals destination: {}", item.source)
                     ));
                 }
-                check_destination_absent(library, &item.destination)?;
+                check_destination_absent(library, item)?;
             }
             Prepared::InPlace => {
                 check_destination_policy(plan, item)?;
-                if item.source != item.destination {
+                if item.source_scope != item.destination_scope
+                    || item.source_key() != item.destination_key()
+                {
                     bail!(coded(
                         ErrorCode::Conflict,
                         format!("in_place item paths differ: {}", item.source)
@@ -250,7 +275,7 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
         if matches!(
             item.action,
             PlanAction::Move | PlanAction::Copy | PlanAction::InPlace
-        ) && !sources.insert(item.source.folded())
+        ) && !sources.insert(item.source_key().to_lowercase())
         {
             bail!(coded(
                 ErrorCode::Conflict,
@@ -259,7 +284,7 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
         }
         if matches!(item.action, PlanAction::Move | PlanAction::Copy)
             && destinations
-                .insert(item.destination.folded(), index)
+                .insert(item.destination_key().to_lowercase(), index)
                 .is_some()
         {
             bail!(coded(
@@ -296,9 +321,15 @@ fn entry(
         kind: "move".to_string(),
         phase: phase.to_string(),
         item_id: item.item_id.clone(),
-        path_scope: "library".to_string(),
-        src: Some(item.source.as_str().to_string()),
-        dst: Some(item.destination.as_str().to_string()),
+        path_scope: if item.source_scope == PathScope::External
+            || item.destination_scope == PathScope::External
+        {
+            "external".to_string()
+        } else {
+            "library".to_string()
+        },
+        src: Some(item.source_key()),
+        dst: Some(item.destination_key()),
         hash: Some(item.content_hash.clone()),
         status: status.map(str::to_string),
         error: error.map(str::to_string),
@@ -322,7 +353,7 @@ fn op_record(
         seq: 0,
         op_id: op_id.to_string(),
         record: record.to_string(),
-        kind: "sort".to_string(),
+        kind: plan.kind.as_str().to_string(),
         mode: plan.mode.map(|m| m.as_str().to_string()),
         plan_id: plan.plan_id.clone(),
         plan_digest: plan.digest.clone(),
@@ -383,14 +414,11 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
         ));
     }
     let prepared = preflight(library, &plan)?;
-    let has_move = prepared
+    let expected_moves = plan
+        .items
         .iter()
-        .any(|(_, action)| matches!(action, Prepared::Move));
-    let next_revision = if has_move {
-        current_revision + 1
-    } else {
-        current_revision
-    };
+        .filter(|item| item.action == PlanAction::Move)
+        .count() as u64;
     let op_id = format!("op-{}", Uuid::new_v4().simple());
     let started = now_rfc3339()?;
     let mut counts = BTreeMap::new();
@@ -400,7 +428,7 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
             "start",
             &plan,
             "applying",
-            next_revision,
+            current_revision,
             &started,
             None,
             BTreeMap::new(),
@@ -412,7 +440,7 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
     let mut moved = 0u64;
     let mut skipped = 0u64;
     let mut failed = 0u64;
-    let mut errors = Vec::new();
+    let mut errors: Vec<ErrorRecord> = Vec::new();
     let mut stop = false;
 
     for (index, action) in prepared {
@@ -435,7 +463,7 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
             Prepared::InPlace => {
                 if let Err(err) = check_source(library, item) {
                     failed += 1;
-                    errors.push(format!("{}: {err}", item.item_id));
+                    errors.push(item_error(&err, "recheck", &item.source_key()));
                     append_entry(library, |_| {
                         entry(
                             &op_id,
@@ -456,7 +484,7 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
             Prepared::Move => {
                 if let Err(err) = check_source(library, item) {
                     failed += 1;
-                    errors.push(format!("{}: {err}", item.id_prefix()));
+                    errors.push(item_error(&err, "source_recheck", &item.source_key()));
                     append_entry(library, |_| {
                         entry(
                             &op_id,
@@ -469,9 +497,13 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
                     stop = true;
                     continue;
                 }
-                if let Err(err) = check_destination_absent(library, &item.destination) {
+                if let Err(err) = check_destination_absent(library, item) {
                     failed += 1;
-                    errors.push(format!("{}: {err}", item.id_prefix()));
+                    errors.push(item_error(
+                        &err,
+                        "destination_recheck",
+                        &item.destination_key(),
+                    ));
                     append_entry(library, |_| {
                         entry(
                             &op_id,
@@ -485,8 +517,8 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
                     continue;
                 }
                 append_entry(library, |_| entry(&op_id, item, "intent", None, None))?;
-                let src = library.to_absolute(&item.source);
-                let dst = library.to_absolute(&item.destination);
+                let src = item.source_abs(library.root());
+                let dst = item.destination_abs(library.root());
                 match fsutil::move_no_replace(&src, &dst) {
                     Ok(()) => {
                         let verified = fs::symlink_metadata(&dst).is_ok()
@@ -501,18 +533,33 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
                             })?;
                         } else {
                             failed += 1;
-                            let msg =
-                                format!("destination verification failed: {}", item.destination);
-                            errors.push(format!("{}: {msg}", item.id_prefix()));
+                            let err = coded(
+                                ErrorCode::SourceChanged,
+                                format!(
+                                    "destination verification failed: {}",
+                                    item.destination_key()
+                                ),
+                            );
+                            errors.push(item_error(
+                                &err,
+                                "verify_destination",
+                                &item.destination_key(),
+                            ));
                             append_entry(library, |_| {
-                                entry(&op_id, item, "result", Some("failed"), Some(&msg))
+                                entry(
+                                    &op_id,
+                                    item,
+                                    "result",
+                                    Some("failed"),
+                                    Some(&err.to_string()),
+                                )
                             })?;
                             stop = true;
                         }
                     }
                     Err(err) => {
                         failed += 1;
-                        errors.push(format!("{}: {err}", item.id_prefix()));
+                        errors.push(item_error(&err, "move", &item.source_key()));
                         append_entry(library, |_| {
                             entry(
                                 &op_id,
@@ -537,6 +584,11 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
     } else {
         "applied"
     };
+    let final_revision = if moved > 0 {
+        current_revision + 1
+    } else {
+        current_revision
+    };
     let finished = now_rfc3339()?;
     append_operation(library, |_| {
         Ok(op_record(
@@ -544,19 +596,31 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
             "finish",
             &plan,
             final_state,
-            next_revision,
+            final_revision,
             &started,
             Some(finished.clone()),
             counts.clone(),
         ))
     })?;
-    library.write_revision(next_revision)?;
+    if final_revision != current_revision {
+        library.write_revision(final_revision)?;
+    }
     let plan_status = match final_state {
         "applied" => PlanStatus::Applied,
         "partial" => PlanStatus::Partial,
         _ => PlanStatus::Failed,
     };
     set_plan_status(library, &plan.plan_id, plan_status, Some(&op_id))?;
+    if plan.kind == PlanKind::Undo
+        && let Some(target) = plan.undo_of.as_deref()
+    {
+        crate::undo_plan::mark_operation_undone(
+            library,
+            target,
+            &plan,
+            failed == 0 && moved == expected_moves,
+        )?;
+    }
     Ok(ApplyReport {
         operation_id: op_id,
         plan_id: plan.plan_id,
@@ -570,15 +634,46 @@ pub fn apply_plan(library: &Library, target: &str) -> Result<ApplyReport> {
     })
 }
 
-impl PlanItem {
-    fn id_prefix(&self) -> &str {
-        &self.item_id
+fn cleanup_temp_files(library: &Library) -> Result<()> {
+    let managed = library.root().join("Sift");
+    if !managed.is_dir() {
+        return Ok(());
     }
+    let mut changed_dirs = HashSet::new();
+    for entry in WalkDir::new(&managed)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(std::result::Result::ok)
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if !fsutil::is_tmp_name(&name) {
+            continue;
+        }
+        match fs::remove_file(entry.path()) {
+            Ok(()) => {
+                if let Some(parent) = entry.path().parent() {
+                    changed_dirs.insert(parent.to_path_buf());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err.into());
+            }
+        }
+    }
+    for dir in changed_dirs {
+        fsutil::sync_dir(&dir)?;
+    }
+    Ok(())
 }
 
 /// Reconcile interrupted apply operations. Never removes a source file to make
 /// an operation look complete.
 pub fn reconcile(library: &Library) -> Result<()> {
+    cleanup_temp_files(library)?;
     let operations = read_operations(library)?;
     if operations.is_empty() {
         return Ok(());
@@ -591,22 +686,84 @@ pub fn reconcile(library: &Library) -> Result<()> {
     for record in latest.values() {
         max_revision = max_revision.max(record.revision);
     }
-    for record in latest.values().filter(|r| r.state == "applying") {
+    let applying: Vec<OperationRecord> = latest
+        .values()
+        .filter(|record| record.state == "applying")
+        .cloned()
+        .collect();
+    for record in applying {
         let entries = read_entries(library)?;
-        let mut intents: HashSet<String> = HashSet::new();
-        let mut results: HashSet<String> = HashSet::new();
-        for e in entries.iter().filter(|e| e.op_id == record.op_id) {
-            match e.phase.as_str() {
-                "intent" => {
-                    intents.insert(e.item_id.clone());
+        if record.kind == "one_by_one" || record.plan_id.is_empty() {
+            let results: HashSet<String> = entries
+                .iter()
+                .filter(|e| e.op_id == record.op_id && e.phase == "result")
+                .map(|e| e.item_id.clone())
+                .collect();
+            for e in entries
+                .iter()
+                .filter(|e| e.op_id == record.op_id && e.phase == "intent")
+            {
+                if results.contains(&e.item_id) {
+                    continue;
                 }
-                "result" => {
-                    results.insert(e.item_id.clone());
-                }
-                _ => {}
+                let src = e.src.as_deref().unwrap_or("");
+                let dst = e.dst.as_deref().unwrap_or("");
+                let hash = e.hash.as_deref().unwrap_or("");
+                let check = |p: &str| {
+                    Path::new(p).is_file()
+                        && crate::scan::hash_file(Path::new(p))
+                            .map(|h| format!("blake3:{h}"))
+                            .is_ok_and(|h| h == hash)
+                };
+                let status = if check(dst) && !check(src) {
+                    "ok"
+                } else {
+                    "failed"
+                };
+                append_entry(library, |_| {
+                    Ok(EntryRecord {
+                        seq: 0,
+                        op_id: record.op_id.clone(),
+                        kind: "move".into(),
+                        phase: "result".into(),
+                        item_id: e.item_id.clone(),
+                        path_scope: e.path_scope.clone(),
+                        src: e.src.clone(),
+                        dst: e.dst.clone(),
+                        hash: e.hash.clone(),
+                        status: Some(status.into()),
+                        error: None,
+                        ts: now_rfc3339()?,
+                        checksum: String::new(),
+                    })
+                })?;
             }
+            let rev = library.read_revision()?;
+            append_operation(library, |_| {
+                Ok(OperationRecord {
+                    seq: 0,
+                    op_id: record.op_id.clone(),
+                    record: "finish".into(),
+                    kind: record.kind.clone(),
+                    mode: record.mode.clone(),
+                    plan_id: String::new(),
+                    plan_digest: String::new(),
+                    state: "applied".into(),
+                    revision: rev,
+                    started: record.started.clone(),
+                    finished: Some(now_rfc3339()?),
+                    counts: record.counts.clone(),
+                    checksum: String::new(),
+                })
+            })?;
+            continue;
         }
         let plan = load_stored_plan(library, &record.plan_id)?;
+        let results: HashSet<String> = entries
+            .iter()
+            .filter(|e| e.op_id == record.op_id && e.phase == "result")
+            .map(|e| e.item_id.clone())
+            .collect();
         for e in entries
             .iter()
             .filter(|e| e.op_id == record.op_id && e.phase == "intent")
@@ -624,8 +781,8 @@ pub fn reconcile(library: &Library) -> Result<()> {
                         "journal references missing plan item",
                     )
                 })?;
-            let src = library.to_absolute(&item.source);
-            let dst = library.to_absolute(&item.destination);
+            let src = item.source_abs(library.root());
+            let dst = item.destination_abs(library.root());
             let hash = item.content_hash.as_str();
             let check = |p: &Path| {
                 p.is_file()
@@ -653,23 +810,72 @@ pub fn reconcile(library: &Library) -> Result<()> {
                 entry(&record.op_id, item, "result", Some(status), err)
             })?;
         }
-        let finished = now_rfc3339()?;
+        let entries = read_entries(library)?;
+        let mut moved = 0u64;
+        let mut skipped = 0u64;
+        let mut failed = 0u64;
+        let mut ok_ids = HashSet::new();
+        for e in entries
+            .iter()
+            .filter(|e| e.op_id == record.op_id && e.phase == "result")
+        {
+            match e.status.as_deref() {
+                Some("ok") => {
+                    moved += 1;
+                    ok_ids.insert(e.item_id.as_str());
+                }
+                Some("failed") => failed += 1,
+                Some(_) => skipped += 1,
+                None => {}
+            }
+        }
+        let all_moves_done = plan
+            .items
+            .iter()
+            .filter(|item| item.action == PlanAction::Move)
+            .all(|item| ok_ids.contains(item.item_id.as_str()));
+        let state = if failed == 0 && all_moves_done {
+            "applied"
+        } else if moved > 0 {
+            "partial"
+        } else {
+            "failed"
+        };
+        let revision = if moved > 0 {
+            record.revision.saturating_add(1)
+        } else {
+            record.revision
+        };
         let mut counts = BTreeMap::new();
-        counts.insert("failed".into(), 1);
+        counts.insert("moved".into(), moved);
+        counts.insert("skipped".into(), skipped);
+        counts.insert("failed".into(), failed);
+        let finished = now_rfc3339()?;
         append_operation(library, |_| {
             Ok(op_record(
                 &record.op_id,
                 "finish",
                 &plan,
-                "partial",
-                record.revision,
+                state,
+                revision,
                 &record.started,
                 Some(finished.clone()),
                 counts.clone(),
             ))
         })?;
+        max_revision = max_revision.max(revision);
+        let status = match state {
+            "applied" => PlanStatus::Applied,
+            "partial" => PlanStatus::Partial,
+            _ => PlanStatus::Failed,
+        };
+        if plan.kind == PlanKind::Undo
+            && let Some(target) = plan.undo_of.as_deref()
+        {
+            crate::undo_plan::mark_operation_undone(library, target, &plan, state == "applied")?;
+        }
         let mut updated = plan;
-        updated.status = PlanStatus::Partial;
+        updated.status = status;
         updated.operation_id = Some(record.op_id.clone());
         replace_plan(library, &updated)?;
     }
@@ -679,7 +885,9 @@ pub fn reconcile(library: &Library) -> Result<()> {
     for record in operations {
         latest.insert(record.op_id.clone(), record);
     }
-    max_revision = max_revision.max(latest.values().map(|r| r.revision).max().unwrap_or(0));
+    for record in latest.values() {
+        max_revision = max_revision.max(record.revision);
+    }
     for record in latest.values().filter(|r| r.record == "finish") {
         if let Ok(plan) = load_stored_plan(library, &record.plan_id)
             && plan.status == PlanStatus::Applying

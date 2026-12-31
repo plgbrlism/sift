@@ -11,7 +11,7 @@ use sift_media_core::plan::{
     Granularity, Layout, PlanFile, PlanStatus, load_stored_plan, replace_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan;
-use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
+use sift_media_core::undo_plan::prepare_undo;
 
 fn fixture(tag: &str) -> (PathBuf, Library) {
     let root = std::env::temp_dir().join(format!(
@@ -49,7 +49,7 @@ fn begin(lib: &Library, plan: &mut PlanFile, op_id: &str) {
             plan_id: plan.plan_id.clone(),
             plan_digest: plan.digest.clone(),
             state: "applying".into(),
-            revision: plan.base_revision + 1,
+            revision: plan.base_revision,
             started: "2026-12-31T00:00:00Z".into(),
             finished: None,
             counts: BTreeMap::new(),
@@ -96,7 +96,7 @@ fn reconcile_settles_completed_move_without_deleting_anything() {
 
     let reopened = Library::open_for_write(&root).unwrap();
     let plan = load_stored_plan(&reopened, &plan.plan_id).unwrap();
-    assert_eq!(plan.status, PlanStatus::Partial);
+    assert_eq!(plan.status, PlanStatus::Applied);
     assert!(reopened.to_absolute(&item.destination).is_file());
     assert!(!reopened.to_absolute(&item.source).exists());
     assert_eq!(reopened.read_revision().unwrap(), 1);
@@ -111,7 +111,6 @@ fn reconcile_settles_completed_move_without_deleting_anything() {
     assert_eq!(report.failed, 0);
     assert!(reopened.to_absolute(&item.source).is_file());
     assert!(!reopened.to_absolute(&item.destination).exists());
-    mark_operation_undone(&reopened, op_id, &undo_plan, true).unwrap();
     let latest = read_operations(&reopened)
         .unwrap()
         .into_iter()
@@ -142,7 +141,56 @@ fn reconcile_keeps_source_when_intent_was_written_before_move() {
             .count(),
         1
     );
-    assert_eq!(reopened.read_revision().unwrap(), 1);
+    assert_eq!(
+        load_stored_plan(&reopened, &plan.plan_id).unwrap().status,
+        PlanStatus::Failed
+    );
+    assert_eq!(reopened.read_revision().unwrap(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reconcile_cleans_sift_temps_without_touching_user_files() {
+    let (root, lib) = fixture("temps");
+    drop(lib);
+    fs::create_dir_all(root.join("Sift/Dates/tmp")).unwrap();
+    fs::write(root.join("Sift/Dates/tmp/.sift-tmp-11-0"), b"partial").unwrap();
+    fs::write(root.join("Sift/.sift/.sift-tmp-11-0"), b"stale").unwrap();
+    fs::write(root.join("Pictures/.sift-tmp-user"), b"user").unwrap();
+
+    let reopened = Library::open_for_write(&root).unwrap();
+    assert!(!root.join("Sift/Dates/tmp/.sift-tmp-11-0").exists());
+    assert!(!root.join("Sift/.sift/.sift-tmp-11-0").exists());
+    assert_eq!(
+        fs::read(root.join("Pictures/.sift-tmp-user")).unwrap(),
+        b"user"
+    );
+    drop(reopened);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reconcile_keeps_both_files_when_source_and_destination_both_match() {
+    let (root, lib) = fixture("both");
+    let mut plan = load_stored_plan(&lib, &create_plan_id(&lib)).unwrap();
+    let op_id = "op-test-both";
+    begin(&lib, &mut plan, op_id);
+    intent(&lib, op_id, &plan);
+    let item = &plan.items[0];
+    let dst = lib.to_absolute(&item.destination);
+    fs::create_dir_all(dst.parent().unwrap()).unwrap();
+    fs::copy(lib.to_absolute(&item.source), &dst).unwrap();
+    drop(lib);
+
+    let reopened = Library::open_for_write(&root).unwrap();
+    assert!(reopened.to_absolute(&item.source).is_file());
+    assert!(reopened.to_absolute(&item.destination).is_file());
+    assert_eq!(reopened.read_revision().unwrap(), 0);
+    assert_eq!(
+        load_stored_plan(&reopened, &plan.plan_id).unwrap().status,
+        PlanStatus::Failed
+    );
+    drop(reopened);
     fs::remove_dir_all(root).unwrap();
 }
 

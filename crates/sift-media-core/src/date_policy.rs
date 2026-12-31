@@ -87,6 +87,22 @@ impl DatePolicy {
         &self.zone_name
     }
 
+    pub fn local_datetime(&self, unix_secs: i64) -> Option<(String, String)> {
+        let ts = Timestamp::from_second(unix_secs).ok()?;
+        let local = ts.to_zoned_datetime(self.zone.clone());
+        let date = local.date().to_string();
+        if date.as_str() < self.metadata_min.as_str() || date.as_str() > self.today.as_str() {
+            return None;
+        }
+        let dt = local.datetime().to_string();
+        let dt = dt.get(..19).unwrap_or(&dt).to_string();
+        Some((date, dt))
+    }
+
+    pub fn date_in_file_range(&self, date: &str) -> bool {
+        date >= self.metadata_min.as_str() && date <= self.today.as_str()
+    }
+
     pub fn resolve(&self, path: &std::path::Path, kind: Kind) -> Capture {
         match kind {
             Kind::Image => {

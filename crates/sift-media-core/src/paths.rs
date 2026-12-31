@@ -139,6 +139,7 @@ pub fn is_protected(rel: &RelPath) -> bool {
         "sift/duplicates/staged",
         "sift/tags",
         "sift/groups",
+        "sift/onebyone",
     ];
     protected
         .iter()

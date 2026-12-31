@@ -166,6 +166,58 @@ fn legacy_plan_is_rejected_and_untouched() {
 }
 
 #[test]
+fn fresh_cli_reset_leaves_old_state_and_legacy_plan_untouched() {
+    let dir = temp_dir("fresh-reset");
+    let root = dir.join("library");
+    let old_state = dir.join("old-state");
+    fs::create_dir_all(root.join("Pictures")).unwrap();
+    let media = root.join("Pictures/IMG_20261209_101500.jpg");
+    fs::write(&media, b"phone-photo").unwrap();
+    fs::create_dir_all(old_state.join("manifests")).unwrap();
+    fs::write(old_state.join("catalog.sqlite"), b"old-catalog").unwrap();
+    fs::write(
+        old_state.join("manifests/dates.plan.json"),
+        b"{\"schema_version\":1,\"digest\":\"legacy\"}",
+    )
+    .unwrap();
+    let legacy_plan = root.join("dates.plan.json");
+    fs::write(
+        &legacy_plan,
+        b"{\"schema_version\":1,\"digest\":\"legacy\"}",
+    )
+    .unwrap();
+    let old_before = snapshot(&old_state);
+    let legacy_before = fs::read(&legacy_plan).unwrap();
+
+    let out = run(&["library", "init", root.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let out = run(&[
+        "--library",
+        root.to_str().unwrap(),
+        "plan",
+        "create",
+        "--mode",
+        "date",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let plan_id = parse(&out)["data"]["plan_id"].as_str().unwrap().to_string();
+    let out = run(&[
+        "--library",
+        root.to_str().unwrap(),
+        "plan",
+        "apply",
+        &plan_id,
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        root.join("Sift/Dates/2026-12/week-2/IMG_20261209_101500.jpg")
+            .is_file()
+    );
+    assert_eq!(snapshot(&old_state), old_before);
+    assert_eq!(fs::read(&legacy_plan).unwrap(), legacy_before);
+}
+
+#[test]
 fn photo_sorter_run_records_are_not_imported_and_media_scans_normally() {
     let dir = temp_dir("sorter");
     let root = dir.join("library");

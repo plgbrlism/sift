@@ -23,6 +23,14 @@ pub struct LibraryDefaults {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct OneByOneSlot {
+    pub name: String,
+    pub path: String,
+    pub scope: crate::plan::PathScope,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct LibraryMeta {
     pub schema_version: u32,
     pub library_id: String,
@@ -33,7 +41,7 @@ pub struct LibraryMeta {
     pub managed_tree: String,
     pub state_dir: String,
     pub defaults: LibraryDefaults,
-    pub one_by_one_slots: Vec<String>,
+    pub one_by_one_slots: Vec<OneByOneSlot>,
 }
 
 pub fn now_rfc3339() -> Result<String> {
@@ -159,17 +167,29 @@ impl Library {
         }
         let text = fs::read_to_string(&meta_path)
             .with_context(|| format!("read {}", meta_path.display()))?;
-        let meta: LibraryMeta = serde_json::from_str(&text)
+        let raw: serde_json::Value = serde_json::from_str(&text)
             .with_context(|| format!("parse {}", meta_path.display()))?;
-        if meta.schema_version > LIBRARY_SCHEMA_VERSION {
+        let version = raw
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| {
+                coded(
+                    ErrorCode::InvalidInput,
+                    "library.json has no valid schema_version",
+                )
+            })?;
+        if version > LIBRARY_SCHEMA_VERSION {
             bail!(coded(
                 ErrorCode::InvalidInput,
                 format!(
-                    "library state schema {} is newer than this sift ({}); update sift; state is read-only",
-                    meta.schema_version, LIBRARY_SCHEMA_VERSION
+                    "library state schema {version} is newer than this sift ({}); update sift; state is read-only",
+                    LIBRARY_SCHEMA_VERSION
                 )
             ));
         }
+        let meta: LibraryMeta = serde_json::from_value(raw)
+            .with_context(|| format!("parse {}", meta_path.display()))?;
         if meta.schema_version != LIBRARY_SCHEMA_VERSION {
             bail!(coded(
                 ErrorCode::InvalidInput,
@@ -270,6 +290,90 @@ impl Library {
     fn reconcile_interrupted(&self) -> Result<()> {
         crate::plan_apply::reconcile(self)
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct LibraryInspection {
+    pub root: String,
+    pub schema_version: u32,
+    pub supported_schema_version: u32,
+    pub read_only: bool,
+    pub update_required: bool,
+    pub library: serde_json::Value,
+    pub revision: Option<u64>,
+    pub message: Option<String>,
+}
+
+/// Inspect a library without modifying state. Newer schema versions remain
+/// readable here but every mutating command refuses through `Library::open`.
+pub fn inspect_library(root: &Path) -> Result<LibraryInspection> {
+    if !root.is_dir() {
+        bail!(coded(
+            ErrorCode::NotFound,
+            format!("library root not found: {}", root.display())
+        ));
+    }
+    let root = root
+        .canonicalize()
+        .unwrap_or_else(|_| fsutil::resolve_existing(root));
+    for rel in ["Sift", "Sift/.sift", "Sift/.sift/library.json"] {
+        crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
+    }
+    let state = root.join("Sift").join(".sift");
+    let meta_path = state.join("library.json");
+    if !meta_path.is_file() {
+        bail!(coded(
+            ErrorCode::NotFound,
+            format!(
+                "not a 1.0 library: {} has no Sift/.sift/library.json; run `sift library init {}` on an unowned folder",
+                root.display(),
+                root.display()
+            )
+        ));
+    }
+    let text =
+        fs::read_to_string(&meta_path).with_context(|| format!("read {}", meta_path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).with_context(|| format!("parse {}", meta_path.display()))?;
+    let schema_version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| {
+            coded(
+                ErrorCode::InvalidInput,
+                "library.json has no valid schema_version",
+            )
+        })?;
+    if schema_version > LIBRARY_SCHEMA_VERSION {
+        let revision = fs::read_to_string(state.join("revision"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        return Ok(LibraryInspection {
+            root: root.display().to_string(),
+            schema_version,
+            supported_schema_version: LIBRARY_SCHEMA_VERSION,
+            read_only: true,
+            update_required: true,
+            library: value,
+            revision,
+            message: Some(format!(
+                "library state schema {schema_version} is newer than this sift ({}); update sift; state is read-only",
+                LIBRARY_SCHEMA_VERSION
+            )),
+        });
+    }
+    let library = Library::open(&root)?;
+    Ok(LibraryInspection {
+        root: root.display().to_string(),
+        schema_version,
+        supported_schema_version: LIBRARY_SCHEMA_VERSION,
+        read_only: false,
+        update_required: false,
+        library: serde_json::to_value(library.meta())?,
+        revision: Some(library.read_revision()?),
+        message: None,
+    })
 }
 
 pub fn validate_plan_id(plan_id: &str) -> Result<()> {

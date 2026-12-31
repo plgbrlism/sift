@@ -1,3 +1,4 @@
+use crate::paths::RelPath;
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -98,6 +99,9 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
             )
         ));
     }
+    if target.plan_id.is_empty() {
+        return prepare_one_by_one_undo(library, &target);
+    }
     let original_plan = load_stored_plan(library, &target.plan_id)?;
     let mut completed = BTreeMap::<String, ()>::new();
     for e in read_entries(library)?
@@ -181,9 +185,12 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
             mtime_ns: item.mtime_ns,
             capture_date: item.capture_date.clone(),
             capture_source: item.capture_source.clone(),
+            capture_datetime: item.capture_datetime.clone(),
             group_id: None,
             destination: dst_rel,
             destination_scope: item.source_scope,
+            source_external: None,
+            destination_external: None,
             action,
             reason: format!("undo.{}", target.op_id),
             warnings: item_warnings,
@@ -203,9 +210,159 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
     warnings.sort();
     warnings.dedup();
     let revision = library.read_revision()?;
-    let plan = PlanFile::new_undo(&library_id, revision, items, warnings)?;
+    let plan = PlanFile::new_undo(&library_id, revision, &target.op_id, items, warnings)?;
     store_new_plan(library, &plan)?;
     Ok((target.op_id, plan))
+}
+
+fn prepare_one_by_one_undo(
+    library: &Library,
+    target: &OperationRecord,
+) -> Result<(String, PlanFile)> {
+    use crate::plan::{PathScope, PlanAction, PlanFile, PlanItem};
+    use std::collections::HashMap;
+    struct Chain {
+        original: String,
+        current: String,
+        hash: String,
+        kind: String,
+    }
+    let mut chains: HashMap<String, Chain> = HashMap::new();
+    for e in read_entries(library)?.into_iter().filter(|e| {
+        e.op_id == target.op_id && e.phase == "result" && e.status.as_deref() == Some("ok")
+    }) {
+        let (Some(src), Some(dst), Some(hash)) = (e.src.clone(), e.dst.clone(), e.hash.clone())
+        else {
+            continue;
+        };
+        let entry = chains.entry(e.item_id.clone()).or_insert_with(|| Chain {
+            original: src.clone(),
+            current: dst.clone(),
+            hash: hash.clone(),
+            kind: "file".into(),
+        });
+        entry.current = dst;
+    }
+    let mut items = Vec::new();
+    let mut warnings = Vec::new();
+    for (_id, c) in chains {
+        if c.current == c.original {
+            continue;
+        }
+        let abs_of = |s: &str| -> std::path::PathBuf {
+            let p = std::path::PathBuf::from(s);
+            if p.is_absolute() {
+                p
+            } else {
+                library.root().join(p)
+            }
+        };
+        let src_abs = abs_of(&c.current);
+        let dst_abs = abs_of(&c.original);
+        let src_ok = fs::metadata(&src_abs).map(|m| m.is_file()).unwrap_or(false);
+        let dst_occupied = fs::symlink_metadata(&dst_abs).is_ok();
+        let (action, msg) = if !src_ok {
+            (
+                PlanAction::Blocked,
+                format!("undo source is missing: {}", c.current),
+            )
+        } else if dst_occupied {
+            (
+                PlanAction::Blocked,
+                format!("original path is occupied: {}", c.original),
+            )
+        } else {
+            (PlanAction::Move, String::new())
+        };
+        let meta = fs::metadata(&src_abs).ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime_ns = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+            .unwrap_or(0);
+        let src_path = std::path::PathBuf::from(&c.current);
+        let dst_path = std::path::PathBuf::from(&c.original);
+        let (source, source_scope, source_external) = if src_path.is_absolute() {
+            let name = src_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            (
+                RelPath::parse(name)?,
+                PathScope::External,
+                Some(c.current.clone()),
+            )
+        } else {
+            (RelPath::parse(&c.current)?, PathScope::Library, None)
+        };
+        let (destination, destination_scope, destination_external) = if dst_path.is_absolute() {
+            let name = dst_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            (
+                RelPath::parse(name)?,
+                PathScope::External,
+                Some(c.original.clone()),
+            )
+        } else {
+            (RelPath::parse(&c.original)?, PathScope::Library, None)
+        };
+        let mut h = blake3::Hasher::new();
+        h.update(target.op_id.as_bytes());
+        h.update(b"\0");
+        h.update(c.current.as_bytes());
+        h.update(b"\0");
+        h.update(c.hash.as_bytes());
+        let iid = format!("i-{}", &h.finalize().to_hex()[..32]);
+        if c.hash.is_empty() {
+            warnings.push(format!("missing content hash for {}", c.current));
+        }
+        let mut item_warnings = Vec::new();
+        if !msg.is_empty() {
+            item_warnings.push(msg.clone());
+            warnings.push(msg);
+        }
+        items.push(PlanItem {
+            item_id: iid,
+            source,
+            source_scope,
+            kind: c.kind,
+            content_hash: c.hash,
+            size,
+            mtime_ns,
+            capture_date: None,
+            capture_source: None,
+            capture_datetime: None,
+            group_id: None,
+            destination,
+            destination_scope,
+            source_external,
+            destination_external,
+            action,
+            reason: format!("undo.{}", target.op_id),
+            warnings: item_warnings,
+        });
+    }
+    if items.is_empty() {
+        bail!(coded(
+            ErrorCode::Conflict,
+            "operation has no live moves to undo"
+        ));
+    }
+    warnings.sort();
+    warnings.dedup();
+    let revision = library.read_revision()?;
+    let plan = PlanFile::new_undo(
+        &library.meta().library_id,
+        revision,
+        &target.op_id,
+        items,
+        warnings,
+    )?;
+    store_new_plan(library, &plan)?;
+    Ok((target.op_id.clone(), plan))
 }
 
 pub fn mark_operation_undone(

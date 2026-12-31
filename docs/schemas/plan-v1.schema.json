@@ -23,34 +23,86 @@
     "digest"
   ],
   "properties": {
-    "schema": { "const": "sift.plan" },
-    "schema_version": { "const": 1 },
-    "plan_id": { "type": "string", "pattern": "^p-[A-Za-z0-9_-]+$" },
-    "kind": { "enum": ["sort", "dedup", "clean", "undo"] },
-    "created_at": { "type": "string", "format": "date-time" },
-    "core_version": { "type": "string" },
-    "library_id": { "type": "string", "minLength": 1 },
-    "base_revision": { "type": "integer", "minimum": 0 },
+    "schema": {
+      "const": "sift.plan"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^p-[A-Za-z0-9_-]+$"
+    },
+    "kind": {
+      "enum": [
+        "sort",
+        "dedup",
+        "clean",
+        "undo"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "core_version": {
+      "type": "string"
+    },
+    "library_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "undo_of": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "mode": {
-      "enum": ["date.calendar", "date.smart_days", null]
+      "enum": [
+        "date.calendar",
+        "date.smart_days",
+        "events",
+        "location",
+        "camera",
+        "type",
+        "extension",
+        "any_files.date_calendar",
+        "any_files.date_smart_days",
+        null
+      ]
     },
     "options": {
       "oneOf": [
-        { "type": "null" },
-        { "$ref": "#/$defs/options" }
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/options"
+        }
       ]
     },
     "groups": {
       "type": "array",
-      "items": { "$ref": "#/$defs/group" }
+      "items": {
+        "$ref": "#/$defs/group"
+      }
     },
     "items": {
       "type": "array",
-      "items": { "$ref": "#/$defs/item" }
+      "items": {
+        "$ref": "#/$defs/item"
+      }
     },
     "warnings": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "status": {
       "enum": [
@@ -65,27 +117,76 @@
         "expired"
       ]
     },
-    "operation_id": { "type": ["string", "null"] },
-    "digest": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" }
+    "operation_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^blake3:[0-9a-f]{64}$"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/issue"
+      }
+    }
   },
   "$defs": {
     "relativePath": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[^/\\\\][^\\\\]*$",
-      "description": "UTF-8 library-relative path with forward slashes, no traversal components, no NUL or control characters."
+      "pattern": "^(?!\\.{1,2}(?:/|$))(?!.*/\\.{1,2}(?:/|$))[^/\\\\\\x00-\\x1F\\x7F:]+(?:/[^/\\\\\\x00-\\x1F\\x7F:]+)*$",
+      "description": "UTF-8 library-relative path with forward slashes, no traversal components, no NUL or control characters, no drive-like colon."
     },
     "options": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["granularity", "layout", "time_zone", "day_names"],
+      "required": [],
       "properties": {
-        "granularity": { "enum": ["year", "month", "week", null] },
-        "layout": { "enum": ["flat", "preserve", null] },
-        "time_zone": { "type": "string", "minLength": 1 },
+        "granularity": {
+          "enum": [
+            "year",
+            "month",
+            "week",
+            null
+          ]
+        },
+        "layout": {
+          "enum": [
+            "flat",
+            "preserve",
+            null
+          ]
+        },
+        "time_zone": {
+          "type": "string",
+          "minLength": 1
+        },
         "day_names": {
           "type": "object",
-          "additionalProperties": { "type": "string" }
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "gap_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "min_files": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1000
+        },
+        "date_source": {
+          "enum": [
+            "modified",
+            "created",
+            null
+          ]
         }
       }
     },
@@ -101,12 +202,26 @@
         "item_count"
       ],
       "properties": {
-        "group_id": { "type": "string", "minLength": 1 },
-        "label": { "type": "string" },
-        "destination": { "$ref": "#/$defs/relativePath" },
-        "editable": { "type": "boolean" },
-        "mergeable": { "type": "boolean" },
-        "item_count": { "type": "integer", "minimum": 0 }
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "destination": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "mergeable": {
+          "type": "boolean"
+        },
+        "item_count": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "item": {
@@ -130,25 +245,116 @@
         "warnings"
       ],
       "properties": {
-        "item_id": { "type": "string", "minLength": 1 },
-        "source": { "$ref": "#/$defs/relativePath" },
-        "source_scope": { "enum": ["library", "external"] },
-        "kind": { "type": "string" },
-        "content_hash": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" },
-        "size": { "type": "integer", "minimum": 0 },
-        "mtime_ns": { "type": "integer" },
-        "capture_date": { "type": ["string", "null"] },
-        "capture_source": { "type": ["string", "null"] },
-        "group_id": { "type": ["string", "null"] },
-        "destination": { "$ref": "#/$defs/relativePath" },
-        "destination_scope": { "enum": ["library", "external"] },
-        "action": {
-          "enum": ["move", "copy", "skip", "exclude", "in_place", "blocked"]
+        "item_id": {
+          "type": "string",
+          "minLength": 1
         },
-        "reason": { "type": "string" },
+        "source": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "source_scope": {
+          "enum": [
+            "library",
+            "external"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^blake3:[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mtime_ns": {
+          "type": "integer"
+        },
+        "capture_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capture_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destination": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "destination_scope": {
+          "enum": [
+            "library",
+            "external"
+          ]
+        },
+        "action": {
+          "enum": [
+            "move",
+            "copy",
+            "skip",
+            "exclude",
+            "in_place",
+            "blocked"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
         "warnings": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
+        },
+        "capture_datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_external": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destination_external": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
         }
       }
     }

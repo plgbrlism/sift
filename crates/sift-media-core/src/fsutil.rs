@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::error::{ErrorCode, coded};
 use std::fs::{self, File, OpenOptions};
@@ -353,9 +353,45 @@ pub fn copy_create_new(src: &Path, dst: &Path) -> Result<()> {
     res
 }
 
+fn place_tmp_no_replace(tmp: &Path, dst: &Path) -> Result<()> {
+    match rename_no_replace(tmp, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if is_exists_error(&e) => {
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            ));
+        }
+        Err(_) => {}
+    }
+    match fs::hard_link(tmp, dst) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+            return Ok(());
+        }
+        Err(e) if is_exists_error(&e) || e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            ));
+        }
+        Err(_) => {}
+    }
+    copy_create_new(tmp, dst)?;
+    let _ = fs::remove_file(tmp);
+    Ok(())
+}
+
+fn remove_own_destination(dst: &Path) {
+    let _ = fs::remove_file(dst);
+    if let Some(parent) = dst.parent() {
+        let _ = sync_dir(parent);
+    }
+}
+
 /// Move a regular file to a new path without replacing an existing destination.
-/// Uses atomic no-replace rename first, then same-fs hardlink+unlink, else
-/// exclusive create copy + fsync + unlink source.
+/// Uses atomic no-replace rename first, then a synced temporary copy that is
+/// verified before placement and before the source is removed.
 #[cfg(unix)]
 pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
     create_parent(dst)?;
@@ -378,54 +414,53 @@ pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
         }
         Err(_) => {}
     }
-    match fs::hard_link(src, dst) {
-        Ok(()) => {
-            if let Some(p) = dst.parent() {
-                sync_dir(p)?;
-            }
-            fs::remove_file(src).with_context(|| format!("remove {}", src.display()))?;
-            if let Some(p) = &src_parent {
-                sync_dir(p)?;
-            }
-            return Ok(());
+    let src_hash =
+        crate::scan::hash_file(src).with_context(|| format!("hash source {}", src.display()))?;
+    let tmp = tmp_path(dst);
+    let res = (|| -> Result<()> {
+        copy_to_new_tmp(src, &tmp)?;
+        let tmp_hash = crate::scan::hash_file(&tmp)
+            .with_context(|| format!("hash temporary copy {}", tmp.display()))?;
+        if tmp_hash != src_hash {
+            bail!("temporary copy verification failed for {}", dst.display());
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(coded(
-                ErrorCode::Conflict,
-                format!("destination exists: {}", dst.display()),
-            ));
+        place_tmp_no_replace(&tmp, dst)?;
+        if let Some(parent) = dst.parent() {
+            sync_dir(parent)?;
         }
-        Err(_) => {}
+        let dst_hash = crate::scan::hash_file(dst)
+            .with_context(|| format!("hash destination {}", dst.display()))?;
+        if dst_hash != src_hash {
+            remove_own_destination(dst);
+            bail!("destination verification failed for {}", dst.display());
+        }
+        if let Err(e) = fs::remove_file(src) {
+            remove_own_destination(dst);
+            return Err(e).with_context(|| format!("remove {}", src.display()));
+        }
+        if let Some(parent) = &src_parent {
+            sync_dir(parent)?;
+        }
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    copy_create_new(src, dst)?;
-    if let Some(p) = dst.parent() {
-        sync_dir(p)?;
-    }
-    if let Err(e) = fs::remove_file(src) {
-        let _ = fs::remove_file(dst);
-        return Err(e).with_context(|| format!("remove {}", src.display()));
-    }
-    if let Some(p) = &src_parent {
-        sync_dir(p)?;
-    }
-    Ok(())
+    res
 }
 
-/// No-replace placement: copy to a synced temp, then rename into place.
-/// Never hardlinks or replaces an existing destination.
+/// No-replace placement: copy to a synced temp, then place into destination.
+/// Never overwrites an existing destination.
 pub fn place_no_replace(src: &Path, dst: &Path) -> Result<&'static str> {
     create_parent(dst)?;
     let tmp = tmp_path(dst);
     let res = (|| -> Result<()> {
         copy_to_new_tmp(src, &tmp)?;
-        match rename_no_replace(&tmp, dst) {
-            Ok(()) => Ok(()),
-            Err(e) if is_exists_error(&e) => Err(coded(
-                ErrorCode::Conflict,
-                format!("destination exists: {}", dst.display()),
-            )),
-            Err(_) => copy_create_new(&tmp, dst),
+        place_tmp_no_replace(&tmp, dst)?;
+        if let Some(parent) = dst.parent() {
+            sync_dir(parent)?;
         }
+        Ok(())
     })();
     let _ = fs::remove_file(&tmp);
     res?;
@@ -678,6 +713,24 @@ mod tests {
                 .unwrap()
                 .any(|e| is_tmp_name(&e.unwrap().file_name().to_string_lossy()))
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_no_replace_moves_file_and_never_overwrites() {
+        let dir = tmpdir("move");
+        let src = dir.join("src.jpg");
+        let dst = dir.join("dst.jpg");
+        fs::write(&src, b"source").unwrap();
+        fs::write(&dst, b"existing").unwrap();
+        assert!(move_no_replace(&src, &dst).is_err());
+        assert_eq!(fs::read(&src).unwrap(), b"source");
+        assert_eq!(fs::read(&dst).unwrap(), b"existing");
+        fs::remove_file(&dst).unwrap();
+        move_no_replace(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"source");
         fs::remove_dir_all(&dir).unwrap();
     }
 

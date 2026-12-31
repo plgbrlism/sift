@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sift_media_core::date_plan::{create_date_plan, create_smart_days_plan};
 use sift_media_core::error::{ErrorCode, ErrorRecord, error_code};
-use sift_media_core::library::Library;
+use sift_media_core::library::{Library, inspect_library};
 use sift_media_core::library_scan::scan_library;
+use sift_media_core::modes::create_plan_for_mode_name;
+use sift_media_core::modes_one_by_one::OneByOneSession;
 
 fn cache_dir_for(cli: &Cli) -> Result<PathBuf> {
     if let Some(path) = &cli.cache_dir {
@@ -33,18 +34,19 @@ fn cache_dir_for(cli: &Cli) -> Result<PathBuf> {
     Ok(std::env::temp_dir().join("sift-cache"))
 }
 use sift_media_core::plan::{
-    Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_plan_file, load_stored_plan,
-    replace_plan, store_new_plan,
+    FileDateSource, Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_plan_file,
+    load_stored_plan, replace_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan;
 use sift_media_core::plan_edit::{EditRequest, edit_plan};
-use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
+use sift_media_core::undo_plan::prepare_undo;
 
 const ENVELOPE_SCHEMA_VERSION: u32 = 1;
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXIT_OK: i32 = 0;
 const EXIT_ERROR: i32 = 1;
 const EXIT_USAGE: i32 = 2;
+const EXIT_PARTIAL: i32 = 3;
 const EXIT_CONFLICT: i32 = 4;
 
 mod cli;
@@ -76,18 +78,58 @@ struct Envelope<T: Serialize> {
 }
 
 impl<T: Serialize> Envelope<T> {
-    fn ok(command: &str, data: T) -> Self {
+    fn new(command: &str, data: T, errors: Vec<ErrorRecord>, warnings: Vec<String>) -> Self {
+        let ok = errors.is_empty();
         Self {
             schema_version: ENVELOPE_SCHEMA_VERSION,
             cli_version: CLI_VERSION,
             command: command.into(),
             operation_id: new_cli_op_id(),
-            ok: true,
-            partial: false,
-            errors: Vec::new(),
-            warnings: Vec::new(),
+            ok,
+            partial: !ok,
+            errors,
+            warnings,
             data,
         }
+    }
+}
+
+fn apply_errors_from_data(data: &serde_json::Value) -> Vec<ErrorRecord> {
+    let report = if data.get("operation_id").is_some() && data.get("state").is_some() {
+        data
+    } else if let Some(nested) = data.get("apply")
+        && nested.get("operation_id").is_some()
+        && nested.get("state").is_some()
+    {
+        nested
+    } else {
+        return Vec::new();
+    };
+    let failed = report.get("failed").and_then(|v| v.as_u64()).unwrap_or(0);
+    let state = report.get("state").and_then(|v| v.as_str()).unwrap_or("");
+    let item_failure = matches!(state, "partial" | "failed" | "stopped");
+    if failed == 0 && !item_failure {
+        return Vec::new();
+    }
+    let errors: Vec<ErrorRecord> = report
+        .get("errors")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| serde_json::from_value(item.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if errors.is_empty() {
+        vec![ErrorRecord::new(
+            ErrorCode::Internal,
+            "apply",
+            "",
+            format!("apply finished with state {state}"),
+        )]
+    } else {
+        errors
     }
 }
 
@@ -134,6 +176,7 @@ fn command_name(cli: &Cli) -> &'static str {
         },
         Command::Scan => "scan",
         Command::Undo { .. } => "undo",
+        Command::OneByOne { .. } => "one-by-one",
         Command::Dates { .. } => "dates",
         Command::Sort { .. } => "sort",
         Command::Run { .. } => "run",
@@ -228,17 +271,117 @@ fn parse_day_names(values: &[String]) -> Result<BTreeMap<String, String>> {
     Ok(map)
 }
 
+fn cli_date_source(value: CliDateSource) -> FileDateSource {
+    match value {
+        CliDateSource::Modified => FileDateSource::Modified,
+        CliDateSource::Created => FileDateSource::Created,
+    }
+}
+
+fn plan_create_mode(mode: &str, granularity: CliGranularity) -> Result<String> {
+    match mode {
+        "date" | "date.calendar" => {
+            if matches!(granularity, CliGranularity::SmartDays) {
+                if mode == "date.calendar" {
+                    bail!(sift_media_core::error::coded(
+                        ErrorCode::InvalidInput,
+                        "date.calendar does not accept smart-days granularity"
+                    ));
+                }
+                Ok("date.smart_days".into())
+            } else {
+                Ok("date.calendar".into())
+            }
+        }
+        "date.smart_days" | "date-busy" => Ok("date.smart_days".into()),
+        "events" | "location" | "camera" | "type" | "extension" => Ok(mode.into()),
+        "any-files-date" => {
+            if matches!(granularity, CliGranularity::SmartDays) {
+                Ok("any_files.date_smart_days".into())
+            } else {
+                Ok("any_files.date_calendar".into())
+            }
+        }
+        "any_files.date_calendar" | "any_files.date_smart_days" => Ok(mode.into()),
+        _ => bail!(sift_media_core::error::coded(
+            ErrorCode::InvalidInput,
+            format!("unknown plan create mode: {mode}")
+        )),
+    }
+}
+
+fn create_plan_full(
+    library: &Library,
+    mode: &str,
+    g: CliGranularity,
+    l: CliLayout,
+    day_name: &[String],
+    gap_hours: u32,
+    min_files: usize,
+    date_source: CliDateSource,
+) -> Result<PlanFile> {
+    let names = if day_name.is_empty() {
+        BTreeMap::new()
+    } else {
+        parse_day_names(day_name)?
+    };
+    let actual = plan_create_mode(mode, g)?;
+    if matches!(
+        actual.as_str(),
+        "events" | "location" | "camera" | "type" | "extension"
+    ) && !names.is_empty()
+    {
+        bail!(sift_media_core::error::coded(
+            ErrorCode::InvalidInput,
+            "day names are only for Busy days"
+        ));
+    }
+    if actual.starts_with("any_files.") && !names.is_empty() {
+        bail!(sift_media_core::error::coded(
+            ErrorCode::InvalidInput,
+            "Date, all files does not accept day names"
+        ));
+    }
+    if actual == "date.calendar" && !names.is_empty() {
+        bail!(sift_media_core::error::coded(
+            ErrorCode::InvalidInput,
+            "date.calendar does not accept day names"
+        ));
+    }
+    if actual.starts_with("any_files.") && matches!(l, CliLayout::Preserve) {
+        bail!(sift_media_core::error::coded(
+            ErrorCode::InvalidInput,
+            "Date, all files supports only flat layout"
+        ));
+    }
+    create_plan_for_mode_name(
+        library,
+        &actual,
+        granularity(g),
+        layout(l),
+        names,
+        gap_hours,
+        min_files,
+        cli_date_source(date_source),
+    )
+}
+
 fn create_plan(
     library: &Library,
     value: CliGranularity,
     layout_value: CliLayout,
     day_name_values: &[String],
 ) -> Result<PlanFile> {
-    let names = parse_day_names(day_name_values)?;
-    match granularity(value) {
-        Some(g) => create_date_plan(library, g, layout(layout_value)),
-        None => create_smart_days_plan(library, layout(layout_value), names),
-    }
+    create_plan_full(
+        library,
+        "date",
+        value,
+        layout_value,
+        day_name_values,
+        6,
+        10,
+        CliDateSource::Modified,
+    )
 }
 
 fn plan_summary(plan: &PlanFile, path: Option<&Path>) -> serde_json::Value {
@@ -314,12 +457,8 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                 Ok(json!({ "library": meta, "root": dir.display().to_string() }))
             }
             LibraryCommand::Info => {
-                let lib = Library::open(&question_cli(cli)?)?;
-                Ok(json!({
-                    "library": lib.meta(),
-                    "root": lib.root().display().to_string(),
-                    "revision": lib.read_revision()?,
-                }))
+                let info = inspect_library(&question_cli(cli)?)?;
+                Ok(serde_json::to_value(info)?)
             }
             LibraryCommand::Validate => {
                 let lib = Library::open(&question_cli(cli)?)?;
@@ -343,26 +482,21 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                 granularity: g,
                 layout: l,
                 day_name,
+                gap_hours,
+                min_files,
+                date_source,
             } => {
                 let lib = Library::open_for_write(&question_cli(cli)?)?;
-                let plan = match mode.as_str() {
-                    "date" | "date.calendar" => {
-                        if mode == "date.calendar" && matches!(g, CliGranularity::SmartDays) {
-                            bail!(sift_media_core::error::coded(
-                                ErrorCode::InvalidInput,
-                                "date.calendar does not accept smart-days granularity"
-                            ));
-                        }
-                        create_plan(&lib, *g, *l, day_name)?
-                    }
-                    "date.smart_days" => {
-                        create_smart_days_plan(&lib, layout(*l), parse_day_names(day_name)?)?
-                    }
-                    _ => bail!(sift_media_core::error::coded(
-                        ErrorCode::InvalidInput,
-                        format!("plan create mode {mode} is not implemented in this slice")
-                    )),
-                };
+                let plan = create_plan_full(
+                    &lib,
+                    mode,
+                    *g,
+                    *l,
+                    day_name,
+                    *gap_hours,
+                    *min_files,
+                    *date_source,
+                )?;
                 store_new_plan(&lib, &plan)?;
                 let path = now_plan_path(&lib, &plan)?;
                 Ok(plan_summary(&plan, Some(&path)))
@@ -449,6 +583,9 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                 rename_group,
                 merge_groups,
                 name,
+                split_group,
+                day_name,
+                clear_day_name,
             } => {
                 let lib = Library::open_for_write(&question_cli(cli)?)?;
                 if rename_group.len() % 2 != 0 {
@@ -471,6 +608,19 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                     };
                     merges.push((merge_groups.clone(), name.clone()));
                 }
+                if day_name.len() % 2 != 0 {
+                    bail!(sift_media_core::error::coded(
+                        ErrorCode::InvalidInput,
+                        "--day-name needs DATE and NAME"
+                    ));
+                }
+                let mut day_edits: Vec<(String, Option<String>)> = Vec::new();
+                for pair in day_name.chunks(2) {
+                    day_edits.push((pair[0].clone(), Some(pair[1].clone())));
+                }
+                for date in clear_day_name {
+                    day_edits.push((date.clone(), None));
+                }
                 let req = EditRequest {
                     exclude: exclude.clone(),
                     include: include.clone(),
@@ -478,6 +628,8 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                     unskip_groups: unskip_group.clone(),
                     rename_groups: renames,
                     merge_groups: merges,
+                    split_groups: split_group.clone(),
+                    day_names: day_edits,
                 };
                 let updated = edit_plan(&lib, plan, &req)?;
                 let path = now_plan_path(&lib, &updated)?;
@@ -518,15 +670,91 @@ fn execute(cli: &Cli) -> Result<serde_json::Value> {
                 let summary = plan_summary(&plan, Some(&now_plan_path(&lib, &plan)?));
                 return Ok(json!({ "plan": summary, "undo_of": original_op }));
             }
-            let move_count = plan
-                .items
-                .iter()
-                .filter(|i| i.action == PlanAction::Move)
-                .count();
             let report = apply_plan(&lib, &plan.plan_id)?;
-            let all_restored = report.failed == 0 && report.moved as usize == move_count;
-            mark_operation_undone(&lib, &original_op, &plan, all_restored)?;
             Ok(json!({ "undo_of": original_op, "apply": report }))
+        }
+        Command::OneByOne {
+            include_sorted,
+            target,
+        } => {
+            use std::io::{IsTerminal, Write as _};
+            if cli.no_input || !std::io::stdin().is_terminal() {
+                bail!(sift_media_core::error::coded(
+                    ErrorCode::InvalidInput,
+                    "one-by-one is interactive and requires a terminal"
+                ));
+            }
+            let mut parsed = Vec::new();
+            for pair in target {
+                let Some((name, path)) = pair.split_once('=') else {
+                    bail!(sift_media_core::error::coded(
+                        ErrorCode::InvalidInput,
+                        format!("--target expects NAME=PATH, got {pair}")
+                    ));
+                };
+                parsed.push((name.to_string(), path.to_string()));
+            }
+            let lib = Library::open_for_write(&question_cli(cli)?)?;
+            let mut session = OneByOneSession::new(lib, *include_sorted, parsed)?;
+            eprintln!(
+                "One by one: {} file(s). Commands: next, back, target NAME, not-needed, undo, done, quit",
+                session.len()
+            );
+            loop {
+                let Some(rel) = session.current().cloned() else {
+                    eprintln!("All looked at. Type done.");
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    let _ = session.done()?;
+                    break;
+                };
+                eprintln!("[{}] {} ({} here)", session.index() + 1, rel, session.len());
+                eprint!("> ");
+                std::io::stderr().flush().ok();
+                let mut line = String::new();
+                if std::io::stdin().read_line(&mut line)? == 0 {
+                    let _ = session.done()?;
+                    break;
+                }
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if line == "next" {
+                    if !session.next() {
+                        eprintln!("That was the last file.");
+                    }
+                } else if line == "back" {
+                    if !session.back() {
+                        eprintln!("Already at first file.");
+                    }
+                } else if let Some(name) = line.strip_prefix("target ") {
+                    match session.move_to(Some(name.trim()), false) {
+                        Ok(o) if o.moved => eprintln!("Moved to {}", o.destination),
+                        Ok(o) => eprintln!("Already there: {}", o.destination),
+                        Err(e) => eprintln!("Move failed: {e}"),
+                    }
+                } else if line == "not-needed" {
+                    match session.move_to(None, true) {
+                        Ok(o) if o.moved => eprintln!("Moved to {}", o.destination),
+                        Ok(o) => eprintln!("Already there: {}", o.destination),
+                        Err(e) => eprintln!("Move failed: {e}"),
+                    }
+                } else if line == "undo" {
+                    match session.undo_last() {
+                        Ok(Some(p)) => eprintln!("Put back at {p}"),
+                        Ok(None) => eprintln!("Nothing to undo."),
+                        Err(e) => eprintln!("Undo failed: {e}"),
+                    }
+                } else if line == "done" || line == "quit" {
+                    let _ = session.done()?;
+                    break;
+                } else {
+                    eprintln!("Unknown command: {line}");
+                }
+            }
+            let op = session.operation_id();
+            Ok(json!({ "operation_id": op, "moved": session.live_count() }))
         }
         Command::Dates {
             granularity: g,
@@ -606,7 +834,12 @@ fn human_summary(data: &serde_json::Value) {
         return;
     }
     if let Some(op) = data.get("operation_id").and_then(|v| v.as_str()) {
-        println!("Operation {op} finished.");
+        let failed = data.get("failed").and_then(|v| v.as_u64()).unwrap_or(0);
+        if failed == 0 {
+            println!("Operation {op} finished.");
+        } else {
+            println!("Operation {op} finished with {failed} failed item(s).");
+        }
         if let Some(state) = data.get("state").and_then(|v| v.as_str()) {
             println!("State: {state}");
         }
@@ -669,13 +902,28 @@ fn main() {
     let command = command_name(&cli);
     match execute(&cli) {
         Ok(data) => {
-            let env = Envelope::ok(command, data);
+            let errors = apply_errors_from_data(&data);
+            let partial = !errors.is_empty();
+            let warnings = data
+                .get("warnings")
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let env = Envelope::new(command, data, errors, warnings);
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&env).unwrap());
             } else {
                 human_summary(&env.data);
+                for error in &env.errors {
+                    style::error_record(error);
+                }
             }
-            std::process::exit(EXIT_OK);
+            std::process::exit(if partial { EXIT_PARTIAL } else { EXIT_OK });
         }
         Err(err) => {
             let code = error_code(&err);

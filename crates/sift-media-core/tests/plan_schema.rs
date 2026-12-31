@@ -41,9 +41,12 @@ fn sample_plan() -> PlanFile {
         mtime_ns: 123,
         capture_date: Some("2026-12-09".into()),
         capture_source: Some("exif".into()),
+        capture_datetime: None,
         group_id: Some(gid.clone()),
         destination,
         destination_scope: Default::default(),
+        source_external: None,
+        destination_external: None,
         action: PlanAction::Move,
         reason: "date.exif".into(),
         warnings: vec![],
@@ -55,8 +58,11 @@ fn sample_plan() -> PlanFile {
         PlanOptions {
             granularity: Some(Granularity::Week),
             layout: Some(Layout::Flat),
-            time_zone: "Asia/Kolkata".into(),
+            time_zone: Some("Asia/Kolkata".into()),
             day_names: BTreeMap::new(),
+            gap_hours: None,
+            min_files: None,
+            date_source: None,
         },
         vec![PlanGroup {
             group_id: gid,
@@ -117,6 +123,17 @@ fn strict_schema_rejects_unknown_fields_and_bad_digest() {
     value["items"][0]["action"] = serde_json::json!("move");
     value["items"][0]["destination"] = serde_json::json!("Sift/Dates/2026-12/week-2/other.jpg");
     assert!(PlanFile::parse(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+
+#[test]
+fn golden_plan_fixture_parses_with_sealed_digest() {
+    let text = include_str!("fixtures/plan-v1.golden.json");
+    let plan = PlanFile::parse(text.as_bytes()).unwrap();
+    assert_eq!(plan.plan_id, "p-golden");
+    assert_eq!(
+        plan.digest,
+        "blake3:06029a8680e930ad327208a2c7905e26fe11b77cbeee8ccd26246ea9e7c3f12f"
+    );
 }
 
 #[test]

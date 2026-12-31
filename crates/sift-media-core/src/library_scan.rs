@@ -82,8 +82,7 @@ fn open_fresh(path: &Path, library_id: &str, seq: u64) -> Result<Connection> {
 fn load_catalog(
     path: &Path,
     library_id: &str,
-    seq: u64,
-) -> Result<Option<(Connection, BTreeMap<String, Row>)>> {
+) -> Result<Option<(Connection, BTreeMap<String, Row>, u64)>> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -100,17 +99,18 @@ fn load_catalog(
     if stored_id != library_id {
         return Ok(None);
     }
-    let stored_seq: String = match conn.query_row(
-        "SELECT value FROM catalog_meta WHERE key = 'journal_seq'",
-        [],
-        |r| r.get(0),
-    ) {
-        Ok(v) => v,
-        Err(_) => return Ok(None),
+    let stored_seq: u64 = match conn
+        .query_row(
+            "SELECT value FROM catalog_meta WHERE key = 'journal_seq'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        Some(v) => v,
+        None => return Ok(None),
     };
-    if stored_seq != seq.to_string() {
-        return Ok(None);
-    }
     let mut map = BTreeMap::new();
     {
         let mut stmt = conn.prepare(
@@ -134,10 +134,48 @@ fn load_catalog(
             map.insert(path, row);
         }
     }
-    Ok(Some((conn, map)))
+    Ok(Some((conn, map, stored_seq)))
 }
 
-fn replace_catalog(conn: &mut Connection, rows: &BTreeMap<String, Row>) -> Result<()> {
+fn replay_journal_moves(
+    library: &Library,
+    rows: &mut BTreeMap<String, Row>,
+    stored_seq: u64,
+    current_seq: u64,
+) -> Result<()> {
+    if stored_seq >= current_seq {
+        return Ok(());
+    }
+    for entry in crate::journal::read_entries(library)? {
+        if entry.seq <= stored_seq || entry.seq > current_seq {
+            continue;
+        }
+        if entry.phase != "result" || entry.status.as_deref() != Some("ok") {
+            continue;
+        }
+        let (Some(src), Some(dst)) = (entry.src.as_deref(), entry.dst.as_deref()) else {
+            continue;
+        };
+        if src == dst {
+            continue;
+        }
+        let Some(mut row) = rows.remove(src) else {
+            continue;
+        };
+        if let Some(hash) = entry.hash {
+            row.hash = hash;
+        }
+        rows.insert(dst.to_string(), row);
+    }
+    Ok(())
+}
+
+fn replace_catalog(
+    conn: &mut Connection,
+    rows: &BTreeMap<String, Row>,
+    library_id: &str,
+    seq: u64,
+) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM catalog_files", [])?;
     {
@@ -157,6 +195,14 @@ fn replace_catalog(conn: &mut Connection, rows: &BTreeMap<String, Row>) -> Resul
             ])?;
         }
     }
+    tx.execute(
+        "INSERT OR REPLACE INTO catalog_meta(key, value) VALUES ('library_id', ?1)",
+        params![library_id],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO catalog_meta(key, value) VALUES ('journal_seq', ?1)",
+        params![seq.to_string()],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -180,42 +226,52 @@ pub fn scan_library(library: &Library, cache_dir: &Path) -> Result<ScanSummary> 
         );
     }
     let seq = journal_seq(library)?;
+    let current_revision = library.read_revision()?;
     let path = catalog_path(library, cache_dir);
-    let loaded = load_catalog(&path, &library.meta().library_id, seq).unwrap_or_default();
-    let (mut conn, old_rows) = match loaded {
-        Some((conn, rows)) => (conn, rows),
-        None => (
+    let loaded = load_catalog(&path, &library.meta().library_id).unwrap_or_default();
+    let (mut conn, old_rows, stored_seq, valid_baseline) = match loaded {
+        Some((conn, mut rows, stored_seq)) if stored_seq <= seq => {
+            replay_journal_moves(library, &mut rows, stored_seq, seq)?;
+            (conn, rows, stored_seq, true)
+        }
+        _ => (
             open_fresh(&path, &library.meta().library_id, seq)?,
             BTreeMap::new(),
+            seq,
+            false,
         ),
     };
+    // A missing or damaged cache has no baseline to compare against. Rebuild it
+    // without claiming every file was newly added, except for the initial scan
+    // of a library that has never advanced its revision.
+    let compare = valid_baseline || current_revision == 0;
     let mut added = 0usize;
     let mut removed = 0usize;
     let mut changed = 0usize;
-    for (p, row) in &new_rows {
-        match old_rows.get(p) {
-            None => added += 1,
-            Some(old) if old != row => changed += 1,
-            Some(_) => {}
+    if compare {
+        for (p, row) in &new_rows {
+            match old_rows.get(p) {
+                None => added += 1,
+                Some(old) if old != row => changed += 1,
+                Some(_) => {}
+            }
         }
-    }
-    for p in old_rows.keys() {
-        if !new_rows.contains_key(p) {
-            removed += 1;
+        for p in old_rows.keys() {
+            if !new_rows.contains_key(p) {
+                removed += 1;
+            }
         }
     }
     let catalog_changed = added + removed + changed > 0;
-    let current_revision = library.read_revision()?;
     let revision = if catalog_changed {
         let next = current_revision + 1;
         // Advance revision first: a crash can only over-count, never under-count.
         library.write_revision(next)?;
-        replace_catalog(&mut conn, &new_rows)?;
+        replace_catalog(&mut conn, &new_rows, &library.meta().library_id, seq)?;
         next
     } else {
-        if !new_rows.is_empty() || !old_rows.is_empty() {
-            // Ensure a rebuilt matching catalog is persisted after cache damage.
-            replace_catalog(&mut conn, &new_rows)?;
+        if !valid_baseline || stored_seq != seq || !old_rows.is_empty() || !new_rows.is_empty() {
+            replace_catalog(&mut conn, &new_rows, &library.meta().library_id, seq)?;
         }
         current_revision
     };

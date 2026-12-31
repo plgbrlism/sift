@@ -21,3 +21,17 @@ sift builds on these open-source projects and reference implementations.
 - `usearch` — HNSW vector index.
 - `kamadak-exif` — pure-Rust EXIF parsing for capture dates (BSD-2-Clause).
 - `ffmpeg` / `ffprobe` — video keyframes.
+
+## Bundled place data and mode references
+
+- `Photo-Sorter-Android` — `https://github.com/atanucsejgec/Photo-Sorter-Android`,
+  commit `0129bd439b25c3ce98b8ef4df23c6d991d7ebbf2` (MIT License).
+  Reference for Busy days, Events, Location, Camera, Type, Extension, all-file
+  scanning, collision naming, and One by one rules. No Kotlin planner code is
+  used at runtime.
+- GeoNames city data — `https://www.geonames.org/`, Creative Commons
+  Attribution 4.0 International (CC BY 4.0).
+  Distributed as `crates/sift-media-core/data/cities.tsv.gz`, reduced to
+  country, city, latitude, and longitude. See
+  `crates/sift-media-core/data/GEONAMES.md` for the source, modification, and
+  attribution notice. This data is not covered by the sift Apache-2.0 license.

@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-31 - B-CORE library, plan, and reset hardening
+
+- Scan cache now replays journal moves on sequence mismatch and rebuilds a missing cache without claiming every file was newly added. Normal apply and cache deletion no longer bump revision.
+- Move fallback writes and verifies a synced temporary copy before no-replace placement, destination verification, and source removal. Reconcile removes sift temp files only under `Sift/` and keeps both files when both verify.
+- Plan apply reports structured per-item errors, exits 3 with `partial: true` on item failures, and advances revision only when at least one move completes.
+- Applying an undo plan records the target operation as undone or partially undone. Operation records use the plan kind.
+- Newer library schemas allow read-only `library info`; mutations refuse unchanged. Schema and golden plan fixture cover traversal-safe paths and sealed digest parsing.
+- Tests: `cargo test --workspace --offline`; G-STORAGE remains recorded as unpassed under D-25 in `research/unified-android/16-g-storage-report.md`.
+
 ## 2026-12-31 - Android 14 storage proof with Termux and Android 11 gate decision
 
 - G-STORAGE harness replaced POSIX `flock` (returns `ENOSYS` on Android shared-storage FUSE) with an exclusive-directory lease lock: `mkdir` claim, `owner.json` token/pid/uid/timestamps, 1.5 s lease, 250 ms heartbeat, stale-claim rename recovery, token-checked release.

@@ -29,6 +29,12 @@ pub enum CliLayout {
     Preserve,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum CliDateSource {
+    Modified,
+    Created,
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "sift", version, about = "Local photo and video library sorter")]
 pub struct Cli {
@@ -110,6 +116,13 @@ pub enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// interactive One by one session (terminal only)
+    OneByOne {
+        #[arg(long)]
+        include_sorted: bool,
+        #[arg(long)]
+        target: Vec<String>,
+    },
     /// compatibility alias for one-library sort
     Run {
         root: Option<PathBuf>,
@@ -153,6 +166,12 @@ pub enum PlanCommand {
         layout: CliLayout,
         #[arg(long)]
         day_name: Vec<String>,
+        #[arg(long, default_value_t = 6)]
+        gap_hours: u32,
+        #[arg(long, default_value_t = 10)]
+        min_files: usize,
+        #[arg(long, value_enum, default_value = "modified")]
+        date_source: CliDateSource,
     },
     List,
     Show {
@@ -183,6 +202,12 @@ pub enum PlanCommand {
         merge_groups: Vec<String>,
         #[arg(long)]
         name: Option<String>,
+        #[arg(long)]
+        split_group: Vec<String>,
+        #[arg(long, num_args = 2, value_names = ["DATE", "NAME"], action = clap::ArgAction::Append)]
+        day_name: Vec<String>,
+        #[arg(long)]
+        clear_day_name: Vec<String>,
     },
     Apply {
         plan: String,

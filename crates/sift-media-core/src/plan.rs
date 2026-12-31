@@ -24,12 +24,37 @@ pub enum PlanKind {
     Undo,
 }
 
+impl PlanKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sort => "sort",
+            Self::Dedup => "dedup",
+            Self::Clean => "clean",
+            Self::Undo => "undo",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanMode {
     #[serde(rename = "date.calendar")]
     DateCalendar,
     #[serde(rename = "date.smart_days")]
     DateSmartDays,
+    #[serde(rename = "events")]
+    Events,
+    #[serde(rename = "location")]
+    Location,
+    #[serde(rename = "camera")]
+    Camera,
+    #[serde(rename = "type")]
+    Type,
+    #[serde(rename = "extension")]
+    Extension,
+    #[serde(rename = "any_files.date_calendar")]
+    AnyFilesDateCalendar,
+    #[serde(rename = "any_files.date_smart_days")]
+    AnyFilesDateSmartDays,
 }
 
 impl PlanMode {
@@ -37,8 +62,57 @@ impl PlanMode {
         match self {
             Self::DateCalendar => "date.calendar",
             Self::DateSmartDays => "date.smart_days",
+            Self::Events => "events",
+            Self::Location => "location",
+            Self::Camera => "camera",
+            Self::Type => "type",
+            Self::Extension => "extension",
+            Self::AnyFilesDateCalendar => "any_files.date_calendar",
+            Self::AnyFilesDateSmartDays => "any_files.date_smart_days",
         }
     }
+
+    pub fn tree_prefix(self) -> &'static str {
+        match self {
+            Self::DateCalendar => "Sift/Dates/",
+            Self::DateSmartDays => "Sift/Dates/SmartDays/",
+            Self::Events => "Sift/Events/",
+            Self::Location => "Sift/Locations/",
+            Self::Camera => "Sift/Cameras/",
+            Self::Type => "Sift/Types/",
+            Self::Extension => "Sift/Extensions/",
+            Self::AnyFilesDateCalendar => "Sift/AnyFiles/",
+            Self::AnyFilesDateSmartDays => "Sift/AnyFiles/SmartDays/",
+        }
+    }
+
+    pub fn is_date(self) -> bool {
+        matches!(
+            self,
+            Self::DateCalendar
+                | Self::DateSmartDays
+                | Self::AnyFilesDateCalendar
+                | Self::AnyFilesDateSmartDays
+        )
+    }
+
+    pub fn is_all_files(self) -> bool {
+        matches!(
+            self,
+            Self::Extension | Self::AnyFilesDateCalendar | Self::AnyFilesDateSmartDays
+        )
+    }
+
+    pub fn is_smart_days(self) -> bool {
+        matches!(self, Self::DateSmartDays | Self::AnyFilesDateSmartDays)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileDateSource {
+    Modified,
+    Created,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,9 +154,24 @@ impl Layout {
 pub struct PlanOptions {
     pub granularity: Option<Granularity>,
     pub layout: Option<Layout>,
-    pub time_zone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
     #[serde(default)]
     pub day_names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_files: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_source: Option<FileDateSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanIssue {
+    pub code: String,
+    pub path: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,14 +217,48 @@ pub struct PlanItem {
     pub mtime_ns: i64,
     pub capture_date: Option<String>,
     pub capture_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_datetime: Option<String>,
     pub group_id: Option<String>,
     pub destination: RelPath,
     #[serde(default)]
     pub destination_scope: PathScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_external: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_external: Option<String>,
     pub action: PlanAction,
     pub reason: String,
     #[serde(default)]
     pub warnings: Vec<String>,
+}
+
+impl PlanItem {
+    pub fn source_key(&self) -> String {
+        self.source_external
+            .clone()
+            .unwrap_or_else(|| self.source.as_str().to_string())
+    }
+
+    pub fn destination_key(&self) -> String {
+        self.destination_external
+            .clone()
+            .unwrap_or_else(|| self.destination.as_str().to_string())
+    }
+
+    pub fn source_abs(&self, root: &Path) -> std::path::PathBuf {
+        self.source_external
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| self.source.to_path(root))
+    }
+
+    pub fn destination_abs(&self, root: &Path) -> std::path::PathBuf {
+        self.destination_external
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| self.destination.to_path(root))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,10 +286,14 @@ pub struct PlanFile {
     pub core_version: String,
     pub library_id: String,
     pub base_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
     pub mode: Option<PlanMode>,
     pub options: Option<PlanOptions>,
     pub groups: Vec<PlanGroup>,
     pub items: Vec<PlanItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<PlanIssue>,
     pub warnings: Vec<String>,
     pub status: PlanStatus,
     pub operation_id: Option<String>,
@@ -180,11 +307,19 @@ struct SignedPlan<'a> {
     kind: PlanKind,
     library_id: &'a str,
     base_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo_of: Option<&'a str>,
     mode: Option<PlanMode>,
     options: Option<&'a PlanOptions>,
     groups: &'a [PlanGroup],
     items: &'a [PlanItem],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    issues: &'a [PlanIssue],
     warnings: &'a [String],
+}
+
+fn slice_is_empty<T>(v: &[T]) -> bool {
+    v.is_empty()
 }
 
 impl PlanFile {
@@ -197,10 +332,12 @@ impl PlanFile {
                 kind: self.kind,
                 library_id: &self.library_id,
                 base_revision: self.base_revision,
+                undo_of: self.undo_of.as_deref(),
                 mode: self.mode,
                 options: self.options.as_ref(),
                 groups: &self.groups,
                 items: &self.items,
+                issues: &self.issues,
                 warnings: &self.warnings,
             },
         )
@@ -229,10 +366,12 @@ impl PlanFile {
             core_version: env!("CARGO_PKG_VERSION").to_string(),
             library_id: library_id.to_string(),
             base_revision,
+            undo_of: None,
             mode: Some(mode),
             options: Some(options),
             groups,
             items,
+            issues: Vec::new(),
             warnings,
             status: PlanStatus::Sealed,
             operation_id: None,
@@ -243,9 +382,35 @@ impl PlanFile {
         Ok(plan)
     }
 
+    pub fn new_sort_with_issues(
+        library_id: &str,
+        base_revision: u64,
+        mode: PlanMode,
+        options: PlanOptions,
+        groups: Vec<PlanGroup>,
+        items: Vec<PlanItem>,
+        warnings: Vec<String>,
+        issues: Vec<PlanIssue>,
+    ) -> Result<Self> {
+        let mut plan = Self::new_sort(
+            library_id,
+            base_revision,
+            mode,
+            options,
+            groups,
+            items,
+            warnings,
+        )?;
+        plan.issues = issues;
+        plan.seal()?;
+        plan.validate_shape()?;
+        Ok(plan)
+    }
+
     pub fn new_undo(
         library_id: &str,
         base_revision: u64,
+        undo_of: &str,
         items: Vec<PlanItem>,
         warnings: Vec<String>,
     ) -> Result<Self> {
@@ -258,10 +423,12 @@ impl PlanFile {
             core_version: env!("CARGO_PKG_VERSION").to_string(),
             library_id: library_id.to_string(),
             base_revision,
+            undo_of: Some(undo_of.to_string()),
             mode: None,
             options: None,
             groups: Vec::new(),
             items,
+            issues: Vec::new(),
             warnings,
             status: PlanStatus::Sealed,
             operation_id: None,
@@ -288,33 +455,125 @@ impl PlanFile {
         validate_plan_id(&self.plan_id)?;
         match self.kind {
             PlanKind::Sort => {
+                if self.undo_of.is_some() {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "sort plans cannot name an undo target"
+                    ));
+                }
                 let (Some(mode), Some(options)) = (self.mode, self.options.as_ref()) else {
                     bail!(coded(
                         ErrorCode::InvalidInput,
                         "sort plans need mode and options"
                     ));
                 };
-                validate_time_zone(&options.time_zone)?;
+                if mode.is_date() || mode == PlanMode::Events {
+                    let Some(zone) = options.time_zone.as_deref() else {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "this mode needs a library time zone"
+                        ));
+                    };
+                    validate_time_zone(zone)?;
+                } else if options.time_zone.is_some() {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "this mode cannot have a time zone"
+                    ));
+                }
+                if mode != PlanMode::Events
+                    && (options.gap_hours.is_some() || options.min_files.is_some())
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "gap_hours and min_files are events options"
+                    ));
+                }
+                if mode.is_all_files() && mode.is_date() {
+                    if options.date_source.is_none() {
+                        bail!(coded(
+                            ErrorCode::InvalidInput,
+                            "Date, all files needs a file date source"
+                        ));
+                    }
+                } else if options.date_source.is_some() {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "date_source is only for Date, all files"
+                    ));
+                }
                 match mode {
-                    PlanMode::DateCalendar => {
+                    PlanMode::DateCalendar | PlanMode::AnyFilesDateCalendar => {
                         if options.granularity.is_none() || options.layout.is_none() {
                             bail!(coded(
                                 ErrorCode::InvalidInput,
-                                "date.calendar needs granularity and layout"
+                                "calendar date mode needs granularity and layout"
                             ));
                         }
                         if !options.day_names.is_empty() {
                             bail!(coded(
                                 ErrorCode::InvalidInput,
-                                "date.calendar cannot have day names"
+                                "calendar date mode cannot have day names"
+                            ));
+                        }
+                        if mode == PlanMode::AnyFilesDateCalendar
+                            && options.layout != Some(Layout::Flat)
+                        {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "Date, all files supports only flat layout"
                             ));
                         }
                     }
-                    PlanMode::DateSmartDays => {
+                    PlanMode::DateSmartDays | PlanMode::AnyFilesDateSmartDays => {
                         if options.layout != Some(Layout::Flat) || options.granularity.is_some() {
                             bail!(coded(
                                 ErrorCode::InvalidInput,
-                                "date.smart_days supports only flat layout and no calendar granularity"
+                                "Busy days supports only flat layout and no calendar granularity"
+                            ));
+                        }
+                        if mode == PlanMode::AnyFilesDateSmartDays && !options.day_names.is_empty()
+                        {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "Date, all files does not accept day names"
+                            ));
+                        }
+                    }
+                    PlanMode::Events => {
+                        let gap = options.gap_hours.ok_or_else(|| {
+                            coded(ErrorCode::InvalidInput, "events needs gap_hours")
+                        })?;
+                        let minimum = options.min_files.ok_or_else(|| {
+                            coded(ErrorCode::InvalidInput, "events needs min_files")
+                        })?;
+                        if !(1..=168).contains(&gap) || !(2..=1000).contains(&minimum) {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "events gap_hours or min_files is out of range"
+                            ));
+                        }
+                        if !options.day_names.is_empty()
+                            || options.granularity.is_some()
+                            || options.layout.is_some()
+                        {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "events options contain fields from another mode"
+                            ));
+                        }
+                    }
+                    PlanMode::Location
+                    | PlanMode::Camera
+                    | PlanMode::Type
+                    | PlanMode::Extension => {
+                        if options.granularity.is_some()
+                            || options.layout.is_some()
+                            || !options.day_names.is_empty()
+                        {
+                            bail!(coded(
+                                ErrorCode::InvalidInput,
+                                "mode has unexpected options"
                             ));
                         }
                     }
@@ -325,6 +584,16 @@ impl PlanFile {
                     bail!(coded(
                         ErrorCode::InvalidInput,
                         "undo plans cannot have mode or options"
+                    ));
+                }
+                if self
+                    .undo_of
+                    .as_deref()
+                    .is_none_or(|operation| operation.is_empty())
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "undo plans need the operation they reverse"
                     ));
                 }
             }
@@ -346,6 +615,71 @@ impl PlanFile {
         for item in &self.items {
             if !item_ids.insert(item.item_id.as_str()) {
                 bail!(coded(ErrorCode::InvalidInput, "duplicate item id in plan"));
+            }
+            if self.kind == PlanKind::Sort {
+                let mode = self.mode.expect("sort plan has mode");
+                let needs_destination = matches!(
+                    item.action,
+                    PlanAction::Move | PlanAction::Copy | PlanAction::InPlace | PlanAction::Blocked
+                );
+                if needs_destination && !item.destination.as_str().starts_with(mode.tree_prefix()) {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "mode destination is outside {}: {}",
+                            mode.tree_prefix(),
+                            item.destination
+                        )
+                    ));
+                }
+                if mode.is_smart_days()
+                    && matches!(mode, PlanMode::DateSmartDays)
+                    && !item
+                        .destination
+                        .as_str()
+                        .starts_with("Sift/Dates/SmartDays/")
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "Busy days destination is not in SmartDays"
+                    ));
+                }
+            }
+            if item.source_scope == PathScope::External {
+                if item.source_external.is_none()
+                    || item
+                        .source_external
+                        .as_deref()
+                        .is_none_or(|p| !std::path::Path::new(p).is_absolute())
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "external source needs an absolute path"
+                    ));
+                }
+            } else if item.source_external.is_some() {
+                bail!(coded(
+                    ErrorCode::InvalidInput,
+                    "library source cannot have an external path"
+                ));
+            }
+            if item.destination_scope == PathScope::External {
+                if item.destination_external.is_none()
+                    || item
+                        .destination_external
+                        .as_deref()
+                        .is_none_or(|p| !std::path::Path::new(p).is_absolute())
+                {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "external destination needs an absolute path"
+                    ));
+                }
+            } else if item.destination_external.is_some() {
+                bail!(coded(
+                    ErrorCode::InvalidInput,
+                    "library destination cannot have an external path"
+                ));
             }
             if let Some(group) = &item.group_id {
                 if !group_ids.contains(group.as_str()) {
