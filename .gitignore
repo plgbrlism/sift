@@ -1,5 +1,8 @@
 source/
 dist/
+*.jks
+*.keystore
+/android/keystore.properties
 
 
 # Added by cargo

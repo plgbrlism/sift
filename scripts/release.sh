@@ -91,6 +91,8 @@ else
 fi
 grep -q "^## \[$next\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $next" >&2; exit 1; }
 
+bash scripts/check-release-notes.sh "$next" CHANGELOG.md
+
 echo "==> sift $current -> $next"
 if [[ $dry_run -eq 1 ]]; then
   echo "    (dry run: nothing changed)"
@@ -100,6 +102,11 @@ fi
 prev_head=$(git rev-parse HEAD)
 
 if [[ $resume -eq 0 ]]; then
+has_android=0
+if [[ -f android/app/build.gradle.kts ]]; then
+  has_android=1
+fi
+
 bump_files() {
   if [[ $next != "$current" ]]; then
     local tmp
@@ -107,6 +114,9 @@ bump_files() {
     awk -v ver="$next" 'BEGIN{done=0} /^version = "/ && !done {sub(/^version = "[^"]*"/, "version = \"" ver "\""); done=1} {print}' Cargo.toml > "$tmp"
     mv "$tmp" Cargo.toml
     perl -pi -e "s/(^$CORE_PKG = \\{ path = \"\\.\\.\\/$CORE_PKG\", version = \")[^\"]*(\" \\})/\${1}$next\${2}/" "crates/$CLI_PKG/Cargo.toml"
+    if [[ $has_android -eq 1 ]]; then
+      perl -pi -e "s/^(\s*versionName = \")[^\"]*(\")/\${1}$next\${2}/" android/app/build.gradle.kts
+    fi
   fi
   perl -pi -e "s/\"cli_version\": \"[^\"]+\"/\"cli_version\": \"$next\"/" docs/07-cli-and-config.md
   cargo update -w --quiet
@@ -114,7 +124,11 @@ bump_files() {
 }
 
 rollback_worktree() {
-  git checkout -- Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated
+  local files=(Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated)
+  if [[ $has_android -eq 1 ]]; then
+    files+=(android/app/build.gradle.kts)
+  fi
+  git checkout -- "${files[@]}"
 }
 
 bump_files
@@ -131,7 +145,11 @@ if ! (
 fi
 
 if [[ -n $(git status --porcelain) ]]; then
-  git add Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated
+  files=(Cargo.toml Cargo.lock "crates/$CLI_PKG/Cargo.toml" docs/07-cli-and-config.md docs/generated)
+  if [[ $has_android -eq 1 ]]; then
+    files+=(android/app/build.gradle.kts)
+  fi
+  git add "${files[@]}"
   git commit -m "release: v$next"
 fi
 
@@ -191,10 +209,16 @@ wait_run ci.yml
 wait_run release.yml
 
 assets=$(gh_retry release view "$tag" --json assets --jq '.assets[].name')
-grep -qx SHA256SUMS <<<"$assets" || { echo "draft release has no SHA256SUMS" >&2; exit 1; }
-grep -q 'SHA256SUMS.sigstore.json$' <<<"$assets" || { echo "draft release has no Sigstore bundle" >&2; exit 1; }
-[[ $(grep -c '\.tar\.gz$' <<<"$assets") -ge 3 ]] || { echo "draft release is missing Unix archives" >&2; exit 1; }
-grep -q '\.zip$' <<<"$assets" || { echo "draft release is missing the Windows archive" >&2; exit 1; }
+for asset in \
+  "sift-$next-x86_64-unknown-linux-gnu.tar.gz" \
+  "sift-$next-aarch64-unknown-linux-gnu.tar.gz" \
+  "sift-$next-aarch64-apple-darwin.tar.gz" \
+  "sift-$next-x86_64-pc-windows-msvc.zip" \
+  "sift-android-$next-arm64.apk" \
+  SHA256SUMS \
+  SHA256SUMS.sigstore.json; do
+  grep -Fxq "$asset" <<<"$assets" || { echo "draft release is missing $asset" >&2; exit 1; }
+done
 
 crate_exists() {
   local pkg=$1
