@@ -83,6 +83,18 @@ class SoakDeviceTest {
                     .put("failed", failed)
                     .put("groups", groups.getJSONArray("groups").length()))
                 Log.i("SiftSoak", "iter=$iterations elapsed=${(System.currentTimeMillis() - start) / 1000}s hwm=${hwm}kB pss=${pss}kB indexed=${index.optInt("indexed")} failed=$failed")
+                val partial = JSONObject()
+                    .put("partial", true)
+                    .put("model_id", app.sift.android.model.ModelImporter.S2_ID)
+                    .put("elapsed_seconds", (System.currentTimeMillis() - start) / 1000.0)
+                    .put("iterations", iterations)
+                    .put("failures", failures)
+                    .put("max_vm_hwm_kb", maxHwmKb)
+                    .put("max_pss_kb", maxPssKb)
+                    .put("samples", samples)
+                val partialFile = File(context.getExternalFilesDir(null), "soak-report.json")
+                partialFile.parentFile?.mkdirs()
+                partialFile.writeText(partial.toString(2))
             }
         }
         val report = JSONObject()
