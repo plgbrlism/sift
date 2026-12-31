@@ -391,6 +391,9 @@ fn plan_summary(plan: &PlanFile, path: Option<&Path>) -> serde_json::Value {
     for action in [
         PlanAction::Move,
         PlanAction::Copy,
+        PlanAction::Link,
+        PlanAction::RemoveCopy,
+        PlanAction::RemoveLink,
         PlanAction::Skip,
         PlanAction::Exclude,
         PlanAction::InPlace,
@@ -400,6 +403,9 @@ fn plan_summary(plan: &PlanFile, path: Option<&Path>) -> serde_json::Value {
         let key = match action {
             PlanAction::Move => "move",
             PlanAction::Copy => "copy",
+            PlanAction::Link => "link",
+            PlanAction::RemoveCopy => "remove_copy",
+            PlanAction::RemoveLink => "remove_link",
             PlanAction::Skip => "skip",
             PlanAction::Exclude => "exclude",
             PlanAction::InPlace => "in_place",
