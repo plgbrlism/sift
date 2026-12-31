@@ -34,8 +34,16 @@ cargo test --workspace
 
 All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a3547abec3c8d4efa0d75`.
 
+## Mode screen port
+
+- Ported `MoreWaysScreen` and `ModeSetupScreen` from `phase2/b-android-modes`.
+- Added `MoreWaysScreen` entry on Library home and real navigation in `SiftApp`.
+- Extended `SiftRepository` and `NativeSiftRepository` with `createPlan(ModeRequest)` for Events, Location, Camera, Type, Extension, and Date all files.
+- Rebuilt and verified: JVM tests pass, lint passes with warnings only, debug APK builds.
+- New debug APK SHA-256: `6c32ed804173db5c0e86f642bda7fe6293b9c3b7e65aed08499bae713440eac0`.
+
 ## Not done
 
 - No device install or workflow smoke on this integration branch yet.
-- `phase2/b-android-modes` screens are not yet ported onto `NativeSiftRepository`; the new bridge method supports all modes, but the Android repository interface still exposes only date presets.
+- Busy days naming, duplicate review/clean, full trash restore/empty, One by one viewer, and their JNI operations are not ported yet. MoreWays One by one currently opens no screen.
 - `phase2/b-android-ml` core semantic code is not merged or feature-gated on this branch.

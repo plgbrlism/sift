@@ -44,7 +44,7 @@ fun exactBytes(bytes: Long): String = "${NumberFormat.getIntegerInstance(java.ut
 fun PlanCountText(summary: PlanSummaryUi, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
-            text = if (summary.moveCount == 0) "Nothing to move" else "${summary.moveCount} files",
+            text = if (summary.moveCount == 0) "Nothing to move" else "${summary.moveCount} ${summary.itemNoun}",
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.SemiBold,
         )

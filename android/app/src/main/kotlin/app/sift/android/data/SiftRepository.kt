@@ -5,6 +5,7 @@ import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.LibrarySummary
 import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.OneByOneOptionsUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.PlanCapabilities
@@ -27,6 +28,7 @@ interface SiftRepository {
     fun planCapabilities(): PlanCapabilities
     fun previewEdit(edit: PlanEdit): PlanSummaryUi
     fun editPlan(edit: PlanEdit): PlanEditResult
+    fun createPlan(request: ModeRequest): PlanSummaryUi
 
     fun history(filter: HistoryFilter): List<HistoryOperationUi>
     fun operation(id: String): OperationDetailUi?

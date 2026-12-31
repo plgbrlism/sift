@@ -57,14 +57,18 @@ import app.sift.android.ui.history.HistoryScreen
 import app.sift.android.ui.history.OperationDetailScreen
 import app.sift.android.ui.history.UndoPlanScreen
 import app.sift.android.ui.library.LibraryHomeScreen
+import app.sift.android.ui.library.MoreWaysScreen
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanGroupUi
+import app.sift.android.ui.model.ModeRequest
 import app.sift.android.ui.model.PlanSummaryUi
+import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.ThemeMode
 import app.sift.android.ui.model.UndoPlanUi
+import app.sift.android.ui.modes.ModeSetupScreen
 import app.sift.android.ui.onboarding.OnboardingScreen
 import app.sift.android.ui.plan.ApplyScreen
 import app.sift.android.ui.plan.PlanReviewScreen
@@ -83,6 +87,8 @@ private enum class RootTab { Library, History, Settings }
 private sealed interface AppScreen {
     data object Onboarding : AppScreen
     data class Main(val tab: RootTab) : AppScreen
+    data object MoreWays : AppScreen
+    data class ModeSetup(val mode: SortMode) : AppScreen
     data object Plan : AppScreen
     data object LoadingPlan : AppScreen
     data object Apply : AppScreen
@@ -179,6 +185,25 @@ fun SiftRoot() {
         }
     }
 
+    fun startModePlan(request: ModeRequest) {
+        val repo = repository ?: return
+        screen = AppScreen.LoadingPlan
+        loadingMessage = "Building the plan"
+        scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) { repo.createPlan(request) }
+                planSummary = summary
+                groups = repo.planGroups()
+                editMessage = null
+                editError = null
+                screen = AppScreen.Plan
+            } catch (error: Throwable) {
+                onboardingError = error.message ?: "Could not build the plan"
+                screen = AppScreen.Main(RootTab.Library)
+            }
+        }
+    }
+
     fun prepareUndo(operationId: String) {
         val repo = repository ?: return
         scope.launch {
@@ -253,6 +278,23 @@ fun SiftRoot() {
                         }
                     },
                     onSkip = { },
+                )
+            }
+            screen == AppScreen.MoreWays -> {
+                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                MoreWaysScreen(
+                    onBack = { screen = AppScreen.Main(RootTab.Library) },
+                    onOneByOne = { },
+                    onMode = { screen = AppScreen.ModeSetup(it) },
+                )
+            }
+            screen is AppScreen.ModeSetup -> {
+                val mode = (screen as AppScreen.ModeSetup).mode
+                BackHandler { screen = AppScreen.MoreWays }
+                ModeSetupScreen(
+                    mode = mode,
+                    onBack = { screen = AppScreen.MoreWays },
+                    onCreatePlan = { request -> startModePlan(request) },
                 )
             }
             screen == AppScreen.LoadingPlan -> {
@@ -396,6 +438,7 @@ fun SiftRoot() {
                         }
                     },
                     onTrash = { screen = AppScreen.Trash },
+                    onMoreWays = { screen = AppScreen.MoreWays },
                     historyFilter = historyFilter,
                     onHistoryFilter = { historyFilter = it },
                     onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
@@ -437,6 +480,7 @@ private fun MainScaffold(
     onSelectPreset: (String) -> Unit,
     onReviewPlan: () -> Unit,
     onTrash: () -> Unit,
+    onMoreWays: () -> Unit,
     historyFilter: HistoryFilter,
     onHistoryFilter: (HistoryFilter) -> Unit,
     onHistoryDetail: (String) -> Unit,
@@ -494,6 +538,7 @@ private fun MainScaffold(
                             onSelectPreset = onSelectPreset,
                             onReviewPlan = onReviewPlan,
                             onTrash = onTrash,
+                            onMoreWays = onMoreWays,
                         )
                     }
                 }

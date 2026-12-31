@@ -23,9 +23,12 @@ data class LibraryToolsSummary(
     val trashCount: Int,
     val trashSizeBytes: Long,
     val smartGroupsStatus: String = "Model not installed",
+    val duplicatesText: String? = null,
 )
 
 enum class PlanAction { Move, Skip, Exclude, InPlace, Blocked }
+
+enum class PlanKindUi { Sort, Clean, Undo }
 
 data class PlanSummaryUi(
     val id: String,
@@ -40,6 +43,9 @@ data class PlanSummaryUi(
     val stale: Boolean = false,
     val createdLabel: String = "Created just now",
     val libraryName: String = "Phone photos",
+    val itemNoun: String = "files",
+    val applyActionLabel: String? = null,
+    val kind: PlanKindUi = PlanKindUi.Sort,
 )
 
 data class PlanGroupUi(
@@ -158,12 +164,150 @@ data class TrashItemUi(
     val dateLabel: String,
 )
 
+data class TrashPageUi(
+    val items: List<TrashItemUi>,
+    val totalCount: Int,
+    val totalBytes: Long,
+    val nextOffset: Int? = null,
+)
+
+data class TrashEmptyPreviewUi(
+    val count: Int,
+    val bytes: Long,
+)
+
+enum class SortMode(val title: String, val detail: String) {
+    Events("Events", "Groups photos by time gaps. You can name, merge, split, or skip groups."),
+    Location("Location", "Groups photos by country and city from GPS metadata."),
+    Camera("Camera", "Groups photos by camera make and model."),
+    TypeSource("Type / source", "Groups media as Camera Photos, Screenshots, WhatsApp, Videos, or Other."),
+    Extension("Extension", "Moves every file into extension folders. Review the plan first."),
+    DateAllFiles("Date, all files", "Dates every file. Media uses capture date; other files use file time."),
+}
+
+enum class FileTimeSource(val label: String) {
+    Modified("Modified time"),
+    Created("Created time"),
+}
+
+enum class AnyFilesScheme(val label: String, val example: String) {
+    WeekOfMonth("Week of month", "Sift/AnyFiles/2026-12/week-2"),
+    Month("Month", "Sift/AnyFiles/2026-12"),
+    Year("Year", "Sift/AnyFiles/2026"),
+    BusyDays("Busy days", "Sift/AnyFiles/SmartDays/2026/12-December"),
+}
+
+sealed interface ModeOptions {
+    data object None : ModeOptions
+    data class Events(val gapHours: Int = 6, val minFiles: Int = 10) : ModeOptions
+    data class DateAllFiles(
+        val fileTimeSource: FileTimeSource = FileTimeSource.Modified,
+        val scheme: AnyFilesScheme = AnyFilesScheme.WeekOfMonth,
+    ) : ModeOptions
+}
+
+data class ModeRequest(val mode: SortMode, val options: ModeOptions = ModeOptions.None)
+
+data class BusyDayUi(
+    val date: String,
+    val photoCount: Int,
+    val folderPreview: String,
+)
+
+data class OneByOneSlotUi(
+    val name: String,
+    val path: String,
+    val external: Boolean = false,
+)
+
 data class OneByOneOptionsUi(
     val includeSorted: Boolean = false,
     val defaultQueueCount: Int = 36,
     val sortedQueueCount: Int = 50,
-    val slots: List<String> = listOf("Camera roll", "Keep"),
+    val slots: List<OneByOneSlotUi> = listOf(
+        OneByOneSlotUi("Camera roll", "Pictures"),
+        OneByOneSlotUi("Keep", "Keep"),
+    ),
     val maxSlots: Int = 10,
 ) {
     val queueCount: Int get() = if (includeSorted) sortedQueueCount else defaultQueueCount
 }
+
+enum class QueuePreviewKind { Photo, Video, Placeholder }
+
+data class OneByOneQueueItemUi(
+    val id: String,
+    val name: String,
+    val path: String,
+    val previewKind: QueuePreviewKind,
+)
+
+data class OneByOneSessionUi(
+    val active: Boolean = false,
+    val current: OneByOneQueueItemUi? = null,
+    val position: Int = 0,
+    val total: Int = 0,
+    val movedCount: Int = 0,
+    val canUndoLast: Boolean = false,
+    val finished: Boolean = false,
+    val message: String? = null,
+)
+
+data class OneByOneEditResult(
+    val options: OneByOneOptionsUi? = null,
+    val error: String? = null,
+)
+
+enum class DuplicateKind(val label: String) {
+    Exact("Exact copies"),
+    Creation("Creation date match"),
+    Resized("Resized copy"),
+    Similar("Similar photos"),
+    Video("Video match"),
+}
+
+enum class ReviewState { Keep, Remove, Undecided }
+
+data class DuplicateCopyUi(
+    val id: String,
+    val name: String,
+    val path: String,
+    val sizeBytes: Long,
+    val resolution: String? = null,
+    val matchDistance: Int? = null,
+    val state: ReviewState = ReviewState.Undecided,
+    val effective: ReviewState = ReviewState.Undecided,
+    val effectiveNote: String? = null,
+    val isKeeper: Boolean = false,
+)
+
+data class DuplicateGroupUi(
+    val id: String,
+    val kind: DuplicateKind,
+    val keeper: DuplicateCopyUi,
+    val copies: List<DuplicateCopyUi>,
+    val copyCount: Int,
+    val loadedCount: Int,
+    val keepCount: Int,
+    val removeCount: Int,
+    val note: String? = null,
+)
+
+enum class DuplicateFilter(val label: String) {
+    NeedsReview("Needs review"),
+    ExactCopies("Exact copies"),
+}
+
+data class DuplicatePlanUi(
+    val planId: String,
+    val exactGroups: Int,
+    val needsReviewGroups: Int,
+    val removeCount: Int,
+    val createdLabel: String = "Created just now",
+)
+
+data class CleanResultUi(
+    val operationId: String,
+    val copiesMoved: Int,
+    val trashCount: Int,
+)

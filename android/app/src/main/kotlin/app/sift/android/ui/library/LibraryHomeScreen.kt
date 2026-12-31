@@ -44,6 +44,7 @@ fun LibraryHomeScreen(
     onSelectPreset: (String) -> Unit,
     onReviewPlan: () -> Unit,
     onTrash: () -> Unit,
+    onMoreWays: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
         LargeFlexibleTopAppBar(
@@ -130,6 +131,12 @@ fun LibraryHomeScreen(
                     }
                 }
             }
+
+            ToolRow(
+                title = "More ways to sort",
+                detail = "Events, Location, Camera, Type, Extension, Date all files, and One by one.",
+                onClick = onMoreWays,
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

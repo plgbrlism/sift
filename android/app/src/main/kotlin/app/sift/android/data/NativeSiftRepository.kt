@@ -6,6 +6,9 @@ import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.LibraryStatus
 import app.sift.android.ui.model.LibrarySummary
 import app.sift.android.ui.model.LibraryToolsSummary
+import app.sift.android.ui.model.ModeOptions
+import app.sift.android.ui.model.ModeRequest
+import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.OneByOneOptionsUi
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.OperationErrorUi
@@ -179,6 +182,43 @@ class NativeSiftRepository private constructor(
             "Busy days" -> payload.put("mode", "date.smart_days").put("layout", "flat")
             else -> payload.put("mode", "date.calendar").put("granularity", "week").put("layout", "flat")
         }
+        return createPlanWithPayload(payload, onProgress)
+    }
+
+    override fun createPlan(request: ModeRequest): PlanSummaryUi {
+        val payload = JSONObject()
+        when (request.mode) {
+            SortMode.Events -> {
+                val options = request.options as? ModeOptions.Events ?: ModeOptions.Events()
+                payload.put("mode", "events")
+                    .put("gap_hours", options.gapHours)
+                    .put("min_files", options.minFiles)
+            }
+            SortMode.Location -> payload.put("mode", "location")
+            SortMode.Camera -> payload.put("mode", "camera")
+            SortMode.TypeSource -> payload.put("mode", "type")
+            SortMode.Extension -> payload.put("mode", "extension")
+            SortMode.DateAllFiles -> {
+                val options = request.options as? ModeOptions.DateAllFiles ?: ModeOptions.DateAllFiles()
+                val smart = options.scheme == app.sift.android.ui.model.AnyFilesScheme.BusyDays
+                payload.put("mode", if (smart) "any_files.date_smart_days" else "any_files.date_calendar")
+                when (options.scheme) {
+                    app.sift.android.ui.model.AnyFilesScheme.WeekOfMonth -> payload.put("granularity", "week")
+                    app.sift.android.ui.model.AnyFilesScheme.Month -> payload.put("granularity", "month")
+                    app.sift.android.ui.model.AnyFilesScheme.Year -> payload.put("granularity", "year")
+                    app.sift.android.ui.model.AnyFilesScheme.BusyDays -> {}
+                }
+                payload.put("layout", "flat")
+                payload.put(
+                    "date_source",
+                    if (options.fileTimeSource == app.sift.android.ui.model.FileTimeSource.Created) "created" else "modified",
+                )
+            }
+        }
+        return createPlanWithPayload(payload, null)
+    }
+
+    private fun createPlanWithPayload(payload: JSONObject, onProgress: ((JobProgress) -> Unit)?): PlanSummaryUi {
         val jobId = SiftBridgeClient.startJob(handle, "plan.create", payload)
         currentJobId = jobId
         val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
