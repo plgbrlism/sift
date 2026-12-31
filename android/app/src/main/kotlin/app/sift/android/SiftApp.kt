@@ -57,6 +57,7 @@ import app.sift.android.ui.history.HistoryScreen
 import app.sift.android.ui.history.OperationDetailScreen
 import app.sift.android.ui.history.UndoPlanScreen
 import app.sift.android.ui.library.LibraryHomeScreen
+import app.sift.android.ui.duplicates.DuplicateCleanResultScreen
 import app.sift.android.ui.duplicates.DuplicateReviewScreen
 import app.sift.android.ui.library.MoreWaysScreen
 import app.sift.android.ui.model.HistoryFilter
@@ -113,6 +114,7 @@ private sealed interface AppScreen {
     data object Duplicates : AppScreen
     data object OneByOne : AppScreen
     data object OneByOneViewer : AppScreen
+    data class CleanResult(val result: CleanResultUi) : AppScreen
 }
 
 @Composable
@@ -142,6 +144,7 @@ fun SiftRoot() {
     var duplicateFilter by remember { mutableStateOf(DuplicateFilter.NeedsReview) }
     var oneByOneOptions by remember { mutableStateOf<OneByOneOptionsUi?>(null) }
     var oneByOneSession by remember { mutableStateOf<OneByOneSessionUi?>(null) }
+    var cleanFlow by remember { mutableStateOf(false) }
 
     fun openRepository(root: String, onDone: () -> Unit) {
         scope.launch {
@@ -379,10 +382,20 @@ fun SiftRoot() {
                             screen = AppScreen.OneByOneViewer
                         }
                     },
-                    onAddSlot = { _, _ ->
-                        OneByOneEditResult(error = "Target editing is not supported in this bridge slice")
+                    onAddSlot = { name, path ->
+                        if (repo == null) OneByOneEditResult(error = "No library is open")
+                        else kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                            val result = repo.addOneByOneSlot(name, path)
+                            if (result.options != null) oneByOneOptions = result.options
+                            result
+                        }
                     },
-                    onRemoveSlot = { },
+                    onRemoveSlot = { name ->
+                        if (repo != null) scope.launch {
+                            oneByOneOptions = withContext(Dispatchers.IO) { repo.removeOneByOneSlot(name) }
+                            refreshTick++
+                        }
+                    },
                 )
             }
             screen == AppScreen.OneByOneViewer -> {
@@ -481,7 +494,24 @@ fun SiftRoot() {
                     onUndo = { operationId -> prepareUndo(operationId) },
                     onDone = {
                         SiftJobBus.state.value = ApplyUiState.Idle
-                        screen = AppScreen.Main(RootTab.Library)
+                        if (cleanFlow) {
+                            cleanFlow = false
+                            val moved = planSummary?.moveCount ?: 0
+                            scope.launch {
+                                val trashCount = withContext(Dispatchers.IO) {
+                                    repository?.trashPage()?.totalCount ?: 0
+                                }
+                                screen = AppScreen.CleanResult(
+                                    CleanResultUi(
+                                        operationId = "",
+                                        copiesMoved = moved,
+                                        trashCount = trashCount,
+                                    ),
+                                )
+                            }
+                        } else {
+                            screen = AppScreen.Main(RootTab.Library)
+                        }
                     },
                     onHistory = {
                         SiftJobBus.state.value = ApplyUiState.Idle
@@ -529,6 +559,16 @@ fun SiftRoot() {
                     )
                 }
             }
+            screen is AppScreen.CleanResult -> {
+                val result = (screen as AppScreen.CleanResult).result
+                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                DuplicateCleanResultScreen(
+                    result = result,
+                    onUndoClean = { screen = AppScreen.Main(RootTab.History) },
+                    onOpenTrash = { screen = AppScreen.Trash },
+                    onDone = { screen = AppScreen.Main(RootTab.Library) },
+                )
+            }
             screen == AppScreen.Duplicates -> {
                 val repo = repository
                 BackHandler { screen = AppScreen.Main(RootTab.Library) }
@@ -575,6 +615,7 @@ fun SiftRoot() {
                                 val summary = withContext(Dispatchers.IO) { repo.createCleanPlan() }
                                 planSummary = summary
                                 groups = repo.planGroups()
+                                cleanFlow = true
                                 editMessage = null
                                 editError = null
                                 screen = AppScreen.Plan

@@ -298,9 +298,73 @@ impl Library {
     pub fn update_time_zone(&mut self, zone: &str) -> Result<()> {
         validate_time_zone(zone)?;
         self.meta.time_zone = zone.to_string();
+        self.save_meta()
+    }
+
+    fn save_meta(&mut self) -> Result<()> {
         self.meta.updated_at = now_rfc3339()?;
         let json = format!("{}\n", serde_json::to_string_pretty(&self.meta)?);
         fsutil::atomic_write(&self.state.join("library.json"), json.as_bytes())
+    }
+
+    pub fn add_one_by_one_slot(&mut self, name: &str, path: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 60 || name.contains('/') || name.contains('\\') {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "invalid One by one target name"
+            ));
+        }
+        if self.meta.one_by_one_slots.iter().any(|s| s.name == name) {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                format!("target already exists: {name}")
+            ));
+        }
+        if self.meta.one_by_one_slots.len() >= 10 {
+            bail!(coded(
+                ErrorCode::InvalidInput,
+                "One by one allows at most 10 targets"
+            ));
+        }
+        let raw = path.trim();
+        if raw.is_empty() {
+            bail!(coded(ErrorCode::InvalidInput, "target path is required"));
+        }
+        let path_buf = PathBuf::from(raw);
+        let scope = if path_buf.is_absolute() {
+            if !path_buf.is_dir() {
+                bail!(coded(
+                    ErrorCode::NotFound,
+                    "external target folder is missing"
+                ));
+            }
+            crate::plan::PathScope::External
+        } else {
+            let rel = crate::paths::RelPath::parse(raw)?;
+            if crate::paths::is_protected(&rel) {
+                bail!(coded(ErrorCode::InvalidInput, "target folder is protected"));
+            }
+            crate::plan::PathScope::Library
+        };
+        self.meta.one_by_one_slots.push(OneByOneSlot {
+            name: name.to_string(),
+            path: raw.to_string(),
+            scope,
+        });
+        self.save_meta()
+    }
+
+    pub fn remove_one_by_one_slot(&mut self, name: &str) -> Result<()> {
+        let before = self.meta.one_by_one_slots.len();
+        self.meta.one_by_one_slots.retain(|s| s.name != name);
+        if self.meta.one_by_one_slots.len() == before {
+            bail!(coded(
+                ErrorCode::NotFound,
+                format!("target not found: {name}")
+            ));
+        }
+        self.save_meta()
     }
 
     pub fn to_absolute(&self, rel: &RelPath) -> PathBuf {

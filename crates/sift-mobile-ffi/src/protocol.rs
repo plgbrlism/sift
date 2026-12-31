@@ -878,7 +878,16 @@ pub fn call(handle: u64, request_json: &str) -> String {
                     Ok(one_by_one_session_json(state))
                 })(),
                 "one_by_one.add_slot" | "one_by_one.remove_slot" => {
-                    Err(coded(ErrorCode::InvalidInput, "One by one slot editing is not supported in this bridge slice"))
+                    let name = request.payload.get("name").and_then(Value::as_str).unwrap_or("");
+                    Library::open_for_write(&info.root).and_then(|mut library| {
+                        if request.op == "one_by_one.add_slot" {
+                            let path = request.payload.get("path").and_then(Value::as_str).unwrap_or("");
+                            library.add_one_by_one_slot(name, path)?;
+                        } else {
+                            library.remove_one_by_one_slot(name)?;
+                        }
+                        Ok(json!({ "ok": true }))
+                    })
                 }
                 "busy_days.list" => {
                     Library::open(&info.root).and_then(|library| {

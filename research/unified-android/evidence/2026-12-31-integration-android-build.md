@@ -68,3 +68,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Run/move/skip/back/undo/finish map to One by one JNI session operations. Slot editing still returns explicit unsupported.
 - Android tests, lint, debug APK build passed. APK SHA-256: `567f3ee5ce0889cf4ce202b9ca5934ab7868f4d4929ce5cf31c8d81908514dbf`.
 - Android 14 device smoke: APK installed, MainActivity launched and became top resumed activity, process alive, no FATAL EXCEPTION in logcat.
+
+## One by one slots and clean result
+
+- Persisted One by one slot add/remove in library state and bridge; wired OneByOneScreen target editing.
+- Wired DuplicateCleanResultScreen after clean apply.
+- Android tests, lint, debug APK build passed. APK SHA-256: `940c3da143268f6d24b24a532917ba5879f55235342b5a806137f4675b38ab66`.
+- Android 14 launch smoke passed; activity top-resumed, process alive, no fatal exception.

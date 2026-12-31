@@ -812,10 +812,27 @@ class NativeSiftRepository private constructor(
         return oneByOne()
     }
 
-    override fun addOneByOneSlot(name: String, path: String): OneByOneEditResult =
-        OneByOneEditResult(error = "One by one slot editing is not supported in this bridge slice")
+    override fun addOneByOneSlot(name: String, path: String): OneByOneEditResult {
+        return try {
+            SiftBridgeClient.call(
+                handle,
+                "one_by_one.add_slot",
+                JSONObject().put("name", name).put("path", path),
+            )
+            OneByOneEditResult(options = oneByOne())
+        } catch (error: BridgeException) {
+            OneByOneEditResult(error = error.message)
+        }
+    }
 
-    override fun removeOneByOneSlot(name: String): OneByOneOptionsUi = oneByOne()
+    override fun removeOneByOneSlot(name: String): OneByOneOptionsUi {
+        SiftBridgeClient.call(
+            handle,
+            "one_by_one.remove_slot",
+            JSONObject().put("name", name),
+        )
+        return oneByOne()
+    }
 
     override fun oneByOneSession(): OneByOneSessionUi = oneByOneAction("one_by_one.session")
 
