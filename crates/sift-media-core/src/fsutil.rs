@@ -312,6 +312,24 @@ pub fn create_dir_synced(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Create a hard link without replacing an existing destination.
+pub fn hard_link_no_replace(src: &Path, dst: &Path) -> Result<()> {
+    create_parent(dst)?;
+    match fs::hard_link(src, dst) {
+        Ok(()) => {
+            if let Some(parent) = dst.parent() {
+                sync_dir(parent)?;
+            }
+            Ok(())
+        }
+        Err(e) if is_exists_error(&e) || e.kind() == io::ErrorKind::AlreadyExists => Err(coded(
+            ErrorCode::Conflict,
+            format!("destination exists: {}", dst.display()),
+        )),
+        Err(e) => Err(e).with_context(|| format!("link {} -> {}", src.display(), dst.display())),
+    }
+}
+
 /// Copy `src` into a new temp file at `tmp` (must not exist) and fsync it.
 pub fn copy_to_new_tmp(src: &Path, tmp: &Path) -> Result<()> {
     let mut input = File::open(src).with_context(|| format!("open {}", src.display()))?;

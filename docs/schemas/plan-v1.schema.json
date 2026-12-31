@@ -38,6 +38,7 @@
         "sort",
         "dedup",
         "clean",
+        "materialize",
         "undo"
       ]
     },
@@ -73,6 +74,8 @@
         "extension",
         "any_files.date_calendar",
         "any_files.date_smart_days",
+        "materialize.tags",
+        "materialize.groups",
         null
       ]
     },
@@ -160,6 +163,49 @@
         },
         {
           "$ref": "#/$defs/restoreBody"
+        }
+      ]
+    },
+    "materialize": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model_id",
+            "model_revision",
+            "recipe_id",
+            "taxonomy_hash",
+            "view_id",
+            "total_bytes"
+          ],
+          "properties": {
+            "model_id": {
+              "type": "string"
+            },
+            "model_revision": {
+              "type": "string"
+            },
+            "recipe_id": {
+              "type": "string"
+            },
+            "taxonomy_hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "view_id": {
+              "type": "string"
+            },
+            "total_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       ]
     }
@@ -333,6 +379,9 @@
           "enum": [
             "move",
             "copy",
+            "link",
+            "remove_copy",
+            "remove_link",
             "skip",
             "exclude",
             "in_place",

@@ -28,6 +28,8 @@ pub struct ApplyReport {
     pub applied: u64,
     pub moved: u64,
     pub copied: u64,
+    pub linked: u64,
+    pub removed: u64,
     pub skipped: u64,
     pub failed: u64,
     pub errors: Vec<ErrorRecord>,
@@ -68,9 +70,40 @@ pub fn resolve_plan(library: &Library, target: &str) -> Result<PlanFile> {
 }
 
 fn check_source(library: &Library, item: &PlanItem) -> Result<(PathBuf, fs::Metadata)> {
+    check_source_allowing_materialized(library, item, false)
+}
+
+fn is_materialized_path(rel: &crate::paths::RelPath) -> bool {
+    let folded = rel.folded();
+    (folded.starts_with("sift/tags/") && folded.len() > "sift/tags/".len())
+        || (folded.starts_with("sift/groups/") && folded.len() > "sift/groups/".len())
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (fs::metadata(a), fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+fn check_source_allowing_materialized(
+    library: &Library,
+    item: &PlanItem,
+    allow_materialized: bool,
+) -> Result<(PathBuf, fs::Metadata)> {
     let abs = item.source_abs(library.root());
     if item.source_scope == PathScope::Library {
-        if is_protected(&item.source) {
+        if is_protected(&item.source) && !(allow_materialized && is_materialized_path(&item.source))
+        {
             bail!(coded(
                 ErrorCode::InvalidInput,
                 "source is in a protected folder"
@@ -110,7 +143,11 @@ fn check_source(library: &Library, item: &PlanItem) -> Result<(PathBuf, fs::Meta
 }
 
 fn check_destination_policy(plan: &PlanFile, item: &PlanItem) -> Result<()> {
-    if item.destination_scope == PathScope::Library && is_protected(&item.destination) {
+    if item.destination_scope == PathScope::Library
+        && is_protected(&item.destination)
+        && !(matches!(plan.kind, PlanKind::Materialize | PlanKind::Undo)
+            && is_materialized_path(&item.destination))
+    {
         bail!(coded(
             ErrorCode::Conflict,
             "plan item references a protected destination"
@@ -211,28 +248,33 @@ fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
 
 enum Prepared {
     Move,
+    Copy,
+    Link,
+    RemoveCopy,
+    RemoveLink,
     InPlace,
     Skip,
     Exclude,
 }
 
 impl Prepared {
-    fn from_action(action: PlanAction) -> Result<Self> {
+    fn from_action(plan: &PlanFile, action: PlanAction) -> Result<Self> {
         match action {
             PlanAction::Move => Ok(Self::Move),
             PlanAction::InPlace => Ok(Self::InPlace),
             PlanAction::Skip => Ok(Self::Skip),
             PlanAction::Exclude => Ok(Self::Exclude),
+            PlanAction::Copy if plan.kind == PlanKind::Materialize => Ok(Self::Copy),
+            PlanAction::Link if plan.kind == PlanKind::Materialize => Ok(Self::Link),
+            PlanAction::RemoveCopy if plan.kind == PlanKind::Undo => Ok(Self::RemoveCopy),
+            PlanAction::RemoveLink if plan.kind == PlanKind::Undo => Ok(Self::RemoveLink),
             PlanAction::Blocked => bail!(coded(
                 ErrorCode::Conflict,
                 "plan contains a blocked item; refresh or edit the plan before apply"
             )),
-            PlanAction::Copy
-            | PlanAction::Link
-            | PlanAction::RemoveCopy
-            | PlanAction::RemoveLink => bail!(coded(
+            _ => bail!(coded(
                 ErrorCode::InvalidInput,
-                "action is not supported by this engine slice"
+                "plan action is not valid for this plan kind"
             )),
         }
     }
@@ -241,7 +283,7 @@ impl Prepared {
 fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)>> {
     let mut prepared = Vec::with_capacity(plan.items.len());
     for (index, item) in plan.items.iter().enumerate() {
-        let action = Prepared::from_action(item.action)?;
+        let action = Prepared::from_action(plan, item.action)?;
         match action {
             Prepared::Move => {
                 check_destination_policy(plan, item)?;
@@ -255,6 +297,45 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
                     ));
                 }
                 check_destination_absent(library, item)?;
+            }
+            Prepared::Copy | Prepared::Link => {
+                check_destination_policy(plan, item)?;
+                check_source_allowing_materialized(library, item, true)?;
+                if item.source_scope == item.destination_scope
+                    && item.source_key() == item.destination_key()
+                {
+                    bail!(coded(
+                        ErrorCode::Conflict,
+                        format!("materialization source equals destination: {}", item.source)
+                    ));
+                }
+                check_destination_absent(library, item)?;
+            }
+            Prepared::RemoveCopy => {
+                if !is_materialized_path(&item.source) {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "undo removal is outside Tags or Groups"
+                    ));
+                }
+                check_source_allowing_materialized(library, item, true)?;
+            }
+            Prepared::RemoveLink => {
+                if !is_materialized_path(&item.source) {
+                    bail!(coded(
+                        ErrorCode::InvalidInput,
+                        "undo removal is outside Tags or Groups"
+                    ));
+                }
+                let target = item.source_abs(library.root());
+                let original = item.destination_abs(library.root());
+                check_source_allowing_materialized(library, item, true)?;
+                if !same_file(&target, &original) {
+                    bail!(coded(
+                        ErrorCode::Conflict,
+                        format!("created link no longer matches source: {}", item.source)
+                    ));
+                }
             }
             Prepared::InPlace => {
                 check_destination_policy(plan, item)?;
@@ -278,7 +359,7 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
     for (index, item) in plan.items.iter().enumerate() {
         if matches!(
             item.action,
-            PlanAction::Move | PlanAction::Copy | PlanAction::InPlace
+            PlanAction::Move | PlanAction::Copy | PlanAction::Link | PlanAction::InPlace
         ) && !sources.insert(item.source_key().to_lowercase())
         {
             bail!(coded(
@@ -286,10 +367,12 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
                 format!("source appears more than once in plan: {}", item.source)
             ));
         }
-        if matches!(item.action, PlanAction::Move | PlanAction::Copy)
-            && destinations
-                .insert(item.destination_key().to_lowercase(), index)
-                .is_some()
+        if matches!(
+            item.action,
+            PlanAction::Move | PlanAction::Copy | PlanAction::Link
+        ) && destinations
+            .insert(item.destination_key().to_lowercase(), index)
+            .is_some()
         {
             bail!(coded(
                 ErrorCode::Conflict,
@@ -319,10 +402,21 @@ fn entry(
     status: Option<&str>,
     error: Option<&str>,
 ) -> Result<EntryRecord> {
+    entry_kind(op_id, item, "move", phase, status, error)
+}
+
+fn entry_kind(
+    op_id: &str,
+    item: &PlanItem,
+    kind: &str,
+    phase: &str,
+    status: Option<&str>,
+    error: Option<&str>,
+) -> Result<EntryRecord> {
     Ok(EntryRecord {
         seq: 0,
         op_id: op_id.to_string(),
-        kind: "move".to_string(),
+        kind: kind.to_string(),
         phase: phase.to_string(),
         item_id: item.item_id.clone(),
         path_scope: if item.source_scope == PathScope::External
@@ -400,6 +494,15 @@ pub fn apply_plan_with_progress(
             "dedup plans are for review and clean planning; they do not move files"
         ));
     }
+    if !matches!(
+        plan.kind,
+        PlanKind::Sort | PlanKind::Materialize | PlanKind::Undo
+    ) {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "this engine applies sort, materialize, and undo plans only"
+        ));
+    }
     match plan.status {
         PlanStatus::Sealed => {}
         PlanStatus::Applied | PlanStatus::Partial | PlanStatus::Stopped => {
@@ -457,6 +560,9 @@ pub fn apply_plan_with_progress(
 
     let mut applied = 0u64;
     let mut moved = 0u64;
+    let mut copied = 0u64;
+    let mut linked = 0u64;
+    let mut removed = 0u64;
     let mut skipped = 0u64;
     let mut failed = 0u64;
     let mut errors: Vec<ErrorRecord> = Vec::new();
@@ -598,21 +704,211 @@ pub fn apply_plan_with_progress(
                     }
                 }
             }
+            Prepared::Copy | Prepared::Link => {
+                let is_link = matches!(action, Prepared::Link);
+                let method = if is_link { "link" } else { "copy" };
+                if let Err(err) = check_source_allowing_materialized(library, item, true) {
+                    failed += 1;
+                    errors.push(item_error(&err, "source_recheck", &item.source_key()));
+                    append_entry(library, |_| {
+                        entry_kind(
+                            &op_id,
+                            item,
+                            method,
+                            "result",
+                            Some("failed"),
+                            Some(&err.to_string()),
+                        )
+                    })?;
+                    stop = true;
+                    continue;
+                }
+                if let Err(err) = check_destination_absent(library, item) {
+                    failed += 1;
+                    errors.push(item_error(
+                        &err,
+                        "destination_recheck",
+                        &item.destination_key(),
+                    ));
+                    append_entry(library, |_| {
+                        entry_kind(
+                            &op_id,
+                            item,
+                            method,
+                            "result",
+                            Some("failed"),
+                            Some(&err.to_string()),
+                        )
+                    })?;
+                    stop = true;
+                    continue;
+                }
+                append_entry(library, |_| {
+                    entry_kind(&op_id, item, method, "intent", None, None)
+                })?;
+                let src = item.source_abs(library.root());
+                let dst = item.destination_abs(library.root());
+                let placed = if is_link {
+                    fsutil::hard_link_no_replace(&src, &dst)
+                } else {
+                    fsutil::place_no_replace(&src, &dst).map(|_| ())
+                };
+                match placed {
+                    Ok(()) => {
+                        let verified = if is_link {
+                            same_file(&src, &dst)
+                        } else {
+                            fs::symlink_metadata(&dst).is_ok()
+                                && crate::scan::hash_file(&dst)
+                                    .map(|h| format!("blake3:{h}"))
+                                    .is_ok_and(|h| h == item.content_hash)
+                        };
+                        if verified {
+                            if is_link {
+                                linked += 1;
+                            } else {
+                                copied += 1;
+                            }
+                            applied += 1;
+                            append_entry(library, |_| {
+                                entry_kind(&op_id, item, method, "result", Some("ok"), None)
+                            })?;
+                        } else {
+                            failed += 1;
+                            let err = coded(
+                                ErrorCode::SourceChanged,
+                                format!(
+                                    "materialization verification failed: {}",
+                                    item.destination
+                                ),
+                            );
+                            errors.push(item_error(
+                                &err,
+                                "verify_destination",
+                                &item.destination_key(),
+                            ));
+                            append_entry(library, |_| {
+                                entry_kind(
+                                    &op_id,
+                                    item,
+                                    method,
+                                    "result",
+                                    Some("failed"),
+                                    Some(&err.to_string()),
+                                )
+                            })?;
+                            stop = true;
+                        }
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        let err = anyhow::Error::from(err);
+                        errors.push(item_error(&err, method, &item.source_key()));
+                        append_entry(library, |_| {
+                            entry_kind(
+                                &op_id,
+                                item,
+                                method,
+                                "result",
+                                Some("failed"),
+                                Some(&err.to_string()),
+                            )
+                        })?;
+                        stop = true;
+                    }
+                }
+            }
+            Prepared::RemoveCopy | Prepared::RemoveLink => {
+                let is_link = matches!(action, Prepared::RemoveLink);
+                let method = if is_link {
+                    "remove-link"
+                } else {
+                    "remove-copy"
+                };
+                let target = item.source_abs(library.root());
+                let valid = if is_link {
+                    same_file(&target, &item.destination_abs(library.root()))
+                } else {
+                    check_source_allowing_materialized(library, item, true).is_ok()
+                };
+                if !valid {
+                    failed += 1;
+                    let err = coded(
+                        ErrorCode::Conflict,
+                        format!(
+                            "refusing to remove changed materialized file: {}",
+                            item.source
+                        ),
+                    );
+                    errors.push(item_error(&err, method, &item.source_key()));
+                    append_entry(library, |_| {
+                        entry_kind(
+                            &op_id,
+                            item,
+                            method,
+                            "result",
+                            Some("failed"),
+                            Some(&err.to_string()),
+                        )
+                    })?;
+                    stop = true;
+                    continue;
+                }
+                append_entry(library, |_| {
+                    entry_kind(&op_id, item, method, "intent", None, None)
+                })?;
+                match fs::remove_file(&target) {
+                    Ok(()) => {
+                        if let Some(parent) = target.parent() {
+                            let _ = fsutil::sync_dir(parent);
+                        }
+                        removed += 1;
+                        applied += 1;
+                        append_entry(library, |_| {
+                            entry_kind(&op_id, item, method, "result", Some("ok"), None)
+                        })?;
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        let err = anyhow::Error::from(err);
+                        errors.push(item_error(&err, method, &item.source_key()));
+                        append_entry(library, |_| {
+                            entry_kind(
+                                &op_id,
+                                item,
+                                method,
+                                "result",
+                                Some("failed"),
+                                Some(&err.to_string()),
+                            )
+                        })?;
+                        stop = true;
+                    }
+                }
+            }
         }
         progress.inc(1);
     }
 
     counts.insert("moved".into(), moved);
+    counts.insert("copied".into(), copied);
+    counts.insert("linked".into(), linked);
+    counts.insert("removed".into(), removed);
     counts.insert("skipped".into(), skipped);
     counts.insert("failed".into(), failed);
+    let applied_total = moved + copied + linked + removed;
     let final_state = if stopped {
         "stopped"
     } else if failed > 0 {
-        if moved > 0 { "partial" } else { "failed" }
+        if applied_total > 0 {
+            "partial"
+        } else {
+            "failed"
+        }
     } else {
         "applied"
     };
-    let final_revision = if moved > 0 {
+    let final_revision = if applied_total > 0 {
         current_revision + 1
     } else {
         current_revision
@@ -656,7 +952,9 @@ pub fn apply_plan_with_progress(
         state: final_state.to_string(),
         applied,
         moved,
-        copied: 0,
+        copied,
+        linked,
+        removed,
         skipped,
         failed,
         errors,
@@ -823,7 +1121,31 @@ pub fn reconcile(library: &Library) -> Result<()> {
                         .is_ok_and(|h| h == hash)
             };
             let (src_ok, dst_ok) = (check(&src), check(&dst));
-            let (status, err) = if dst_ok && !src_ok {
+            let method = e.kind.as_str();
+            let (status, err) = if method == "copy" || method == "link" {
+                if dst_ok && src_ok {
+                    ("ok", None)
+                } else if src_ok {
+                    (
+                        "failed",
+                        Some("reconcile: materialized file missing; source remains"),
+                    )
+                } else {
+                    (
+                        "failed",
+                        Some("reconcile: materialized file not verified; left in place"),
+                    )
+                }
+            } else if method == "remove-copy" || method == "remove-link" {
+                if fs::symlink_metadata(&src).is_err() {
+                    ("ok", None)
+                } else {
+                    (
+                        "failed",
+                        Some("reconcile: created materialization remains; left in place"),
+                    )
+                }
+            } else if dst_ok && !src_ok {
                 ("ok", None)
             } else if src_ok && !dst_ok {
                 ("failed", Some("reconcile: source remains"))

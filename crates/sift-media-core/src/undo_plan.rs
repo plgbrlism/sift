@@ -8,6 +8,20 @@ use crate::journal::{OperationRecord, read_entries, read_operations};
 use crate::library::{Library, now_rfc3339};
 use crate::plan::{PlanAction, PlanFile, PlanItem, item_id, load_stored_plan, store_new_plan};
 
+#[cfg(unix)]
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_a: &std::path::Path, _b: &std::path::Path) -> bool {
+    false
+}
+
 fn latest_operations(
     library: &Library,
 ) -> Result<(BTreeMap<String, OperationRecord>, BTreeMap<String, u64>)> {
@@ -28,7 +42,7 @@ fn choose_operation(library: &Library) -> Result<OperationRecord> {
     latest
         .into_values()
         .filter(|r| {
-            matches!(r.kind.as_str(), "sort" | "clean")
+            matches!(r.kind.as_str(), "sort" | "clean" | "materialize")
                 && matches!(
                     r.state.as_str(),
                     "applied" | "partial" | "failed" | "stopped" | "partially_undone"
@@ -119,7 +133,7 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
     if target.plan_id.is_empty() {
         return prepare_one_by_one_undo(library, &target);
     }
-    if target.kind != "sort" {
+    if !matches!(target.kind.as_str(), "sort" | "materialize") {
         bail!(coded(
             ErrorCode::Conflict,
             format!(
@@ -174,6 +188,88 @@ pub fn prepare_undo(library: &Library, operation: Option<&str>) -> Result<(Strin
         .iter()
         .filter(|i| completed.contains_key(&i.item_id))
     {
+        if original_plan.kind == crate::plan::PlanKind::Materialize {
+            let created_rel = item.destination.clone();
+            let original_rel = item.source.clone();
+            let created_abs = library.to_absolute(&created_rel);
+            let original_abs = library.to_absolute(&original_rel);
+            let meta = fs::symlink_metadata(&created_abs).ok();
+            let regular = meta.as_ref().is_some_and(|m| m.file_type().is_file());
+            let link_matches = item.action == PlanAction::Link
+                && regular
+                && same_file(&created_abs, &original_abs);
+            let copy_matches = item.action == PlanAction::Copy
+                && regular
+                && crate::scan::hash_file(&created_abs)
+                    .map(|h| format!("blake3:{h}"))
+                    .is_ok_and(|h| h == item.content_hash);
+            let (action, msg) = if !regular {
+                (
+                    PlanAction::Blocked,
+                    format!("created file is missing: {created_rel}"),
+                )
+            } else if item.action == PlanAction::Copy && !copy_matches {
+                (
+                    PlanAction::Blocked,
+                    format!("created copy changed since apply: {created_rel}"),
+                )
+            } else if item.action == PlanAction::Link && !link_matches {
+                (
+                    PlanAction::Blocked,
+                    format!("created link no longer matches source: {created_rel}"),
+                )
+            } else if item.action == PlanAction::Copy {
+                (PlanAction::RemoveCopy, String::new())
+            } else if item.action == PlanAction::Link {
+                (PlanAction::RemoveLink, String::new())
+            } else {
+                (
+                    PlanAction::Blocked,
+                    format!("unknown materialization action for {created_rel}"),
+                )
+            };
+            let mut item_warnings = Vec::new();
+            if !msg.is_empty() {
+                item_warnings.push(msg.clone());
+                warnings.push(msg);
+            }
+            let (size, mtime_ns, current_hash) = match meta {
+                Some(meta) => {
+                    let mtime_ns = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+                        .unwrap_or(0);
+                    let current_hash = crate::scan::hash_file(&created_abs)
+                        .map(|h| format!("blake3:{h}"))
+                        .unwrap_or_else(|_| item.content_hash.clone());
+                    (meta.len(), mtime_ns, current_hash)
+                }
+                None => (item.size, item.mtime_ns, item.content_hash.clone()),
+            };
+            items.push(PlanItem {
+                item_id: item_id(&library_id, &created_rel, &current_hash),
+                source: created_rel,
+                source_scope: item.destination_scope,
+                kind: item.kind.clone(),
+                content_hash: current_hash,
+                size,
+                mtime_ns,
+                capture_date: item.capture_date.clone(),
+                capture_source: item.capture_source.clone(),
+                capture_datetime: item.capture_datetime.clone(),
+                group_id: None,
+                destination: original_rel,
+                destination_scope: item.source_scope,
+                source_external: None,
+                destination_external: None,
+                action,
+                reason: format!("undo.materialize.{}", target.op_id),
+                warnings: item_warnings,
+            });
+            continue;
+        }
         let src_rel = item.destination.clone();
         let dst_rel = item.source.clone();
         let src_abs = library.to_absolute(&src_rel);

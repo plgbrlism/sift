@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-31 - Materialization apply and undo
+
+- Added materialization plan creation/validation and feature-gated `semantic`/`model_manifest` modules.
+- Added apply and undo support for Copy, Link, RemoveCopy, and RemoveLink actions, including crash reconcile rules and inode/hash checks.
+- Updated `plan-v1.schema.json` for materialize modes, metadata, and actions.
+- Verified with `cargo test -p sift-media-core --features semantic --test materialize_plan` (4 passed) and workspace tests.
+
 ## 2026-12-31 - B-CORE library, plan, and reset hardening
 
 - Scan cache now replays journal moves on sequence mismatch and rebuilds a missing cache without claiming every file was newly added. Normal apply and cache deletion no longer bump revision.
