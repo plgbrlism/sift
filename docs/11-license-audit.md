@@ -14,3 +14,10 @@ Date: 2026-12-26. Source: workspace default and semantic feature dependency grap
 - MPL-2.0 crates are file-level weak copyleft. No source modifications; keep notices when redistributing binaries.
 - Default builds exclude semantic ONNX/model dependencies. `sift models fetch` downloads model files explicitly and stores them in the cache dir.
 - Re-run the license graph after dependency changes before release.
+
+## MobileCLIP2 and ONNX Runtime (checked 2026-12-31)
+
+- MobileCLIP2 weights and ONNX derivatives are under the Apple Machine Learning Research Model License (`apple-amlr`), research purposes only. They are not covered by the Apache-2.0, MIT, or other code licenses. The Android app bundles no weights and shows the license, attribution, and import consent gate. See `research/unified-android/references/mobileclip2-license.md`. `G-LICENSE` remains unpassed.
+- Semantic graph pins `ort`/`ort-sys 2.0.0-rc.15` (MIT OR Apache-2.0), `open_clip_inference 0.5.0` (MIT), and `usearch 2.26.6` (Apache-2.0). `hf-hub 1.0.0` (Apache-2.0) is CLI-only and must not be in the Android app.
+- `ort-sys` with `download-binaries` fetches ONNX Runtime 1.31.0 for `aarch64-linux-android+nnapi` from `cdn.pyke.io`. The archive reports commit `402979a`. ONNX Runtime is MIT (`Copyright (c) Microsoft Corporation`), and binary distribution also requires `ThirdPartyNotices.txt` (SHA-256 `143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3`), shipped verbatim and untranslated. Both texts are app assets.
+- The `cdn.pyke.io` prebuilt archive is not source compilation or a trusted Maven artifact for F-Droid. `G-FDROID` needs a source-built ONNX Runtime or trusted Maven artifact path, or a build without semantic mode. `G-FDROID` remains unpassed.
