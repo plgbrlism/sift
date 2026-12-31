@@ -13,10 +13,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: tag matches workspace version
+      - name: validate versions and verifier
         run: |
+          set -euo pipefail
           version=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
-          test "${GITHUB_REF_NAME}" = "v${version}"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            test "${GITHUB_REF_NAME}" = "v${version}"
+          fi
+          test -d android
+          test -d crates/sift-mobile-ffi
+          android_version=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -n 1)
+          test -n "$android_version"
+          test "$android_version" = "$version"
+          bash scripts/verify-release-artifacts.sh --self-test
 
   package:
     needs: validate
@@ -51,39 +60,135 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item target/release/sift.exe "dist/$name/sift.exe"
           Copy-Item README.md, CHANGELOG.md, LICENSE, ACKNOWLEDGEMENTS.md, install.sh, install.ps1 "dist/$name/"
+          Copy-Item -Recurse android/app/src/main/assets/licenses "dist/$name/licenses"
           if (Test-Path docs/generated) {
             Copy-Item docs/generated/completions "dist/$name/completions" -Recurse
             Copy-Item docs/generated/man "dist/$name/man" -Recurse
           }
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
-          (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "dist/$name.zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.os }}
-          path: dist/*.tar.gz*
+          path: dist/*.tar.gz
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: matrix.kind == 'windows'
         with:
           name: packages-windows
-          path: dist/*.zip*
+          path: dist/*.zip
+
+  android:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89.0
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: install Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: build arm64 FFI library
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          cargo ndk -t arm64-v8a -P 30 -o android/app/src/main/jniLibs \
+            build --release -p sift-mobile-ffi --no-default-features
+          strip_bin=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' | head -n 1)
+          test -n "$strip_bin"
+          "$strip_bin" --strip-unneeded android/app/src/main/jniLibs/arm64-v8a/libsift_mobile_ffi.so
+      - name: decode release keystore
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_RELEASE_KEYSTORE_BASE64" || { echo "ANDROID_RELEASE_KEYSTORE_BASE64 is not set" >&2; exit 1; }
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/sift-release.keystore"
+      - name: build release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleRelease
+      - name: sign release APK
+        env:
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_RELEASE_KEY_ALIAS"
+          test -n "$ANDROID_RELEASE_KEY_PASSWORD"
+          version=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+          apksigner=$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -n "$apksigner"
+          apk=$(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)
+          test -n "$apk"
+          mkdir -p dist
+          "$apksigner" sign \
+            --ks "$RUNNER_TEMP/sift-release.keystore" \
+            --ks-key-alias "$ANDROID_RELEASE_KEY_ALIAS" \
+            --ks-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_RELEASE_KEY_PASSWORD \
+            --out "dist/sift-android-$version-arm64.apk" \
+            "$apk"
+          "$apksigner" verify "dist/sift-android-$version-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/sift-android-*-arm64.apk
 
   release:
-    needs: package
+    needs: [validate, package, android]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: verify release artifacts
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "build-tools;36.0.0"
+          version=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+          bash scripts/verify-release-artifacts.sh --version "$version" --artifacts artifacts --require-apk
       - name: checksums
         run: |
+          set -euo pipefail
           cd artifacts
-          sha256sum *.tar.gz* *.zip* > SHA256SUMS
+          shopt -s nullglob
+          extra=$(find . -maxdepth 1 -type f ! -name '*.tar.gz' ! -name '*.zip' ! -name '*.apk' -print -quit)
+          if [ -n "$extra" ]; then
+            echo "unexpected release artifact: $extra" >&2
+            exit 1
+          fi
+          files=(*.tar.gz *.zip *.apk)
+          if [ "${#files[@]}" -ne 5 ]; then
+            printf 'expected 4 CLI archives and 1 APK, found:\n' >&2
+            printf '  %s\n' "${files[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS
       - uses: sigstore/cosign-installer@v3.8.1
       - name: sign checksums (keyless Sigstore)
         run: cosign sign-blob --yes --bundle artifacts/SHA256SUMS.sigstore.json artifacts/SHA256SUMS

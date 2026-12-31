@@ -64,6 +64,10 @@ jobs:
       - name: build
         run: cargo build --release --locked
 
+      - name: release artifact verifier self-test
+        if: runner.os == 'Linux'
+        run: bash scripts/verify-release-artifacts.sh --self-test
+
       - name: semantic feature tests
         if: runner.os != 'macOS'
         run: |
