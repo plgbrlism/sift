@@ -5,7 +5,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 out="${ANDROID_FFI_OUT:-android/app/src/main/jniLibs}"
-cargo +1.89.0 ndk -t arm64-v8a -P 30 -o "$out" build --release -p sift-mobile-ffi --no-default-features
+toolchain="${SIFT_RUST_TOOLCHAIN:-1.89.0}"
+features=()
+if [ "${SIFT_SEMANTIC:-0}" = "1" ]; then
+  toolchain="${SIFT_SEMANTIC_TOOLCHAIN:-stable}"
+  features=(--features semantic)
+fi
+cargo +"$toolchain" ndk -t arm64-v8a -P 30 -o "$out" build --release -p sift-mobile-ffi --no-default-features "${features[@]}"
 so="$out/arm64-v8a/libsift_mobile_ffi.so"
 strip_bin="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' | head -n 1)"
 if [ -n "$strip_bin" ]; then "$strip_bin" --strip-unneeded "$so"; fi

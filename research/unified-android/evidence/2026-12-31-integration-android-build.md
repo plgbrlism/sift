@@ -98,3 +98,12 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Wired Model ready -> Smart groups navigation.
 - Verified default and `--features semantic` FFI checks; workspace tests pass; Android tests, lint, APK build pass. APK SHA-256: `44b0a7891b96917994d87c828393223bbe6f0dcde3fa73cb33b16da4b8f02a12`.
 - Android 14 launch smoke passed; no fatal exception.
+
+## Semantic arm64 FFI build
+
+- Built with `SIFT_SEMANTIC=1` equivalent command (Rust stable 1.101, cargo-ndk, arm64-v8a, NDK 28.2.13676358, `--features semantic`).
+- Output: `android/app/src/main/jniLibs/arm64-v8a/libsift_mobile_ffi.so` (49 MB) plus `libcrc_fast.so`.
+- Debug APK built with semantic library: 73 MB.
+- Default no-semantic build stays unchanged and returns explicit semantic-gate error from `semantic.*` operations.
+- Build script now supports `SIFT_SEMANTIC=1`.
+- Not yet run on device: model import, semantic indexing, Smart groups.
