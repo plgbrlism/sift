@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-31 - Android 14 storage proof with Termux and Android 11 gate decision
+
+- G-STORAGE harness replaced POSIX `flock` (returns `ENOSYS` on Android shared-storage FUSE) with an exclusive-directory lease lock: `mkdir` claim, `owner.json` token/pid/uid/timestamps, 1.5 s lease, 250 ms heartbeat, stale-claim rename recovery, token-checked release.
+- Android 14 / API 34 physical device (Infinix X6711) app session passed 17/18 checks with 0 failures; the pending app-local SQLite crash mode separately returned `integrity=ok`, `journal_mode=delete`, no WAL, 1000 rows.
+- Real Termux peer (`com.termux` 0.118.3, UID 10350) handled 23 requests with 0 failures across lock exclusion, lock death recovery, atomic replace, placement/fsync, journal handoff, and SQLite benchmarks. Evidence is under `research/unified-android/evidence/g-storage/2026-12-31-infinix-x6711-api34-termux/`.
+- Owner decision D-25: no physical Android 11 phone is available. Phase 2 proceeds on the Android 14 physical device; API 30 emulator testing is compatibility smoke only. `G-STORAGE` and `G-DEVICE` remain unpassed until physical Android 11 evidence exists or the owner explicitly changes gate scope. Do not tag 1.0.
+- Documented in `research/unified-android/15-open-questions.md` and `16-g-storage-report.md`.
+
 ## 2026-12-28 - Windows installer parity
 
 - `install.ps1` adds `-Features` (e.g. `semantic`) and installs the generated PowerShell completion under `<prefix>\share\powershell\sift.ps1`.
