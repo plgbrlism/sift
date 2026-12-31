@@ -1,0 +1,83 @@
+package app.sift.android
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.util.Log
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.FileOutputStream
+import java.util.TimeZone
+
+@RunWith(AndroidJUnit4::class)
+class UiSmokeTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private fun shot(name: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val dir = File(context.getExternalFilesDir(null), "ui-smoke").apply { mkdirs() }
+        val file = File(dir, "$name.png")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        Log.i("SiftUiSmoke", "shot=$name file=${file.absolutePath} size=${bitmap.width}x${bitmap.height}")
+    }
+
+    @Test
+    fun onboardingSmoke() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("sift", 0).edit().clear().commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("Get started")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Get started").assertIsDisplayed()
+            shot("01-onboarding-step1")
+            compose.onNodeWithText("Get started").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("How apply works")).fetchSemanticsNodes().isNotEmpty()
+            }
+            shot("02-onboarding-step2")
+        }
+    }
+
+    @Test
+    fun mainScreensSmoke() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.filesDir, "ui-fixture").apply { deleteRecursively(); mkdirs() }
+        val pictures = File(root, "Pictures").apply { mkdirs() }
+        for ((name, color) in listOf("a.jpg" to Color.RED, "b.jpg" to Color.BLUE)) {
+            val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            FileOutputStream(File(pictures, name)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        val open = JSONObject(SiftNative.nativeOpen(JSONObject().put("version", 1).put("op", "library.init")
+            .put("request_id", "ui-init").put("payload", JSONObject().put("root", root.absolutePath)
+                .put("cache_dir", File(context.cacheDir, "sift").absolutePath)
+                .put("name", "UI fixture").put("time_zone", TimeZone.getDefault().id)).toString()))
+        if (!open.optBoolean("ok")) throw AssertionError(open.toString())
+        context.getSharedPreferences("sift", 0).edit().putString("root", root.absolutePath).commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("Sort by date")).fetchSemanticsNodes().isNotEmpty()
+            }
+            shot("03-library-home")
+            compose.onNodeWithText("Duplicates").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("Plan duplicates")).fetchSemanticsNodes().isNotEmpty()
+            }
+            shot("04-duplicates")
+            compose.onNodeWithText("Plan duplicates").assertIsDisplayed()
+        }
+    }
+}

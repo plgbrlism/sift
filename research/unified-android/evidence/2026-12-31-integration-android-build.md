@@ -131,3 +131,10 @@ All passed. New debug APK SHA-256: `d03adaf0b9c1625aa62812c8881fc8ca5a0cb441254a
 - Fixed One by one `finish` lock release: session now drops the library write lock so later operations can run.
 - Evidence: `evidence/workflow-device/instrumentation.txt` and `sift-workflow.log`.
 - Not covered: actual UI onboarding clicks, SAF folder picker for model import, and visual screen navigation.
+
+## UI instrumentation smoke
+
+- `UiSmokeTest` passed 2/2 on Android 14 with Compose test rule and screenshots.
+- Covered: onboarding step 1, onboarding step 2, Library home, and Duplicates screen (opened from Library tools).
+- Screenshots saved under `evidence/ui-smoke/` at 1080x2460.
+- Not yet covered in UI smoke: full onboarding folder picker, date plan review/apply, Trash/One by one actions, Settings model import picker, Smart groups, materialization navigation.
