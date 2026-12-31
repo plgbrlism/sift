@@ -84,5 +84,5 @@ The local reference checkout is `~/source/Photo-Sorter-Android`.
 | 08 to 09 | 09 owner decisions finalized | G-LICENSE, G-ONNX, G-MEMORY; virtual groups, materialization |
 | 10 to 12 | Draft | Copy review, plan edit verbs, bridge protocol |
 | 13 to 15 | Decisions finalized; draft details | G-NDK, G-FFI, G-USEARCH, G-VIDEO passed; G-STORAGE lock failure on Android 14; other gates pending or blocked |
-| 16 | Host + Android 14 lease-lock pass | G-STORAGE unpassed; Android 11 and Termux peer evidence pending; cache placement surface-local |
+| 16 | Host + Android 14 lease-lock + Termux pass | G-STORAGE unpassed; physical Android 11 missing under D-25; cache placement surface-local |
 | 17 | UI shell evidence only | Fixture state; Compose pins verified; real core tests pending |

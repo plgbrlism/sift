@@ -183,7 +183,7 @@ Cache placement decision (Accepted 2026-12-31):
 - Do not move authoritative records into app-private storage. That would break the accepted shared-state decision.
 - Do not change the authority rules because a cache test passes or fails.
 
-G-STORAGE still needs device evidence. Host tests do not close it. Android 14 passed with the exclusive-directory lease lock on 2026-12-31; Android 11 and real Termux peer evidence remain missing. See `16-g-storage-report.md`.
+G-STORAGE still needs device evidence. Host tests do not close it. Android 14 passed with the exclusive-directory lease lock and real Termux peer on 2026-12-31; physical Android 11 evidence remains missing. Owner decision D-25 allows Phase 2 on Android 14 with API 30 emulator compatibility smoke only; G-STORAGE stays unpassed. See `16-g-storage-report.md`.
 
 **Do not start state-dependent implementation until G-STORAGE has a recorded result.**
 
@@ -258,7 +258,7 @@ These rules extend the current sift reconcile behavior. The current code is in `
 - The Android app shows a clear busy state if the CLI holds the lock. The CLI shows the holder hint. Never steal a live claim.
 - Heartbeat every 250 ms with a 1.5 s lease. A live holder is never stolen. A stale claim can be renamed aside, removed, and reclaimed after lease expiry. A crash leaves a claim until the lease expires.
 - Release removes the claim only when its owner token matches. Do not use a stale PID file as proof of ownership.
-- Verified on Android 14 shared storage in `16-g-storage-report.md`. Still verify on Android 11 and Termux as part of G-STORAGE.
+- Verified on Android 14 shared storage with real Termux in `16-g-storage-report.md`. Physical Android 11 verification remains open under D-25; do not mark G-STORAGE passed without it or an explicit gate change.
 
 ## Revision model
 
