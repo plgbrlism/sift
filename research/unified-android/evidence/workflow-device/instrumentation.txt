@@ -1,8 +1,0 @@
-
-app.sift.android.WorkflowDeviceTest:.
-
-Time: 10.96
-
-OK (1 test)
-
-
