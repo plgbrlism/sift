@@ -30,7 +30,7 @@ The debug APK is at `android/app/build/outputs/apk/debug/app-debug.apk`.
 ## Scope
 
 - Android 14 only.
-- Date sorting by Week, Month, or Year.
+- Date sorting by Week, Month, or Year, using EXIF, video metadata, exact Takeout sidecars, then conservative filename dates.
 - Review: rename bucket, skip group, exclude file.
 - Exact duplicate cleanup with keeper review.
 - Trash, restore, undo, empty-folder cleanup.

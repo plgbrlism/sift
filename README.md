@@ -25,11 +25,23 @@ Offline Android app for sorting photos and videos into date folders.
 | No date | `No Date/` |
 | App data | `.sift/` (journal, cache, trash), never scanned |
 
+## Date sources
+
+Capture dates come from the first trusted source:
+
+1. EXIF `DateTimeOriginal`, `DateTimeDigitized`, or `DateTime`.
+2. Video creation time in the library time zone.
+3. Exact sibling Google Takeout sidecar: `photoTakenTime`, then `creationTime`. Integer and decimal-string timestamps are accepted; zero, invalid, and future values are rejected.
+4. Conservative filename dates, including camera patterns such as `IMG_20201127_231237_179` and compact datetimes. Bare numeric IDs and conflicting filename dates produce No Date.
+
+File modification time is not used for photo dates. All files mode still sorts non-media files by their selected file date.
+
 ## Safety
 
 - Preview every plan before apply.
 - Apply writes a journal before each move.
 - Trash keeps the original path and hash for restore.
+- Exact duplicates verify content hashes before trash or restore. Sort moves check path, size, and modification time without rehashing every file.
 - Empty-folder cleanup removes only listed empty folders.
 - Undo stays available while `.sift/` in the source folder remains.
 
@@ -73,12 +85,12 @@ Measured on Infinix X6711, Android 14. Dataset: `/sdcard/Pictures/Cleanup`, 23,6
 
 | Operation | Result |
 | --- | --- |
-| Cold scan, optimized | 77.9 s, 23,685 files, 0 missing |
+| Cold scan, after date fix | 60.8 s, 23,685 files, 0 missing |
 | Cold scan, before optimization | 503.2 s |
 | Warm rescan | 9.4 s |
-| Warm library screen visible | 741 ms |
-| Preview plan: Week / Month / Year | 15.6 s / 15.6 s / 14.5 s |
-| Preview plan: All files | 29.7 s, 23,685 items |
+| Warm library screen visible | 298 ms |
+| Preview plan: Week / Month / Year | 14.6 s / 15.7 s / 14.6 s |
+| Preview plan: All files | 54.1 s, 23,685 items |
 | Exact duplicate plan | 6.2 s, 0 real exact groups |
 | Apply / Undo Week | 305.7 s / 211.7 s, 11,836 moves |
 | Apply / Undo Month | 381.3 s / 218.0 s, 11,836 moves |
@@ -97,7 +109,8 @@ Apply speed is limited by Android FUSE/MediaProvider rename cost, about 20–25 
 
 - Pixel orientation test on real photo: `DSC_0034.JPG`, EXIF orientation 8, stored 4608x3072. Expected displayed aspect 0.667; measured thumbnail aspect 0.666. Unrotated would be 1.5.
 - Pixel test on real rotated video: 270-degree rotation, expected aspect 2.0; measured thumbnail aspect 2.002.
-- 12k plan UI stress: 30 s of flings over 489 groups produced 149 rendered frames, 85 janky frames (57%), p90 500 ms, p95 600 ms, p99 900 ms.
-- PSS during the same stress pass rose from 392 MB to 638 MB.
-- Grid smoothness still has open work: `MediaGrid` is non-lazy per page and the "Show all" sheet decodes 48 thumbnails per visible group. The stress test passes functional checks and fails a smoothness target.
+- Real date audit: 59 genuine pre-2020 files remain (58 from a 2013 camera, one from 2000). All 103 false pre-2020 filename dates were removed. Sidecars supply 7,457 dates, EXIF 4,025, and video headers 354.
+- Release plan UI stress: 30 s of flings over 489 groups produced 1,967 frames, 138 janky (7.0%), p90 17 ms, p95 46 ms, p99 150 ms.
+- Stress PSS was 381 MB before the frame pass and 427 MB after, down from the previous 392–638 MB debug run. Screenshot checks ran separately with each bitmap recycled and found no blank frames.
+- Grid work: one lazy grid with full-width headers, 12-item first pages with reserved slots, one decode worker, scaled video frames, a 24 MB memory cache, and a 64 MB digest-keyed disk cache. The 5% jank target was not met; remaining spikes come from loading and decoding a page while scrolling fast.
 - Revoking `MANAGE_EXTERNAL_STORAGE` during a scan kills the app process on Android 14. After regrant and reopen, the library scans normally; no media file is mutated by the scan.
