@@ -92,10 +92,10 @@ Measured on Infinix X6711, Android 14. Dataset: `/sdcard/Pictures/Cleanup`, 23,6
 | Preview plan: Week / Month / Year | 14.6 s / 15.7 s / 14.6 s |
 | Preview plan: All files | 54.1 s, 23,685 items |
 | Exact duplicate plan | 6.2 s, 0 real exact groups |
-| Apply / Undo Week | 305.7 s / 211.7 s, 11,836 moves |
-| Apply / Undo Month | 381.3 s / 218.0 s, 11,836 moves |
-| Apply / Undo Year | 434.7 s / 216.0 s, 11,836 moves |
-| Apply / Undo All files | 434.0 s / 440.4 s, 23,685 moves |
+| Apply / Undo Week | 428.1 s / 221.3 s, 11,836 moves |
+| Apply / Undo Month | 441.7 s / 216.9 s, 11,836 moves |
+| Apply / Undo Year | 437.6 s / 216.1 s, 11,836 moves |
+| Apply / Undo All files | 429.6 s / 433.2 s, 23,685 moves |
 | Crash recovery (469 moved) | reconcile 8.5 s, undo 16.7 s, 0 lost |
 | Planted exact duplicate cleanup + undo | hash and path restored |
 | Empty folders | preview/clean 1 probe; hidden-file folder survived |
