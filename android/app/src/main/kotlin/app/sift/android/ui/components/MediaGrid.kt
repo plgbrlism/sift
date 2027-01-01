@@ -4,18 +4,20 @@ package app.sift.android.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,7 +61,7 @@ import java.io.File
 
 private val videoExts = setOf("mp4", "mov", "mkv", "webm", "m4v", "avi", "3gp")
 
-private fun isVideoItem(item: PlanItemUi): Boolean =
+fun isVideoItem(item: PlanItemUi): Boolean =
     item.kind.equals("video", ignoreCase = true) || item.extension.lowercase() in videoExts
 
 private fun isImageItem(item: PlanItemUi): Boolean =
@@ -80,29 +82,68 @@ fun MediaGrid(
     editMode: Boolean,
     onRequestEdit: (PlanItemUi) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    header: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     var preview by remember(items) { mutableStateOf<PlanItemUi?>(null) }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = (maxWidth.value / 92f).toInt().coerceIn(3, 6)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items.chunked(columns).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    rowItems.forEach { item ->
-                        MediaTile(
-                            item = item,
-                            libraryRoot = libraryRoot,
-                            onClick = { preview = item },
-                            modifier = Modifier.weight(1f).aspectRatio(1f),
-                        )
-                    }
-                    repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 84.dp),
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (header != null) {
+            item(
+                key = "media-grid-header",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "header",
+            ) {
+                header()
+            }
+        }
+        gridItems(
+            items = items,
+            key = { "tile-${it.id}" },
+            contentType = { if (isVideoItem(it)) "video" else "media" },
+        ) { item ->
+            MediaTile(
+                item = item,
+                libraryRoot = libraryRoot,
+                onClick = { preview = item },
+                modifier = Modifier.aspectRatio(1f),
+            )
+        }
+        if (footer != null) {
+            item(
+                key = "media-grid-footer",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "footer",
+            ) {
+                footer()
             }
         }
     }
+    MediaPreviewHost(
+        preview = preview,
+        items = items,
+        libraryRoot = libraryRoot,
+        editMode = editMode,
+        onRequestEdit = onRequestEdit,
+        onDismiss = { preview = null },
+    )
+}
+
+@Composable
+fun MediaPreviewHost(
+    preview: PlanItemUi?,
+    items: List<PlanItemUi>,
+    libraryRoot: String,
+    editMode: Boolean,
+    onRequestEdit: (PlanItemUi) -> Unit,
+    onDismiss: () -> Unit,
+) {
     preview?.let { item ->
         val current = items.firstOrNull { it.id == item.id } ?: item
         MediaPreviewDialog(
@@ -110,22 +151,21 @@ fun MediaGrid(
             libraryRoot = libraryRoot,
             editMode = editMode,
             onRequestEdit = {
-                preview = null
+                onDismiss()
                 onRequestEdit(current)
             },
-            onDismiss = { preview = null },
+            onDismiss = onDismiss,
         )
     }
 }
 
 @Composable
-private fun MediaTile(
+fun MediaTile(
     item: PlanItemUi,
     libraryRoot: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     val video = isVideoItem(item)
     val image = isImageItem(item)
     Box(
@@ -133,8 +173,7 @@ private fun MediaTile(
             .testTag("media-tile-${item.id}")
             .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .pressScale(interaction, pressedScale = 0.97f)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(onClick = onClick),
     ) {
         when {
             image || video -> MediaThumbnail(

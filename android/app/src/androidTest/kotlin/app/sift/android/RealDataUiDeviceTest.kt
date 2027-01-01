@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.captureToImage
@@ -40,12 +41,26 @@ class RealDataUiDeviceTest {
     private val context = instrumentation.targetContext
     private val root = File("/sdcard/Pictures/Cleanup")
 
-    private fun shot(name: String) {
-        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+    private fun saveBitmap(name: String, bitmap: Bitmap) {
         val dir = File(context.getExternalFilesDir(null), "ui-real")
         dir.mkdirs()
         FileOutputStream(File(dir, "$name.png")).use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun shot(name: String) {
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        try {
+            saveBitmap(name, bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun swipeShowAll() {
+        compose.onNodeWithTag("show-all-list").performTouchInput {
+            swipeUp(startY = bottom * 0.85f, endY = top + 20f, durationMillis = 180)
         }
     }
 
@@ -155,46 +170,39 @@ class RealDataUiDeviceTest {
             compose.onNodeWithText("Show all").performClick()
             waitText("All moves", 30_000)
             Thread.sleep(2000)
-            shell("dumpsys gfxinfo ${context.packageName} reset")
+
+            // Memory pass without screenshots so bitmaps do not distort PSS.
             val startMem = Debug.MemoryInfo()
             Debug.getMemoryInfo(startMem)
-            report.put("start_pss_kb", startMem.totalPss)
+            report.put("memory_pass_start_pss_kb", startMem.totalPss)
+            val memoryStart = SystemClock.elapsedRealtime()
+            var memorySwipes = 0
+            while (SystemClock.elapsedRealtime() - memoryStart < 4_000) {
+                swipeShowAll()
+                memorySwipes++
+            }
+            Thread.sleep(500)
+            val warmedMem = Debug.MemoryInfo()
+            Debug.getMemoryInfo(warmedMem)
+            report.put("memory_pass_end_pss_kb", warmedMem.totalPss)
+            report.put("memory_pass_swipes", memorySwipes)
+
+            // Frame pass: no screenshots, no PSS polling.
+            shell("dumpsys gfxinfo ${context.packageName} reset")
             val start = SystemClock.elapsedRealtime()
             var swipes = 0
-            var maxPss = startMem.totalPss
-            val shots = mutableListOf<String>()
             while (SystemClock.elapsedRealtime() - start < 30_000) {
-                runCatching {
-                    compose.onNodeWithTag("show-all-list").performTouchInput {
-                        swipeUp(startY = bottom * 0.85f, endY = top + 20f, durationMillis = 180)
-                    }
-                }
+                swipeShowAll()
                 swipes++
-                if (swipes % 5 == 0) {
-                    val mem = Debug.MemoryInfo()
-                    Debug.getMemoryInfo(mem)
-                    maxPss = maxOf(maxPss, mem.totalPss)
-                    val snap = instrumentation.uiAutomation.takeScreenshot()
-                    if (snap != null) {
-                        val name = "stress-${swipes / 5}"
-                        shots.add(name)
-                        shot(name)
-                        // Count distinct sampled colors to detect blank screens.
-                        val colors = mutableSetOf<Int>()
-                        for (y in 0 until snap.height step 40) {
-                            for (x in 0 until snap.width step 40) colors.add(snap.getPixel(x, y))
-                        }
-                        report.put("${name}_colors", colors.size)
-                    }
-                }
             }
             val endMem = Debug.MemoryInfo()
             Debug.getMemoryInfo(endMem)
+            report.put("start_pss_kb", warmedMem.totalPss)
             report.put("end_pss_kb", endMem.totalPss)
-            report.put("max_pss_kb", maxPss)
+            report.put("max_pss_kb", maxOf(startMem.totalPss, warmedMem.totalPss, endMem.totalPss))
             report.put("swipes", swipes)
             report.put("elapsed_ms", SystemClock.elapsedRealtime() - start)
-            report.put("screenshots", shots.toString())
+
             val gfx = shell("dumpsys gfxinfo ${context.packageName}")
             val outDir = File(context.getExternalFilesDir(null), "ui-real")
             outDir.mkdirs()
@@ -211,11 +219,43 @@ class RealDataUiDeviceTest {
             report.put("p90_ms", p90)
             report.put("p95_ms", p95)
             report.put("p99_ms", p99)
+
+            // Separate visual pass: recycle each screenshot before the next swipe.
+            val shots = mutableListOf<String>()
+            val shotStart = SystemClock.elapsedRealtime()
+            var shotSwipes = 0
+            while (SystemClock.elapsedRealtime() - shotStart < 4_000) {
+                swipeShowAll()
+                shotSwipes++
+                if (shotSwipes % 2 != 0) continue
+                Thread.sleep(700)
+                val snap = instrumentation.uiAutomation.takeScreenshot() ?: continue
+                try {
+                    val name = "stress-${shots.size + 1}"
+                    val colors = mutableSetOf<Int>()
+                    for (y in 0 until snap.height step 40) {
+                        for (x in 0 until snap.width step 40) colors.add(snap.getPixel(x, y))
+                    }
+                    report.put("${name}_colors", colors.size)
+                    if (shots.isEmpty()) saveBitmap(name, snap)
+                    shots.add(name)
+                } finally {
+                    snap.recycle()
+                }
+            }
+            report.put("screenshot_checks", shots.size)
+            report.put("screenshots", shots.toString())
+            Thread.sleep(1_000)
+            compose.onNodeWithTag("show-all-list").performScrollToIndex(0)
+            compose.onNodeWithText("Close").performClick()
+            Thread.sleep(500)
+
             val out = File(context.getExternalFilesDir(null), "realdata-stress.json")
             out.writeText(report.toString(2))
             Log.i("SiftRealData", "STRESS $report")
             assertTrue("swipes ran", swipes > 5)
             assertTrue("frames measured", total > 0)
+            assertTrue("screenshot checks ran", shots.isNotEmpty())
             for (name in shots) {
                 assertTrue("blank screenshot $name", (report.optInt("${name}_colors") > 20))
             }

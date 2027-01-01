@@ -287,6 +287,7 @@ class NativeSiftRepository private constructor(
                         label = group.getString("label"),
                         destination = group.getString("destination"),
                         countLabel = "$count files · ${formatBytes(size)}",
+                        itemCount = count,
                         hasAttention = group.optBoolean("has_attention", false),
                     ),
                 )

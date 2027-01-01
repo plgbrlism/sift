@@ -65,6 +65,7 @@ data class PlanGroupUi(
     val label: String,
     val destination: String,
     val countLabel: String,
+    val itemCount: Int = 0,
     val hasAttention: Boolean = false,
 )
 

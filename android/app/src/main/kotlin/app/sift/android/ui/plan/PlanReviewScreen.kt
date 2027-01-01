@@ -2,27 +2,27 @@
 
 package app.sift.android.ui.plan
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import app.sift.android.ui.components.MediaGrid
+import app.sift.android.ui.components.MediaPreviewHost
+import app.sift.android.ui.components.MediaTile
 import app.sift.android.ui.components.PlanCountText
 import app.sift.android.ui.components.displayDestination
 import app.sift.android.ui.components.PlanGroupRow
@@ -71,7 +74,11 @@ import app.sift.android.ui.model.PlanItemsPageUi
 import app.sift.android.ui.model.PlanSummaryUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+private const val MEDIA_PAGE_SIZE = 12
 
 private sealed interface EditDialog {
     data class Exclude(val item: PlanItemUi, val preview: PlanSummaryUi) : EditDialog
@@ -161,33 +168,29 @@ fun PlanReviewScreen(
                         )
                     }
                 }
-                Column(
-                    modifier = Modifier
-                        .weight(0.56f)
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                ) {
-                    if (selectedGroup != null) {
-                        GroupDetail(
-                            group = selectedGroup,
-                            loadItemsPage = loadItemsPage,
-                            refreshKey = editMessage ?: editError ?: "",
-                            libraryRoot = libraryRoot,
-                            editMode = editMode,
-                            capabilities = capabilities,
-                            editMessage = editMessage,
-                            editError = editError,
-                            onPreviewEdit = onPreviewEdit,
-                            onRequestEdit = { dialog = it },
-                            onRename = { name -> onEdit(PlanEdit.RenameGroup(selectedGroup.id, name)) },
-                            onSkip = {
-                                dialog = EditDialog.SkipGroup(selectedGroup, onPreviewEdit(PlanEdit.SkipGroup(selectedGroup.id)))
-                            },
-                        )
-                    } else {
-                        Text("No groups in this plan.")
-                    }
+                if (selectedGroup != null) {
+                    GroupDetail(
+                        group = selectedGroup,
+                        loadItemsPage = loadItemsPage,
+                        refreshKey = editMessage ?: editError ?: "",
+                        libraryRoot = libraryRoot,
+                        editMode = editMode,
+                        capabilities = capabilities,
+                        editMessage = editMessage,
+                        editError = editError,
+                        onPreviewEdit = onPreviewEdit,
+                        onRequestEdit = { dialog = it },
+                        onRename = { name -> onEdit(PlanEdit.RenameGroup(selectedGroup.id, name)) },
+                        onSkip = {
+                            dialog = EditDialog.SkipGroup(selectedGroup, onPreviewEdit(PlanEdit.SkipGroup(selectedGroup.id)))
+                        },
+                        modifier = Modifier.weight(0.56f).fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        "No groups in this plan.",
+                        modifier = Modifier.weight(0.56f).padding(16.dp),
+                    )
                 }
             }
         } else {
@@ -235,65 +238,47 @@ fun PlanReviewScreen(
                     onDismissRequest = { sheetGroupId = null },
                     sheetState = sheetState,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 24.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        GroupDetail(
-                            group = group,
-                            loadItemsPage = loadItemsPage,
-                            refreshKey = editMessage ?: editError ?: "",
-                            libraryRoot = libraryRoot,
-                            editMode = editMode,
-                            capabilities = capabilities,
-                            editMessage = editMessage,
-                            editError = editError,
-                            onPreviewEdit = onPreviewEdit,
-                            onRequestEdit = {
-                                sheetGroupId = null
-                                dialog = it
-                            },
-                            onRename = { name -> onEdit(PlanEdit.RenameGroup(group.id, name)) },
-                            onSkip = {
-                                sheetGroupId = null
-                                dialog = EditDialog.SkipGroup(group, onPreviewEdit(PlanEdit.SkipGroup(group.id)))
-                            },
-                        )
-                    }
+                    GroupDetail(
+                        group = group,
+                        loadItemsPage = loadItemsPage,
+                        refreshKey = editMessage ?: editError ?: "",
+                        libraryRoot = libraryRoot,
+                        editMode = editMode,
+                        capabilities = capabilities,
+                        editMessage = editMessage,
+                        editError = editError,
+                        onPreviewEdit = onPreviewEdit,
+                        onRequestEdit = {
+                            sheetGroupId = null
+                            dialog = it
+                        },
+                        onRename = { name -> onEdit(PlanEdit.RenameGroup(group.id, name)) },
+                        onSkip = {
+                            sheetGroupId = null
+                            dialog = EditDialog.SkipGroup(group, onPreviewEdit(PlanEdit.SkipGroup(group.id)))
+                        },
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                    )
                 }
             }
         }
 
         if (showAllMoves) {
             ModalBottomSheet(onDismissRequest = { showAllMoves = false }) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("show-all-list"),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item {
-                        Text(
-                            "All moves",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                    }
-                    items(groups, key = { it.id }) { group ->
-                        ShowAllGroupCard(
-                            group = group,
-                            loadItemsPage = loadItemsPage,
-                            refreshKey = editMessage ?: editError ?: "",
-                            libraryRoot = libraryRoot,
-                            editMode = editMode,
-                            onPreviewEdit = onPreviewEdit,
-                            onRequestEdit = { dialog = it },
-                        )
-                    }
-                }
+                ShowAllGrid(
+                    groups = groups,
+                    loadItemsPage = loadItemsPage,
+                    refreshKey = editMessage ?: editError ?: "",
+                    libraryRoot = libraryRoot,
+                    editMode = editMode,
+                    onPreviewEdit = onPreviewEdit,
+                    onRequestEdit = { dialog = it },
+                    onClose = { showAllMoves = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("show-all-list"),
+                )
             }
         }
     }
@@ -458,103 +443,203 @@ private fun GroupHeaderPill(
     }
 }
 
-@Composable
-private fun PagedMediaSection(
-    groupId: String,
-    loadItemsPage: (String, Int, Int) -> PlanItemsPageUi,
-    libraryRoot: String,
-    editMode: Boolean,
-    refreshKey: String,
-    onRequestEdit: (PlanItemUi) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var items by remember(groupId, refreshKey) { mutableStateOf<List<PlanItemUi>?>(null) }
-    var nextCursor by remember(groupId, refreshKey) { mutableStateOf<Int?>(0) }
-    var total by remember(groupId, refreshKey) { mutableStateOf(0) }
-    var loadingMore by remember(groupId, refreshKey) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(groupId, refreshKey) {
-        val page = withContext(Dispatchers.IO) { loadItemsPage(groupId, 0, 48) }
-        items = page.items
-        nextCursor = page.nextCursor
-        total = page.total
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val loaded = items
-        if (loaded == null) {
-            SiftLoading(message = "Loading files", compact = true, modifier = Modifier.padding(16.dp))
-        } else {
-            if (loaded.isEmpty()) {
-                Text("No files in this folder.", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                MediaGrid(
-                    items = loaded,
-                    libraryRoot = libraryRoot,
-                    editMode = editMode,
-                    onRequestEdit = onRequestEdit,
-                )
-            }
-            val cursor = nextCursor
-            if (cursor != null) {
-                OutlinedButton(
-                    shapes = ButtonDefaults.shapes(),
-                    enabled = !loadingMore,
-                    onClick = {
-                        if (loadingMore) return@OutlinedButton
-                        loadingMore = true
-                        scope.launch {
-                            val page = withContext(Dispatchers.IO) {
-                                loadItemsPage(groupId, cursor, 48)
-                            }
-                            items = (items.orEmpty() + page.items)
-                            nextCursor = page.nextCursor
-                            total = page.total
-                            loadingMore = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        if (loadingMore) "Loading…" else "Show more (${loaded.size} of $total)",
-                    )
-                }
-            }
-        }
-    }
+private class GroupPageState {
+    var loaded by mutableStateOf(false)
+    var items by mutableStateOf<List<PlanItemUi>>(emptyList())
+    var extraCount by mutableStateOf(0)
+    var nextCursor by mutableStateOf<Int?>(0)
+    var total by mutableStateOf(0)
+    var loadingMore by mutableStateOf(false)
 }
 
 @Composable
-private fun ShowAllGroupCard(
-    group: PlanGroupUi,
+private fun ShowAllGrid(
+    groups: List<PlanGroupUi>,
     loadItemsPage: (String, Int, Int) -> PlanItemsPageUi,
     refreshKey: String,
     libraryRoot: String,
     editMode: Boolean,
     onPreviewEdit: (PlanEdit) -> PlanSummaryUi,
     onRequestEdit: (EditDialog) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GroupHeaderPill(group)
-            PagedMediaSection(
-                groupId = group.id,
-                loadItemsPage = loadItemsPage,
-                libraryRoot = libraryRoot,
-                editMode = editMode,
-                refreshKey = refreshKey,
-                onRequestEdit = { item ->
-                    if (item.action == PlanAction.Exclude) {
-                        onRequestEdit(EditDialog.Include(item, onPreviewEdit(PlanEdit.Include(item.id))))
-                    } else {
-                        onRequestEdit(EditDialog.Exclude(item, onPreviewEdit(PlanEdit.Exclude(item.id))))
-                    }
-                },
-            )
+    val pages = remember(groups, refreshKey) {
+        mutableStateMapOf<String, GroupPageState>().apply {
+            groups.forEach { put(it.id, GroupPageState()) }
         }
+    }
+    val pageLoads = remember { Semaphore(1) }
+    var preview by remember { mutableStateOf<PlanItemUi?>(null) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 84.dp),
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item(
+            key = "show-all-title",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = "title",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "All moves",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onClose) {
+                    Text("Close")
+                }
+            }
+        }
+        groups.forEach { group ->
+            val state = pages.getValue(group.id)
+            val slots = minOf(group.itemCount, MEDIA_PAGE_SIZE)
+            item(
+                key = "group-${group.id}",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "group",
+            ) {
+                LaunchedEffect(group.id, refreshKey) {
+                    if (!state.loaded) {
+                        pageLoads.withPermit {
+                            if (state.loaded) return@withPermit
+                            val page = withContext(Dispatchers.IO) {
+                                loadItemsPage(group.id, 0, MEDIA_PAGE_SIZE)
+                            }
+                            state.items = page.items
+                            state.nextCursor = page.nextCursor
+                            state.total = page.total
+                            state.loaded = true
+                        }
+                    }
+                }
+                Column(Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+                    GroupHeaderPill(group)
+                    if (state.loaded && state.items.isEmpty()) {
+                        Text(
+                            "No files in this folder.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                }
+            }
+            repeat(slots) { index ->
+                item(
+                    key = "item-${group.id}-$index",
+                    contentType = "media",
+                ) {
+                    val item = state.items.getOrNull(index)
+                    if (item == null) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        )
+                    } else {
+                        MediaTile(
+                            item = item,
+                            libraryRoot = libraryRoot,
+                            onClick = { preview = item },
+                            modifier = Modifier.aspectRatio(1f),
+                        )
+                    }
+                }
+            }
+            repeat(state.extraCount) { offset ->
+                val index = slots + offset
+                item(
+                    key = "item-${group.id}-$index",
+                    contentType = "media",
+                ) {
+                    val item = state.items.getOrNull(index)
+                    if (item != null) {
+                        MediaTile(
+                            item = item,
+                            libraryRoot = libraryRoot,
+                            onClick = { preview = item },
+                            modifier = Modifier.aspectRatio(1f),
+                        )
+                    }
+                }
+            }
+            item(
+                key = "more-${group.id}",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "group-footer",
+            ) {
+                if (state.loaded && state.nextCursor != null) {
+                    ShowMoreButton(
+                        groupId = group.id,
+                        slots = slots,
+                        state = state,
+                        loadItemsPage = loadItemsPage,
+                    )
+                }
+            }
+        }
+    }
+    MediaPreviewHost(
+        preview = preview,
+        items = preview?.let { listOf(it) }.orEmpty(),
+        libraryRoot = libraryRoot,
+        editMode = editMode,
+        onRequestEdit = { item ->
+            if (item.action == PlanAction.Exclude) {
+                onRequestEdit(EditDialog.Include(item, onPreviewEdit(PlanEdit.Include(item.id))))
+            } else {
+                onRequestEdit(EditDialog.Exclude(item, onPreviewEdit(PlanEdit.Exclude(item.id))))
+            }
+        },
+        onDismiss = { preview = null },
+    )
+}
+
+@Composable
+private fun ShowMoreButton(
+    groupId: String,
+    slots: Int,
+    state: GroupPageState,
+    loadItemsPage: (String, Int, Int) -> PlanItemsPageUi,
+) {
+    val scope = rememberCoroutineScope()
+    val cursor = state.nextCursor ?: return
+    OutlinedButton(
+        shapes = ButtonDefaults.shapes(),
+        enabled = !state.loadingMore,
+        onClick = {
+            if (state.loadingMore) return@OutlinedButton
+            state.loadingMore = true
+            scope.launch {
+                try {
+                    val page = withContext(Dispatchers.IO) {
+                        loadItemsPage(groupId, cursor, MEDIA_PAGE_SIZE)
+                    }
+                    state.items = state.items + page.items
+                    state.extraCount = (state.items.size - slots).coerceAtLeast(0)
+                    state.nextCursor = page.nextCursor
+                    state.total = page.total
+                } finally {
+                    state.loadingMore = false
+                }
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+    ) {
+        Text(
+            if (state.loadingMore) "Loading…" else "Show more (${state.items.size} of ${state.total})",
+        )
     }
 }
 
@@ -572,68 +657,130 @@ private fun GroupDetail(
     onRequestEdit: (EditDialog) -> Unit,
     onRename: (String) -> Unit,
     onSkip: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var renaming by remember(group.id) { mutableStateOf(false) }
     var name by remember(group.id, group.label) { mutableStateOf(group.label) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GroupHeaderPill(group, headline = true)
-        if (editError != null) {
-            WarningCard(editError)
-        } else if (editMessage != null) {
-            Text(
-                "${editMessage} · ${group.countLabel}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (editMode && capabilities.canRenameGroups) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                    renaming = !renaming
-                    name = group.label
-                }) { Text(if (renaming) "Cancel rename" else "Rename group") }
-                if (capabilities.canSkipGroups) {
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onSkip) { Text("Skip group") }
+    var items by remember(group.id, refreshKey) { mutableStateOf<List<PlanItemUi>?>(null) }
+    var nextCursor by remember(group.id, refreshKey) { mutableStateOf<Int?>(0) }
+    var total by remember(group.id, refreshKey) { mutableStateOf(0) }
+    var loadingMore by remember(group.id, refreshKey) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(group.id, refreshKey) {
+        items = null
+        nextCursor = 0
+        total = 0
+        loadingMore = false
+        val page = withContext(Dispatchers.IO) { loadItemsPage(group.id, 0, MEDIA_PAGE_SIZE) }
+        items = page.items
+        nextCursor = page.nextCursor
+        total = page.total
+    }
+    val loaded = items
+    val cursor = nextCursor
+    MediaGrid(
+        items = loaded.orEmpty(),
+        libraryRoot = libraryRoot,
+        editMode = editMode,
+        onRequestEdit = { item ->
+            if (item.action == PlanAction.Exclude) {
+                onRequestEdit(EditDialog.Include(item, onPreviewEdit(PlanEdit.Include(item.id))))
+            } else {
+                onRequestEdit(EditDialog.Exclude(item, onPreviewEdit(PlanEdit.Exclude(item.id))))
+            }
+        },
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        header = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GroupHeaderPill(group, headline = true)
+                if (editError != null) {
+                    WarningCard(editError)
+                } else if (editMessage != null) {
+                    Text(
+                        "${editMessage} · ${group.countLabel}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (editMode && capabilities.canRenameGroups) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
+                            renaming = !renaming
+                            name = group.label
+                        }) { Text(if (renaming) "Cancel rename" else "Rename group") }
+                        if (capabilities.canSkipGroups) {
+                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onSkip) { Text("Skip group") }
+                        }
+                    }
+                }
+                if (renaming) {
+                    Text(
+                        "Folder label only. Type a name, not a path.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Folder label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = {
+                            renaming = false
+                            onRename(name)
+                        },
+                        enabled = name.isNotBlank(),
+                    ) { Text("Save name") }
+                }
+                if (loaded == null) {
+                    SiftLoading(
+                        message = "Loading files",
+                        compact = true,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                } else if (loaded.isEmpty()) {
+                    Text("No files in this folder.", style = MaterialTheme.typography.bodyMedium)
+                }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+            }
+        },
+        footer = if (loaded != null && cursor != null) {
+            {
+                OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
+                    enabled = !loadingMore,
+                    onClick = {
+                        if (loadingMore) return@OutlinedButton
+                        loadingMore = true
+                        scope.launch {
+                            try {
+                                val page = withContext(Dispatchers.IO) {
+                                    loadItemsPage(group.id, cursor, MEDIA_PAGE_SIZE)
+                                }
+                                items = items.orEmpty() + page.items
+                                nextCursor = page.nextCursor
+                                total = page.total
+                            } finally {
+                                loadingMore = false
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                ) {
+                    Text(
+                        if (loadingMore) "Loading…" else "Show more (${loaded.size} of $total)",
+                    )
                 }
             }
-        }
-        if (renaming) {
-            Text(
-                "Folder label only. Type a name, not a path.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Folder label") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                shapes = ButtonDefaults.shapes(),
-                onClick = {
-                    renaming = false
-                    onRename(name)
-                },
-                enabled = name.isNotBlank(),
-            ) { Text("Save name") }
-        }
-        HorizontalDivider()
-        PagedMediaSection(
-            groupId = group.id,
-            loadItemsPage = loadItemsPage,
-            libraryRoot = libraryRoot,
-            editMode = editMode,
-            refreshKey = refreshKey,
-            onRequestEdit = { item ->
-                if (item.action == PlanAction.Exclude) {
-                    onRequestEdit(EditDialog.Include(item, onPreviewEdit(PlanEdit.Include(item.id))))
-                } else {
-                    onRequestEdit(EditDialog.Exclude(item, onPreviewEdit(PlanEdit.Exclude(item.id))))
-                }
-            },
-        )
-    }
+        } else {
+            null
+        },
+    )
 }
 
 @Composable
