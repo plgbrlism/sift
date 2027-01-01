@@ -200,14 +200,28 @@ fn scan_dir(
         let mtime = mtime_ns(&meta);
         let cached = crate::date_plan::lookup_hash_cache(library_id, rel.as_str(), size, mtime);
         let (hash, capture) = match cached {
-            Some(entry) => (
-                entry.hash,
-                Capture {
-                    date: entry.date,
-                    datetime: entry.datetime,
-                    source: entry.date_source,
-                },
-            ),
+            Some(entry) => {
+                let date_key = media_kind
+                    .map(|_| policy.capture_cache_key(&path, entry.date_source.as_deref()))
+                    .unwrap_or_default();
+                let capture = if entry.date_key == date_key {
+                    Capture {
+                        date: entry.date,
+                        datetime: entry.datetime,
+                        source: entry.date_source,
+                    }
+                } else {
+                    match media_kind {
+                        Some(k) => policy.resolve(&path, k),
+                        None => Capture {
+                            date: None,
+                            datetime: None,
+                            source: None,
+                        },
+                    }
+                };
+                (entry.hash, capture)
+            }
             None => {
                 let hash = if media_kind.is_some() {
                     match crate::scan::hash_file(&path) {

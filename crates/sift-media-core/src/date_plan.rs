@@ -154,6 +154,7 @@ pub(crate) struct SourceFile {
     pub date: Option<String>,
     pub date_source: Option<String>,
     pub datetime: Option<String>,
+    pub date_key: String,
 }
 
 pub(crate) fn collect_sources(library: &Library) -> Result<Vec<SourceFile>> {
@@ -177,6 +178,7 @@ pub struct CachedSource {
     pub date: Option<String>,
     pub date_source: Option<String>,
     pub datetime: Option<String>,
+    pub date_key: String,
 }
 
 fn hash_cache() -> &'static Mutex<HashMap<String, CachedSource>> {
@@ -372,7 +374,30 @@ fn collect_sources_inner(
                         .filter(|entry| entry.size == p.size && entry.mtime_ns == p.mtime_ns)
                 });
             let entry = match cached {
-                Some(entry) => entry,
+                Some(mut entry) => {
+                    let date_key = p
+                        .kind
+                        .map(|_| policy.capture_cache_key(&p.path, entry.date_source.as_deref()))
+                        .unwrap_or_default();
+                    if entry.date_key != date_key {
+                        let capture = match p.kind {
+                            Some(kind) => policy.resolve(&p.path, kind),
+                            None => crate::date_policy::Capture {
+                                date: None,
+                                datetime: None,
+                                source: None,
+                            },
+                        };
+                        entry.date_key = p
+                            .kind
+                            .map(|_| policy.capture_cache_key(&p.path, capture.source.as_deref()))
+                            .unwrap_or_default();
+                        entry.date = capture.date;
+                        entry.date_source = capture.source;
+                        entry.datetime = capture.datetime;
+                    }
+                    entry
+                }
                 None => {
                     // Hash media for duplicate detection. Non-media hashes are
                     // not needed by sort plans and would read huge archives.
@@ -389,6 +414,10 @@ fn collect_sources_inner(
                             source: None,
                         },
                     };
+                    let date_key = p
+                        .kind
+                        .map(|_| policy.capture_cache_key(&p.path, capture.source.as_deref()))
+                        .unwrap_or_default();
                     CachedSource {
                         kind: p
                             .kind
@@ -400,6 +429,7 @@ fn collect_sources_inner(
                         date: capture.date,
                         date_source: capture.source,
                         datetime: capture.datetime,
+                        date_key,
                     }
                 }
             };
@@ -421,6 +451,7 @@ fn collect_sources_inner(
                 date: entry.date,
                 date_source: entry.date_source,
                 datetime: entry.datetime,
+                date_key: entry.date_key,
             })
         })
         .collect();

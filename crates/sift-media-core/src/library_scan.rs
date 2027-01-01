@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::date_plan::{CachedSource, collect_index_sources_with_progress_cached};
+use crate::date_policy::CATALOG_INDEX_VERSION;
 use crate::library::Library;
 use crate::progress::Progress;
 
@@ -28,6 +29,7 @@ struct Row {
     capture_date: Option<String>,
     capture_source: Option<String>,
     capture_datetime: Option<String>,
+    date_key: String,
 }
 
 fn catalog_path(library: &Library, cache_dir: &Path) -> PathBuf {
@@ -68,7 +70,8 @@ fn open_fresh(path: &Path, library_id: &str, seq: u64) -> Result<Connection> {
              hash TEXT NOT NULL,
              capture_date TEXT,
              capture_source TEXT,
-             capture_datetime TEXT
+             capture_datetime TEXT,
+             date_key TEXT NOT NULL
          );",
     )?;
     conn.execute(
@@ -80,8 +83,8 @@ fn open_fresh(path: &Path, library_id: &str, seq: u64) -> Result<Connection> {
         params![seq.to_string()],
     )?;
     conn.execute(
-        "INSERT OR REPLACE INTO catalog_meta(key, value) VALUES ('index_version', '3')",
-        [],
+        "INSERT OR REPLACE INTO catalog_meta(key, value) VALUES ('index_version', ?1)",
+        params![CATALOG_INDEX_VERSION],
     )?;
     Ok(conn)
 }
@@ -113,7 +116,7 @@ fn load_catalog(
             |r| r.get(0),
         )
         .ok();
-    if index_version.as_deref() != Some("3") {
+    if index_version.as_deref() != Some(CATALOG_INDEX_VERSION) {
         return Ok(None);
     }
     let stored_seq: u64 = match conn
@@ -132,7 +135,7 @@ fn load_catalog(
     {
         let mut stmt = conn.prepare(
             "SELECT path, kind, size, mtime_ns, hash, capture_date, capture_source,
-                    capture_datetime
+                    capture_datetime, date_key
              FROM catalog_files",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -146,6 +149,7 @@ fn load_catalog(
                     capture_date: r.get(5)?,
                     capture_source: r.get(6)?,
                     capture_datetime: r.get(7)?,
+                    date_key: r.get(8)?,
                 },
             ))
         })?;
@@ -201,8 +205,8 @@ fn replace_catalog(
     {
         let mut stmt = tx.prepare(
             "INSERT INTO catalog_files(path, kind, size, mtime_ns, hash, capture_date, capture_source,
-                capture_datetime)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                capture_datetime, date_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )?;
         for (path, row) in rows {
             stmt.execute(params![
@@ -214,6 +218,7 @@ fn replace_catalog(
                 row.capture_date,
                 row.capture_source,
                 row.capture_datetime,
+                row.date_key,
             ])?;
         }
     }
@@ -247,6 +252,7 @@ pub fn source_cache(library: &Library, cache_dir: &Path) -> Option<BTreeMap<Stri
                         date: row.capture_date,
                         date_source: row.capture_source,
                         datetime: row.capture_datetime,
+                        date_key: row.date_key,
                     },
                 )
             })
@@ -299,6 +305,7 @@ pub fn scan_library_with_progress(
                         date: row.capture_date.clone(),
                         date_source: row.capture_source.clone(),
                         datetime: row.capture_datetime.clone(),
+                        date_key: row.date_key.clone(),
                     },
                 )
             })
@@ -326,6 +333,7 @@ pub fn scan_library_with_progress(
                 capture_date: file.date.clone(),
                 capture_source: file.date_source.clone(),
                 capture_datetime: file.datetime.clone(),
+                date_key: file.date_key.clone(),
             },
         );
     }
