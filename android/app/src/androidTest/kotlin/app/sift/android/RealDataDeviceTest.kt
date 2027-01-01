@@ -413,7 +413,9 @@ class RealDataDeviceTest {
     fun recoverAfterCrash() {
         requireReal()
         val marker = File(context.getExternalFilesDir(null), "crash-marker.json")
-        val report = JSONObject().put("marker", if (marker.isFile) marker.readText() else "manual-crash")
+        val markerText = if (marker.isFile) marker.readText() else "{}"
+        val markerJson = runCatching { JSONObject(markerText) }.getOrDefault(JSONObject())
+        val report = JSONObject().put("marker", markerText)
         val scenario = launchForeground()
         try {
             Log.i("SiftRealData", "recovery: opening")
@@ -427,7 +429,13 @@ class RealDataDeviceTest {
             report.put("history", history)
             val ops = history.getJSONArray("operations")
             assertTrue("need history after crash", ops.length() > 0)
-            val op = ops.getJSONObject(0)
+            val markerPlanId = markerJson.optString("plan_id")
+            val operations = (0 until ops.length()).map { ops.getJSONObject(it) }
+            val op = operations.firstOrNull {
+                markerPlanId.isNotEmpty() && it.optString("plan_id") == markerPlanId
+            } ?: operations.firstOrNull {
+                it.optString("state") !in setOf("applied", "undone")
+            } ?: ops.getJSONObject(0)
             val opId = op.getString("op_id")
             report.put("recovered_op_id", opId).put("recovered_op_state", op.optString("state"))
             val (undoPlan, _) = call(handle, "undo.prepare", JSONObject().put("operation_id", opId), report, "undo_prepare")

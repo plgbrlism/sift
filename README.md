@@ -96,7 +96,7 @@ Measured on Infinix X6711, Android 14. Dataset: `/sdcard/Pictures/Cleanup`, 23,6
 | Apply / Undo Month | 441.7 s / 216.9 s, 11,836 moves |
 | Apply / Undo Year | 437.6 s / 216.1 s, 11,836 moves |
 | Apply / Undo All files | 429.6 s / 433.2 s, 23,685 moves |
-| Crash recovery (469 moved) | reconcile 8.5 s, undo 16.7 s, 0 lost |
+| Crash recovery (741 moved) | reconcile 19.9 s, undo 18.7 s, 0 lost |
 | Planted exact duplicate cleanup + undo | hash and path restored |
 | Empty folders | preview/clean 1 probe; hidden-file folder survived |
 | UI memory | 306 MB PSS after plan and duplicate screens |
