@@ -1,5 +1,6 @@
 package app.sift.android.data
 
+import android.util.Log
 import app.sift.android.SiftNative
 
 import org.json.JSONArray
@@ -11,6 +12,28 @@ class BridgeException(
     override val message: String,
     val retryable: Boolean = false,
 ) : Exception(message)
+
+fun Throwable.friendlyMessage(): String {
+    val error = this as? BridgeException
+    if (error == null) {
+        Log.e("Sift", "Unexpected failure", this)
+        return message?.takeIf { it.isNotBlank() } ?: "Something went wrong. Try again."
+    }
+    Log.w("Sift", "Bridge failure code=${error.code} stage=${error.stage} message=${error.message}")
+    val raw = error.message.trim()
+    return when (error.code) {
+        "catalog_busy" -> "The folder is still busy. Wait a moment, then try again."
+        "permission" -> "File access was revoked. Restore access to scan or apply."
+        "not_found" -> "That folder or file was not found."
+        "cancelled" -> "Stopped."
+        "conflict" -> "Files changed since the plan. Refresh the plan."
+        else -> when {
+            raw.isBlank() || raw.contains("bridge request", ignoreCase = true) ||
+                raw.contains("catalog busy", ignoreCase = true) -> "Something went wrong. Try again."
+            else -> raw
+        }
+    }
+}
 
 data class JobProgress(
     val phase: String = "queued",
@@ -109,9 +132,18 @@ object SiftBridgeClient {
     }
 
     private fun requestJson(call: () -> String): JSONObject {
-        val response = JSONObject(call())
-        if (!response.optBoolean("ok")) throw response.toError()
-        return response
+        var attempt = 0
+        while (true) {
+            val response = JSONObject(call())
+            if (response.optBoolean("ok")) return response
+            val error = response.toError()
+            if (error.code == "catalog_busy" && attempt < 20) {
+                attempt++
+                Thread.sleep(150)
+                continue
+            }
+            throw error
+        }
     }
 
     private fun JSONObject.toError(): BridgeException {
@@ -119,7 +151,8 @@ object SiftBridgeClient {
         return BridgeException(
             code = error?.optString("code") ?: "internal",
             stage = error?.optString("stage") ?: "bridge",
-            message = error?.optString("message") ?: "Bridge request failed",
+            message = error?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: "Something went wrong. Try again.",
             retryable = error?.optBoolean("retryable") ?: false,
         )
     }

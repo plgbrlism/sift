@@ -315,17 +315,29 @@ pub fn create_dir_synced(path: &Path) -> Result<()> {
 /// Create a hard link without replacing an existing destination.
 pub fn hard_link_no_replace(src: &Path, dst: &Path) -> Result<()> {
     create_parent(dst)?;
-    match fs::hard_link(src, dst) {
+    let linked = match fs::hard_link(src, dst) {
+        Ok(()) => Ok(()),
+        #[cfg(target_os = "android")]
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            // Android SELinux denies hard links in app storage. A symlink keeps
+            // the Link action usable without changing the source file.
+            std::os::unix::fs::symlink(src, dst)
+        }
+        Err(e) if is_exists_error(&e) || e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(coded(
+                ErrorCode::Conflict,
+                format!("destination exists: {}", dst.display()),
+            ));
+        }
+        Err(e) => Err(e),
+    };
+    match linked {
         Ok(()) => {
             if let Some(parent) = dst.parent() {
                 sync_dir(parent)?;
             }
             Ok(())
         }
-        Err(e) if is_exists_error(&e) || e.kind() == io::ErrorKind::AlreadyExists => Err(coded(
-            ErrorCode::Conflict,
-            format!("destination exists: {}", dst.display()),
-        )),
         Err(e) => Err(e).with_context(|| format!("link {} -> {}", src.display(), dst.display())),
     }
 }
@@ -412,15 +424,29 @@ fn remove_own_destination(dst: &Path) {
 /// verified before placement and before the source is removed.
 #[cfg(unix)]
 pub fn move_no_replace(src: &Path, dst: &Path) -> Result<()> {
+    move_no_replace_impl(src, dst, true)
+}
+
+/// Rename without per-move directory fsync. Caller syncs touched directories
+/// before committing the operation or on recovery.
+#[cfg(unix)]
+pub fn move_no_replace_deferred(src: &Path, dst: &Path) -> Result<()> {
+    move_no_replace_impl(src, dst, false)
+}
+
+#[cfg(unix)]
+fn move_no_replace_impl(src: &Path, dst: &Path, sync: bool) -> Result<()> {
     create_parent(dst)?;
     let src_parent = src.parent().map(|p| p.to_path_buf());
     match rename_no_replace(src, dst) {
         Ok(()) => {
-            if let Some(p) = dst.parent() {
-                sync_dir(p)?;
-            }
-            if let Some(p) = &src_parent {
-                sync_dir(p)?;
+            if sync {
+                if let Some(p) = dst.parent() {
+                    sync_dir(p)?;
+                }
+                if let Some(p) = &src_parent {
+                    sync_dir(p)?;
+                }
             }
             return Ok(());
         }

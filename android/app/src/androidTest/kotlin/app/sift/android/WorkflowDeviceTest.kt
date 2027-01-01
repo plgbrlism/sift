@@ -5,8 +5,6 @@ import android.graphics.Color
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.sift.android.model.ModelImporter
-import app.sift.android.model.ModelManifestData
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -44,17 +42,10 @@ class WorkflowDeviceTest {
         assertTrue(open.toString(), open.optBoolean("ok"))
         val handle = open.getJSONObject("result").getLong("handle")
         fun call(op: String, payload: JSONObject = JSONObject()): JSONObject {
-            repeat(30) { i ->
-                val r = JSONObject(SiftNative.nativeCall(handle, JSONObject().put("version", 1).put("op", op)
-                    .put("request_id", "req-$op-$i").put("payload", payload).toString()))
-                if (r.optBoolean("ok")) return r.getJSONObject("result")
-                val msg = r.optJSONObject("error")?.optString("message") ?: r.toString()
-                if (op.startsWith("one_by_one") || op.startsWith("semantic") || op.startsWith("duplicate") || op.startsWith("trash")) {
-                    throw AssertionError("$op failed: $msg")
-                }
-                Thread.sleep(100)
-            }
-            throw AssertionError("$op failed after retries")
+            val r = JSONObject(SiftNative.nativeCall(handle, JSONObject().put("version", 1).put("op", op)
+                .put("request_id", "req-$op").put("payload", payload).toString()))
+            if (!r.optBoolean("ok")) throw AssertionError("$op failed: $r")
+            return r.getJSONObject("result")
         }
         fun job(op: String, payload: JSONObject): JSONObject {
             val r = JSONObject(SiftNative.nativeStartJob(handle, JSONObject().put("version", 1).put("op", op)
@@ -87,8 +78,6 @@ class WorkflowDeviceTest {
         val undoApplied = job("plan.apply", JSONObject().put("plan_id", undoPlan.getString("plan_id")))
         assertEquals("applied", undoApplied.optString("state"))
         step("undo", undoApplied)
-        val events = job("plan.create", JSONObject().put("mode", "events").put("gap_hours", 6).put("min_files", 2))
-        step("events.plan", events.getString("plan_id"))
         val dedup = call("duplicate.plan", JSONObject().put("kinds", JSONArray(listOf("exact"))))
         val dedupId = dedup.getString("plan_id")
         val groups = call("duplicate.groups", JSONObject().put("plan_id", dedupId))
@@ -107,37 +96,6 @@ class WorkflowDeviceTest {
         val restoreApplied = job("plan.apply", JSONObject().put("plan_id", restorePlan.getString("plan_id")))
         assertEquals("applied", restoreApplied.optString("state"))
         step("trash.restore", restoreApplied)
-        call("one_by_one.add_slot", JSONObject().put("name", "Keep").put("path", "Pictures/Keep"))
-        val options = call("one_by_one.options")
-        assertTrue(options.getInt("default_queue_count") > 0)
-        val started = call("one_by_one.start")
-        assertTrue(started.getBoolean("active"))
-        val moved = call("one_by_one.move", JSONObject().put("slot", "Keep"))
-        assertTrue(moved.getInt("moved_count") > 0)
-        val finished = call("one_by_one.finish")
-        assertTrue(finished.getBoolean("finished"))
-        step("oneByOne", moved)
-        val modelDir = ModelImporter.modelDir(context, ModelImporter.S2_ID)
-        assertTrue("model missing", modelDir.isDirectory)
-        val validation = JSONObject(ModelManifestData.validate(modelDir, ModelImporter.S2_ID))
-        assertTrue(validation.toString(), validation.optBoolean("ok"))
-        step("model.validate", validation)
-        val index = call("semantic.index")
-        assertTrue(index.optInt("indexed") >= 1)
-        step("semantic.index", index)
-        val vgroups = call("semantic.groups")
-        assertTrue(vgroups.getJSONArray("groups").length() > 0)
-        val g0 = vgroups.getJSONArray("groups").getJSONObject(0)
-        val sources = JSONArray()
-        val members = g0.getJSONArray("members")
-        for (i in 0 until members.length()) sources.put(members.getJSONObject(i).getString("path"))
-        val matPlan = call("semantic.materialize", JSONObject().put("kind", "groups")
-            .put("view_id", g0.getString("id")).put("label", g0.getString("label"))
-            .put("sources", sources).put("copy", true))
-        val matApplied = job("plan.apply", JSONObject().put("plan_id", matPlan.getString("plan_id")))
-        assertEquals("applied", matApplied.optString("state"))
-        assertTrue(matApplied.getInt("copied") >= 1)
-        step("materialize", matApplied)
         val report = JSONObject().put("steps", steps).toString()
         Log.i("SiftWorkflow", "REPORT=$report")
         val file = File(context.getExternalFilesDir(null), "workflow-device-report.json")

@@ -3,9 +3,20 @@
 package app.sift.android.ui.duplicates
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,9 +27,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -26,31 +37,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.sift.android.ui.components.ScreenHeader
+import app.sift.android.ui.components.SiftLoading
 import app.sift.android.ui.components.StickyActionBar
+import app.sift.android.ui.components.MediaThumbnail
+import app.sift.android.ui.components.pressScale
 import app.sift.android.ui.components.exactBytes
 import app.sift.android.ui.model.DuplicateCopyUi
-import app.sift.android.ui.model.DuplicateFilter
 import app.sift.android.ui.model.DuplicateGroupUi
-import app.sift.android.ui.model.DuplicateKind
 import app.sift.android.ui.model.DuplicatePlanUi
 import app.sift.android.ui.model.ReviewState
 
 @Composable
 fun DuplicateReviewScreen(
     plan: DuplicatePlanUi?,
-    filter: DuplicateFilter,
     groups: List<DuplicateGroupUi>,
-    onFilter: (DuplicateFilter) -> Unit,
     onPlanDuplicates: () -> Unit,
     onBack: () -> Unit,
+    finding: Boolean = false,
+    libraryRoot: String = "",
+    hasMoreGroups: Boolean = false,
+    onLoadMoreGroups: (() -> Unit)? = null,
     onLoadMoreCopies: (String) -> Unit,
     onDecide: (String, String, ReviewState) -> Unit,
     onKeepAll: (String) -> Unit,
@@ -59,34 +78,43 @@ fun DuplicateReviewScreen(
 ) {
     if (plan == null) {
         Scaffold(
-            topBar = { ScreenHeader(title = "Duplicate cleanup", onBack = onBack) },
+            topBar = { ScreenHeader(title = "Duplicates", onBack = onBack) },
             bottomBar = {
                 StickyActionBar {
-                    Button(shapes = ButtonDefaults.shapes(), onClick = onPlanDuplicates, modifier = Modifier.fillMaxWidth()) {
-                        Text("Plan duplicates")
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = onPlanDuplicates,
+                        enabled = !finding,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (finding) "Finding duplicates…" else "Find duplicates")
                     }
                 }
             },
         ) { padding ->
-            Column(
-                modifier = Modifier.padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(
-                    "Find exact copies and near matches.",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    "sift does not move or remove anything until you review a clean plan and apply it. Copies go to Trash.",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    "Near duplicates need review. Similar photos stay in place by default.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (finding) {
+                Box(
+                    modifier = Modifier.padding(padding).fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SiftLoading(message = "Finding exact copies")
+                }
+            } else {
+                Column(
+                    modifier = Modifier.padding(padding).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        "Find exact copies.",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        "Nothing moves until you review the matches. Copies go to Trash.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
             }
         }
         return
@@ -95,8 +123,8 @@ fun DuplicateReviewScreen(
     Scaffold(
         topBar = {
             ScreenHeader(
-                title = "Duplicate cleanup",
-                subtitle = "${plan.exactGroups} exact groups · ${plan.needsReviewGroups} need review",
+                title = "Duplicates",
+                subtitle = "${plan.exactGroups} exact groups",
                 onBack = onBack,
             )
         },
@@ -113,44 +141,15 @@ fun DuplicateReviewScreen(
                         onClick = onReviewCleanPlan,
                         enabled = plan.removeCount > 0,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Review clean plan") }
+                    ) { Text("Review and remove") }
                 }
             }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DuplicateFilter.entries.forEach { item ->
-                    FilterChip(
-                        shapes = FilterChipDefaults.shapes(),
-                        selected = filter == item,
-                        onClick = { onFilter(item) },
-                        label = { Text(item.label) },
-                    )
-                }
-            }
-            if (filter == DuplicateFilter.NeedsReview) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        "Similar photos need review. sift does not remove them by default.",
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
             if (groups.isEmpty()) {
                 Text(
-                    if (filter == DuplicateFilter.ExactCopies) "No exact copies found." else "No near duplicates need review.",
+                    "No exact copies found.",
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyLarge,
                 )
@@ -163,11 +162,21 @@ fun DuplicateReviewScreen(
                     items(groups, key = { it.id }) { group ->
                         DuplicateGroupCard(
                             group = group,
+                            libraryRoot = libraryRoot,
                             onLoadMore = { onLoadMoreCopies(group.id) },
                             onDecide = { copyId, state -> onDecide(group.id, copyId, state) },
                             onKeepAll = { onKeepAll(group.id) },
                             onRemoveAllExact = { onRemoveAllExact(group.id) },
                         )
+                    }
+                    if (hasMoreGroups && onLoadMoreGroups != null) {
+                        item {
+                            TextButton(
+                                shapes = ButtonDefaults.shapes(),
+                                onClick = onLoadMoreGroups,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Load more groups") }
+                        }
                     }
                 }
             }
@@ -178,27 +187,92 @@ fun DuplicateReviewScreen(
 @Composable
 private fun DuplicateGroupCard(
     group: DuplicateGroupUi,
+    libraryRoot: String,
     onLoadMore: () -> Unit,
     onDecide: (String, ReviewState) -> Unit,
     onKeepAll: () -> Unit,
     onRemoveAllExact: () -> Unit,
 ) {
+    var preview by remember { mutableStateOf<DuplicateCopyUi?>(null) }
+    preview?.let { selected ->
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text(selected.name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MediaThumbnail(
+                        path = selected.path,
+                        libraryRoot = libraryRoot,
+                        modifier = Modifier.fillMaxWidth().height(240.dp),
+                        contentDescription = selected.name,
+                    )
+                    Text(selected.path, style = MaterialTheme.typography.bodySmall)
+                    Text(detailLine(selected), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { preview = null }) { Text("Close") }
+            },
+            dismissButton = if (!selected.isKeeper) {
+                {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            onClick = {
+                                onDecide(selected.id, ReviewState.Keep)
+                                preview = null
+                            },
+                        ) { Text("Keep") }
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            onClick = {
+                                onDecide(selected.id, ReviewState.Remove)
+                                preview = null
+                            },
+                        ) { Text("Remove") }
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                "${group.kind.label} · ${group.copyCount} ${if (group.copyCount == 1) "copy" else "copies"}",
+                "${group.copyCount} ${if (group.copyCount == 1) "copy" else "copies"}",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
-            if (group.note != null) {
-                Text(
-                    group.note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+            ) {
+                item(key = "keeper") {
+                    DuplicateThumbnail(
+                        copy = group.keeper,
+                        libraryRoot = libraryRoot,
+                        badge = "Keeper",
+                        isKeeper = true,
+                        onClick = { preview = group.keeper },
+                    )
+                }
+                items(group.copies, key = { it.id }) { copy ->
+                    DuplicateThumbnail(
+                        copy = copy,
+                        libraryRoot = libraryRoot,
+                        badge = when (copy.effective) {
+                            ReviewState.Remove -> "Remove"
+                            ReviewState.Keep -> "Keep"
+                            ReviewState.Undecided -> "Undecided"
+                        },
+                        isKeeper = false,
+                        onClick = { preview = copy },
+                    )
+                }
             }
             KeeperRow(group.keeper)
             if (group.copies.isEmpty()) {
@@ -221,15 +295,78 @@ private fun DuplicateGroupCard(
                     onClick = onKeepAll,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Keep all") }
-                if (group.kind == DuplicateKind.Exact) {
-                    OutlinedButton(
-                        shapes = ButtonDefaults.shapes(),
-                        onClick = onRemoveAllExact,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Remove all exact copies") }
-                }
+                OutlinedButton(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = onRemoveAllExact,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Remove all exact copies") }
             }
         }
+    }
+}
+
+@Composable
+private fun DuplicateThumbnail(
+    copy: DuplicateCopyUi,
+    libraryRoot: String,
+    badge: String,
+    isKeeper: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .size(width = 104.dp, height = 128.dp)
+            .pressScale(interaction, pressedScale = 0.94f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .clip(RoundedCornerShape(16.dp)),
+        ) {
+            MediaThumbnail(
+                path = copy.path,
+                libraryRoot = libraryRoot,
+                modifier = Modifier.fillMaxSize(),
+                contentDescription = copy.name,
+            )
+            if (copy.name.substringAfterLast('.', "").lowercase() in setOf("mp4", "mov", "mkv", "webm", "m4v", "avi", "3gp")) {
+                Surface(
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f),
+                    contentColor = androidx.compose.ui.graphics.Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Video", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            Surface(
+                color = if (isKeeper) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                contentColor = if (isKeeper) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+            ) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Text(
+            copy.name,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -306,8 +443,6 @@ private fun CopyRow(
 private fun detailLine(copy: DuplicateCopyUi): String {
     val parts = buildList {
         add(exactBytes(copy.sizeBytes))
-        copy.resolution?.let { add(it) }
-        copy.matchDistance?.let { add("Match distance $it") }
     }
     return parts.joinToString(" · ")
 }

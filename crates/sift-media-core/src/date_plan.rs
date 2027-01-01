@@ -1,21 +1,23 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
-use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::dates;
 use crate::error::{ErrorCode, coded};
 use crate::fsutil;
 use crate::library::Library;
-use crate::media;
+use crate::media::{self, Kind};
 use crate::paths::{RelPath, is_protected, relative_to};
 use crate::plan::{
     Granularity, Layout, PlanAction, PlanFile, PlanGroup, PlanItem, PlanMode, PlanOptions,
     group_id, item_id, sorted_groups, sorted_items,
 };
+use crate::progress::Progress;
 
 fn mtime_ns(meta: &fs::Metadata) -> i64 {
     match meta
@@ -69,15 +71,37 @@ fn suffixed(rel: &RelPath, library_id: &str, source: &RelPath, attempt: usize) -
     }
 }
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 fn date_label(date: Option<&str>, granularity: Granularity) -> Result<String> {
     let Some(date) = date else {
-        return Ok("Undated".to_string());
+        return Ok("No Date".to_string());
     };
+    let (y, m, _) = dates::parse_ymd(date).ok_or_else(|| {
+        coded(
+            ErrorCode::InvalidInput,
+            format!("invalid capture date {date}"),
+        )
+    })?;
+    let month = format!("{y:04}/{m:02}-{}", MONTHS[(m - 1) as usize]);
     match granularity {
-        Granularity::Year => Ok(date[..4].to_string()),
-        Granularity::Month => Ok(date[..7].to_string()),
+        Granularity::Year => Ok(format!("{y:04}")),
+        Granularity::Month => Ok(month),
         Granularity::Week => dates::week_of_month_parts(date)
-            .map(|(year, month, week)| format!("{year:04}-{month:02}/week-{week}"))
+            .map(|(_, _, week)| format!("{month}/week-{week}"))
             .ok_or_else(|| {
                 coded(
                     ErrorCode::InvalidInput,
@@ -129,12 +153,141 @@ pub(crate) struct SourceFile {
     pub mtime_ns: i64,
     pub date: Option<String>,
     pub date_source: Option<String>,
+    pub datetime: Option<String>,
 }
 
 pub(crate) fn collect_sources(library: &Library) -> Result<Vec<SourceFile>> {
+    collect_sources_with_progress(library, None)
+}
+
+pub(crate) fn collect_sources_with_cache(
+    library: &Library,
+    cache_dir: &Path,
+) -> Result<Vec<SourceFile>> {
+    let cache = crate::library_scan::source_cache(library, cache_dir);
+    collect_sources_with_progress_cached(library, None, cache.as_ref())
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedSource {
+    pub kind: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub hash: String,
+    pub date: Option<String>,
+    pub date_source: Option<String>,
+    pub datetime: Option<String>,
+}
+
+fn hash_cache() -> &'static Mutex<HashMap<String, CachedSource>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedSource>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn snapshot_cache() -> &'static Mutex<HashMap<String, BTreeMap<String, CachedSource>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, BTreeMap<String, CachedSource>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn library_snapshot(library_id: &str) -> Option<BTreeMap<String, CachedSource>> {
+    snapshot_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(library_id).cloned())
+}
+
+pub(crate) fn seed_hash_cache(library_id: &str, cache: &BTreeMap<String, CachedSource>) {
+    let Ok(mut map) = hash_cache().lock() else {
+        return;
+    };
+    if map.len() + cache.len() > 100_000 {
+        map.clear();
+    }
+    for (rel, entry) in cache {
+        map.insert(format!("{library_id}\0{rel}"), entry.clone());
+    }
+    drop(map);
+    if let Ok(mut snapshots) = snapshot_cache().lock() {
+        snapshots.insert(library_id.to_string(), cache.clone());
+    }
+}
+
+pub(crate) fn lookup_hash_cache(
+    library_id: &str,
+    rel: &str,
+    size: u64,
+    mtime_ns: i64,
+) -> Option<CachedSource> {
+    let key = format!("{library_id}\0{rel}");
+    hash_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&key).cloned())
+        .filter(|entry| entry.size == size && entry.mtime_ns == mtime_ns)
+}
+
+pub(crate) fn collect_sources_with_progress(
+    library: &Library,
+    progress: Option<&Progress>,
+) -> Result<Vec<SourceFile>> {
+    collect_sources_with_progress_cached(library, progress, None)
+}
+
+pub(crate) fn collect_sources_with_progress_cached(
+    library: &Library,
+    progress: Option<&Progress>,
+    cache: Option<&BTreeMap<String, CachedSource>>,
+) -> Result<Vec<SourceFile>> {
+    collect_sources_inner(library, progress, cache, false, None)
+}
+
+pub(crate) fn collect_index_sources_with_progress_cached(
+    library: &Library,
+    progress: Option<&Progress>,
+    cache: Option<&BTreeMap<String, CachedSource>>,
+    exclude_dir: Option<&Path>,
+) -> Result<Vec<SourceFile>> {
+    collect_sources_inner(library, progress, cache, true, exclude_dir)
+}
+
+fn partial_or_clutter(name: &str) -> bool {
+    let folded = name.to_ascii_lowercase();
+    if matches!(folded.as_str(), "desktop.ini" | "thumbs.db" | ".ds_store") {
+        return true;
+    }
+    let dot = folded.rfind('.').unwrap_or(0);
+    dot > 0
+        && matches!(
+            &folded[dot..],
+            ".part" | ".crdownload" | ".download" | ".partial" | ".!qb"
+        )
+}
+
+fn collect_sources_inner(
+    library: &Library,
+    progress: Option<&Progress>,
+    cache: Option<&BTreeMap<String, CachedSource>>,
+    include_non_media: bool,
+    exclude_dir: Option<&Path>,
+) -> Result<Vec<SourceFile>> {
+    let exclude_canon = exclude_dir.map(|p| {
+        p.canonicalize()
+            .unwrap_or_else(|_| crate::fsutil::resolve_existing(p))
+    });
     let policy = crate::date_policy::DatePolicy::new(&library.meta().time_zone, None)?;
     let root = library.root();
-    let mut files = Vec::new();
+    struct Pending {
+        path: std::path::PathBuf,
+        rel: RelPath,
+        kind: Option<Kind>,
+        size: u64,
+        mtime_ns: i64,
+    }
+    let mut pending = Vec::new();
+    if let Some(progress) = progress {
+        progress.set_phase("scan", 0, "files");
+    }
     let walker = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
@@ -149,42 +302,129 @@ pub(crate) fn collect_sources(library: &Library) -> Result<Vec<SourceFile>> {
             if entry.file_type().is_symlink() {
                 return false;
             }
+            if let Some(exclude) = exclude_canon.as_deref()
+                && entry.path().starts_with(exclude)
+            {
+                return false;
+            }
             if let Ok(rel) = relative_to(root, entry.path()) {
                 if is_protected(&rel) {
                     return false;
-                }
-                if rel.starts_with("Sift") {
-                    return rel.as_str() == "Sift" || rel.starts_with("Sift/Dates");
                 }
             }
             true
         });
     for entry in walker {
+        if let Some(progress) = progress {
+            progress.check_cancel()?;
+        }
         let entry = entry.with_context(|| format!("walk {}", root.display()))?;
         if !entry.file_type().is_file() {
             continue;
         }
         let path = entry.path();
-        let Some((_ext, kind)) = media::classify_path(path) else {
+        let media_hit = media::classify_path(path);
+        if media_hit.is_none() && !include_non_media {
             continue;
-        };
+        }
         let rel = relative_to(root, path)?;
+        if include_non_media {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if partial_or_clutter(name) {
+                continue;
+            }
+            if rel.parent().is_none() && matches!(name, "dates.plan.json" | "dedup.plan.json") {
+                continue;
+            }
+        }
         let meta = fs::symlink_metadata(path)?;
         if !meta.file_type().is_file() || meta.file_type().is_symlink() {
             continue;
         }
-        let hash = format!("blake3:{}", crate::scan::hash_file(path)?);
-        let capture = policy.resolve(path, kind);
-        files.push(SourceFile {
+        pending.push(Pending {
+            path: path.to_path_buf(),
             rel,
-            kind: kind.as_str().to_string(),
-            hash,
+            kind: media_hit.map(|(_, k)| k),
             size: meta.len(),
             mtime_ns: mtime_ns(&meta),
-            date: capture.date,
-            date_source: capture.source,
         });
     }
+    let library_id = library.meta().library_id.clone();
+    let results: Result<Vec<SourceFile>> = pending
+        .into_par_iter()
+        .map(|p| {
+            if let Some(progress) = progress {
+                progress.check_cancel()?;
+            }
+            let memory_key = format!("{}\0{}", library_id, p.rel.as_str());
+            let cached = cache
+                .and_then(|map| map.get(p.rel.as_str()))
+                .filter(|entry| entry.size == p.size && entry.mtime_ns == p.mtime_ns)
+                .cloned()
+                .or_else(|| {
+                    hash_cache()
+                        .lock()
+                        .ok()
+                        .and_then(|map| map.get(&memory_key).cloned())
+                        .filter(|entry| entry.size == p.size && entry.mtime_ns == p.mtime_ns)
+                });
+            let entry = match cached {
+                Some(entry) => entry,
+                None => {
+                    // Hash media for duplicate detection. Non-media hashes are
+                    // not needed by sort plans and would read huge archives.
+                    let hash = if p.kind.is_some() {
+                        format!("blake3:{}", crate::scan::hash_file(&p.path)?)
+                    } else {
+                        String::new()
+                    };
+                    let capture = match p.kind {
+                        Some(kind) => policy.resolve(&p.path, kind),
+                        None => crate::date_policy::Capture {
+                            date: None,
+                            datetime: None,
+                            source: None,
+                        },
+                    };
+                    CachedSource {
+                        kind: p
+                            .kind
+                            .map(|kind| kind.as_str().to_string())
+                            .unwrap_or_else(|| "other".to_string()),
+                        size: p.size,
+                        mtime_ns: p.mtime_ns,
+                        hash,
+                        date: capture.date,
+                        date_source: capture.source,
+                        datetime: capture.datetime,
+                    }
+                }
+            };
+            if let Ok(mut map) = hash_cache().lock() {
+                if map.len() > 100_000 {
+                    map.clear();
+                }
+                map.insert(memory_key, entry.clone());
+            }
+            if let Some(progress) = progress {
+                progress.inc(1);
+            }
+            Ok(SourceFile {
+                rel: p.rel,
+                kind: entry.kind.clone(),
+                hash: entry.hash,
+                size: p.size,
+                mtime_ns: p.mtime_ns,
+                date: entry.date,
+                date_source: entry.date_source,
+                datetime: entry.datetime,
+            })
+        })
+        .collect();
+    let mut files = results?;
     files.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(files)
 }
@@ -215,13 +455,13 @@ pub fn create_date_plan(
     let mut items = Vec::new();
     let mut warnings = Vec::new();
     for (label, group_files) in grouped {
-        let destination = RelPath::parse(&format!("Sift/Dates/{label}"))?;
+        let destination = RelPath::parse(&label)?;
         let gid = group_id(library_id, PlanMode::DateCalendar, &destination, &label);
         for file in group_files {
             let base = match layout {
                 Layout::Flat => destination.join(file.rel.file_name())?,
                 Layout::Preserve => {
-                    let source_under_dates = file.rel.as_str().strip_prefix("Sift/Dates/");
+                    let source_under_dates = Some(file.rel.as_str());
                     let tail = match source_under_dates {
                         Some(under) => {
                             let stripped = strip_date_bucket(under);
@@ -329,9 +569,6 @@ pub fn create_date_plan(
         granularity: Some(granularity),
         layout: Some(layout),
         time_zone: Some(library.meta().time_zone.clone()),
-        day_names: BTreeMap::new(),
-        gap_hours: None,
-        min_files: None,
         date_source: None,
     };
     let plan = PlanFile::new_sort(
@@ -344,307 +581,4 @@ pub fn create_date_plan(
         warnings,
     )?;
     Ok(plan)
-}
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-fn clean_day_name(prefix: &str, raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let mut cleaned: String = cleaned.nfc().collect();
-    cleaned = cleaned
-        .trim_start_matches(' ')
-        .trim_end_matches(['.', ' '])
-        .to_string();
-    if cleaned.is_empty() {
-        return prefix.to_string();
-    }
-    let stem = cleaned.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
-    if cleaned.starts_with('.') || reserved {
-        cleaned.insert(0, '_');
-    }
-    let max_cp = 100usize.saturating_sub(prefix.chars().count() + 1);
-    let max_bytes = 200usize.saturating_sub(prefix.len() + 1);
-    let mut cut = String::new();
-    for c in cleaned.chars() {
-        if cut.chars().count() >= max_cp || cut.len() + c.len_utf8() > max_bytes {
-            break;
-        }
-        cut.push(c);
-    }
-    while cut
-        .chars()
-        .last()
-        .is_some_and(|c| matches!(c as u32, 0x0300..=0x036f | 0x1ab0..=0x1aff | 0x20d0..=0x20ff | 0xfe00..=0xfe0f | 0x200d))
-    {
-        cut.pop();
-    }
-    let cut = cut.trim_end_matches(['.', ' ']);
-    if cut.is_empty() {
-        prefix.to_string()
-    } else {
-        format!("{prefix} {cut}")
-    }
-}
-
-fn existing_day_folder(library: &Library, month_rel: &RelPath, prefix: &str) -> Option<String> {
-    let dir = library.to_absolute(month_rel);
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| {
-            let folded: String = name.nfc().collect::<String>().to_lowercase();
-            let prefix: String = prefix.nfc().collect::<String>().to_lowercase();
-            folded == prefix || folded.starts_with(&format!("{prefix} "))
-        })
-        .collect();
-    names.sort();
-    names.into_iter().next()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_flat_group(
-    library: &Library,
-    library_id: &str,
-    mode: PlanMode,
-    label: String,
-    destination: RelPath,
-    group_files: Vec<SourceFile>,
-    reserved: &mut HashMap<String, String>,
-    groups: &mut Vec<PlanGroup>,
-    items: &mut Vec<PlanItem>,
-) -> Result<()> {
-    let gid = group_id(library_id, mode, &destination, &label);
-    for file in group_files {
-        let base = destination.join(file.rel.file_name())?;
-        let src_abs = library.to_absolute(&file.rel);
-        let mut dest = base.clone();
-        let mut action = PlanAction::Move;
-        let reason = match file.date_source.as_deref() {
-            Some(s) => format!("date.{}", s.to_ascii_lowercase()),
-            None => "date.undated".to_string(),
-        };
-        let mut attempt = 0usize;
-        loop {
-            let abs = library.to_absolute(&dest);
-            let same_as_source =
-                fsutil::resolve_existing(&abs) == fsutil::resolve_existing(&src_abs);
-            if same_as_source {
-                action = PlanAction::InPlace;
-                break;
-            }
-            if reserved.contains_key(&dest.folded()) || fs::symlink_metadata(&abs).is_ok() {
-                attempt += 1;
-                dest = suffixed(&base, library_id, &file.rel, attempt)?;
-                continue;
-            }
-            break;
-        }
-        if action == PlanAction::Move {
-            reserved.insert(dest.folded(), file.rel.as_str().to_string());
-        }
-        items.push(PlanItem {
-            item_id: item_id(library_id, &file.rel, &file.hash),
-            source: file.rel,
-            source_scope: crate::plan::PathScope::Library,
-            kind: file.kind,
-            content_hash: file.hash,
-            size: file.size,
-            mtime_ns: file.mtime_ns,
-            capture_date: file.date,
-            capture_source: file.date_source,
-            capture_datetime: None,
-            group_id: Some(gid.clone()),
-            destination: dest,
-            destination_scope: crate::plan::PathScope::Library,
-            source_external: None,
-            destination_external: None,
-            action,
-            reason,
-            warnings: Vec::new(),
-        });
-    }
-    let count = items
-        .iter()
-        .filter(|i| i.group_id.as_deref() == Some(gid.as_str()))
-        .count();
-    groups.push(PlanGroup {
-        group_id: gid,
-        label,
-        destination,
-        editable: true,
-        mergeable: true,
-        item_count: count,
-    });
-    Ok(())
-}
-
-pub fn create_smart_days_plan(
-    library: &Library,
-    layout: Layout,
-    day_names: BTreeMap<String, String>,
-) -> Result<PlanFile> {
-    if layout != Layout::Flat {
-        bail!(coded(
-            ErrorCode::InvalidInput,
-            "Busy days supports only flat layout in 1.0"
-        ));
-    }
-    let revision = library.read_revision()?;
-    let library_id = library.meta().library_id.clone();
-    let files = collect_sources(library)?;
-    let mut by_date: BTreeMap<Option<String>, Vec<SourceFile>> = BTreeMap::new();
-    for file in files {
-        by_date.entry(file.date.clone()).or_default().push(file);
-    }
-    let mut destinations: BTreeMap<String, (String, RelPath, Vec<SourceFile>)> = BTreeMap::new();
-    let mut used_day_names = BTreeMap::new();
-    for (date, group_files) in by_date {
-        let Some(date) = date else {
-            let dest = RelPath::parse("Sift/Dates/SmartDays/No Date")?;
-            destinations
-                .entry(dest.as_str().to_string())
-                .or_insert_with(|| ("No Date".to_string(), dest, Vec::new()))
-                .2
-                .extend(group_files);
-            continue;
-        };
-        let (year, month, day) = dates::parse_ymd(&date).ok_or_else(|| {
-            coded(
-                ErrorCode::InvalidInput,
-                format!("invalid capture date {date}"),
-            )
-        })?;
-        let month_folder = format!("{year:04}/{:02}-{}", month, MONTHS[(month - 1) as usize]);
-        let month_rel = RelPath::parse(&format!("Sift/Dates/SmartDays/{month_folder}"))?;
-        let prefix = format!("{day:02}-{month:02}-{year:04}");
-        let existing = existing_day_folder(library, &month_rel, &prefix);
-        let photos = group_files.iter().filter(|f| f.kind == "image").count();
-        let (folder, label) = if let Some(name) = existing {
-            let dest = month_rel.join(&name)?;
-            (dest, name)
-        } else if group_files.len() >= 3 {
-            let folder_name = if photos >= 11
-                && let Some(raw) = day_names.get(&date)
-                && !raw.trim().is_empty()
-            {
-                used_day_names.insert(date.clone(), raw.clone());
-                clean_day_name(&prefix, raw)
-            } else {
-                prefix.clone()
-            };
-            let dest = month_rel.join(&folder_name)?;
-            (dest, folder_name)
-        } else {
-            (
-                month_rel.clone(),
-                format!("{year:04}/{:02}-{}", month, MONTHS[(month - 1) as usize]),
-            )
-        };
-        destinations
-            .entry(folder.as_str().to_string())
-            .or_insert_with(|| (label, folder, Vec::new()))
-            .2
-            .extend(group_files);
-    }
-    let mut warnings = Vec::new();
-    for (date, name) in &day_names {
-        if dates::parse_ymd(date).is_none() {
-            bail!(coded(
-                ErrorCode::InvalidInput,
-                format!("invalid --day-name date: {date}")
-            ));
-        }
-        if !used_day_names.contains_key(date) && !name.trim().is_empty() {
-            warnings.push(format!("day-name ignored for non-busy date {date}"));
-        }
-    }
-    let mut reserved = HashMap::new();
-    let mut groups = Vec::new();
-    let mut items = Vec::new();
-    for (_key, (label, destination, group_files)) in destinations {
-        push_flat_group(
-            library,
-            &library_id,
-            PlanMode::DateSmartDays,
-            label,
-            destination,
-            group_files,
-            &mut reserved,
-            &mut groups,
-            &mut items,
-        )?;
-    }
-    sorted_groups(&mut groups);
-    sorted_items(&mut items);
-    warnings.sort();
-    warnings.dedup();
-    let options = PlanOptions {
-        granularity: None,
-        layout: Some(Layout::Flat),
-        time_zone: Some(library.meta().time_zone.clone()),
-        day_names,
-        gap_hours: None,
-        min_files: None,
-        date_source: None,
-    };
-    PlanFile::new_sort(
-        &library_id,
-        revision,
-        PlanMode::DateSmartDays,
-        options,
-        groups,
-        items,
-        warnings,
-    )
-}
-
-#[allow(dead_code)]
-fn ensure_parent(path: &Path) -> Result<()> {
-    fsutil::create_parent(path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn busy_day_names_are_cleaned_and_bounded() {
-        assert_eq!(clean_day_name("11-12-2025", "CON..."), "11-12-2025 _CON");
-        assert_eq!(clean_day_name("11-12-2025", " a/b:c "), "11-12-2025 a_b_c");
-        assert_eq!(clean_day_name("11-12-2025", ""), "11-12-2025");
-        let unicode = clean_day_name("11-12-2025", "বাংলা😀");
-        assert!(unicode.contains("বাংলা😀"));
-        let long = "😀".repeat(200);
-        let cut = clean_day_name("11-12-2025", &long);
-        assert!(cut.chars().count() <= 100);
-        assert!(cut.len() <= 200);
-    }
 }

@@ -20,23 +20,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -52,73 +44,66 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.sift.android.data.ActiveSift
-import app.sift.android.model.ModelConsentStore
-import app.sift.android.model.ModelImporter
-import app.sift.android.model.MobileClip2Model
+import app.sift.android.data.BridgeException
+import app.sift.android.data.friendlyMessage
 import app.sift.android.ui.about.AboutScreen
-import app.sift.android.ui.model.ModelSetupScreen
 import app.sift.android.data.ApplyUiState
 import app.sift.android.data.NativeSiftRepository
 import app.sift.android.data.SiftJobBus
 import app.sift.android.data.SiftJobService
+import app.sift.android.ui.components.PillNavBar
+import app.sift.android.ui.components.PillNavItem
 import app.sift.android.ui.components.ScreenHeader
+import app.sift.android.ui.components.SiftLoading
 import app.sift.android.ui.history.HistoryScreen
 import app.sift.android.ui.history.OperationDetailScreen
 import app.sift.android.ui.history.UndoPlanScreen
 import app.sift.android.ui.library.LibraryHomeScreen
+import app.sift.android.ui.library.SorterViewState
+import app.sift.android.ui.misc.MiscScreen
 import app.sift.android.ui.duplicates.DuplicateCleanResultScreen
 import app.sift.android.ui.duplicates.DuplicateReviewScreen
-import app.sift.android.ui.library.MoreWaysScreen
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
+import app.sift.android.ui.model.HistoryPageUi
+import app.sift.android.ui.model.EmptyDirsUi
+import app.sift.android.ui.model.LibraryChoiceUi
 import app.sift.android.ui.model.OperationDetailUi
-import app.sift.android.ui.model.OneByOneEditResult
-import app.sift.android.ui.model.OneByOneOptionsUi
-import app.sift.android.ui.model.OneByOneSessionUi
 import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanGroupUi
-import app.sift.android.ui.model.BusyDayUi
 import app.sift.android.ui.model.CleanResultUi
-import app.sift.android.ui.model.DuplicateFilter
+import app.sift.android.ui.model.PlanSummaryUi
 import app.sift.android.ui.model.DuplicateGroupUi
 import app.sift.android.ui.model.DuplicatePlanUi
-import app.sift.android.ui.model.ModeRequest
-import app.sift.android.ui.model.PlanSummaryUi
-import app.sift.android.ui.model.SmartGroupUi
-import app.sift.android.ui.model.SmartGroupsScreen
 import app.sift.android.ui.model.ReviewState
-import app.sift.android.ui.model.SortMode
 import app.sift.android.ui.model.TrashPageUi
 import app.sift.android.ui.model.UndoPlanUi
-import app.sift.android.ui.modes.BusyDaysNamesScreen
-import app.sift.android.ui.modes.ModeSetupScreen
+import app.sift.android.ui.onboarding.FolderBrowserScreen
 import app.sift.android.ui.onboarding.OnboardingScreen
-import app.sift.android.ui.onebyone.OneByOneScreen
-import app.sift.android.ui.onebyone.OneByOneViewerScreen
 import app.sift.android.ui.plan.ApplyScreen
 import app.sift.android.ui.plan.PlanReviewScreen
 import app.sift.android.ui.settings.SettingsScreen
-import app.sift.android.ui.theme.SiftPalette
 import app.sift.android.ui.theme.SiftTheme
 import app.sift.android.ui.theme.SiftThemePreferences
 import app.sift.android.ui.theme.readThemePreferences
 import app.sift.android.ui.theme.writeThemePreferences
 import app.sift.android.ui.trash.TrashScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 
-private enum class RootTab { Library, History, Settings }
+private enum class RootTab { Sort, History, Misc, Settings }
 
 private sealed interface AppScreen {
     data object Onboarding : AppScreen
     data class Main(val tab: RootTab) : AppScreen
-    data object MoreWays : AppScreen
-    data class ModeSetup(val mode: SortMode) : AppScreen
-    data object BusyDaysNames : AppScreen
     data object Plan : AppScreen
     data object LoadingPlan : AppScreen
     data object Apply : AppScreen
@@ -126,11 +111,7 @@ private sealed interface AppScreen {
     data object Undo : AppScreen
     data object Trash : AppScreen
     data object Duplicates : AppScreen
-    data object OneByOne : AppScreen
-    data object OneByOneViewer : AppScreen
     data class CleanResult(val result: CleanResultUi) : AppScreen
-    data object ModelSetup : AppScreen
-    data object SmartGroups : AppScreen
     data object About : AppScreen
 }
 
@@ -142,7 +123,8 @@ fun SiftRoot() {
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.Onboarding) }
     var repository by remember { mutableStateOf<NativeSiftRepository?>(null) }
     var library by remember { mutableStateOf<app.sift.android.ui.model.LibrarySummary?>(null) }
-    var selectedPreset by remember { mutableStateOf("Week of month") }
+    var dateRule by remember { mutableStateOf(prefs.getString("date_rule", "week") ?: "week") }
+    var includeAllFiles by remember { mutableStateOf(prefs.getBoolean("include_all_files", false)) }
     var planSummary by remember { mutableStateOf<PlanSummaryUi?>(null) }
     var groups by remember { mutableStateOf<List<PlanGroupUi>>(emptyList()) }
     var editMessage by remember { mutableStateOf<String?>(null) }
@@ -157,53 +139,130 @@ fun SiftRoot() {
     var hasFileAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
-    var initialScanPending by remember { mutableStateOf(false) }
-    var duplicateFilter by remember { mutableStateOf(DuplicateFilter.NeedsReview) }
-    var oneByOneOptions by remember { mutableStateOf<OneByOneOptionsUi?>(null) }
-    var oneByOneSession by remember { mutableStateOf<OneByOneSessionUi?>(null) }
-    val modelConsentStore = remember { ModelConsentStore(context) }
-    var modelConsent by remember { mutableStateOf(modelConsentStore.consentFor(MobileClip2Model.S2)) }
-    var modelInstalled by remember { mutableStateOf(ModelImporter.modelDir(context, ModelImporter.S2_ID).isDirectory) }
-    var modelImporting by remember { mutableStateOf(false) }
-    var modelMessage by remember { mutableStateOf<String?>(null) }
-    val modelImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                modelImporting = true
-                val result = withContext(Dispatchers.IO) {
-                    ModelImporter.importFromTree(context, uri, ModelImporter.S2_ID)
-                }
-                modelImporting = false
-                modelInstalled = result.ok
-                modelMessage = result.message
-            }
-        }
+    var scanning by remember { mutableStateOf(false) }
+    var loadingStopping by remember { mutableStateOf(false) }
+    var busyActions by remember { mutableStateOf(setOf<String>()) }
+    var browsingLibrary by remember { mutableStateOf(false) }
+    var openToken by remember { mutableIntStateOf(0) }
+    var recentRoots by remember {
+        mutableStateOf(
+            prefs.getString("recent_roots", null)
+                ?.split('\n')
+                ?.filter { it.isNotBlank() }
+                ?: emptyList(),
+        )
+    }
+    LaunchedEffect(library?.path) {
+        val key = library?.path ?: return@LaunchedEffect
+        dateRule = prefs.getString("date_rule_$key", "week") ?: "week"
+        includeAllFiles = prefs.getBoolean("include_all_files_$key", false)
     }
     var cleanFlow by remember { mutableStateOf(false) }
     var themePreferences by remember { mutableStateOf(readThemePreferences(prefs)) }
 
+    fun rememberRoot(root: String) {
+        val updated = listOf(root) + recentRoots.filterNot { it == root }
+        val capped = updated.take(6)
+        recentRoots = capped
+        prefs.edit().putString("recent_roots", capped.joinToString("\n")).apply()
+    }
+
     fun openRepository(root: String, onDone: () -> Unit) {
+        val token = ++openToken
         scope.launch {
             loadingMessage = "Opening library"
+            scanning = true
             try {
                 val repo = withContext(Dispatchers.IO) {
-                    val created = NativeSiftRepository.chooseLibrary(
+                    NativeSiftRepository.chooseLibrary(
                         root = root,
                         cacheDir = File(context.cacheDir, "sift").absolutePath,
                         timeZone = TimeZone.getDefault().id,
                     )
-                    val summary = created.reconcileAndScan()
-                    created to summary
                 }
-                repository = repo.first
-                ActiveSift.repository = repo.first
-                SiftJobBus.repository = repo.first
-                library = repo.second
+                if (token != openToken) return@launch
+                repository = repo
+                ActiveSift.repository = repo
+                SiftJobBus.repository = repo
+                library = repo.library()
                 prefs.edit().putString("root", root).apply()
+                rememberRoot(root)
+                planSummary = null
+                groups = emptyList()
+                editMessage = null
+                editError = null
+                ready = true
                 onDone()
+                val cachedCount = prefs.getLong("scan_count_$root", -1L)
+                val cachedLabel = prefs.getString("scan_label_$root", null)
+                if (cachedCount >= 0 && cachedLabel != null) {
+                    repo.seedScanSummary(cachedCount, cachedLabel)
+                    withContext(Dispatchers.IO) { repo.reconcileOnly() }
+                    if (token != openToken) return@launch
+                    library = repo.library()
+                    scanning = false
+                    refreshTick++
+                    return@launch
+                }
+                val summary = withContext(Dispatchers.IO) { repo.reconcileAndScan() }
+                if (token != openToken) return@launch
+                library = summary
+                saveScanSummary(prefs, root, repo.scannedFileCount)
+                scanning = false
+                refreshTick++
             } catch (error: Throwable) {
-                onboardingError = error.message ?: "Could not open library"
+                if (token != openToken) return@launch
+                scanning = false
+                onboardingError = error.friendlyMessage()
             }
+        }
+    }
+
+    fun refreshLibrary() {
+        val repo = repository ?: return
+        if (scanning) return
+        scanning = true
+        scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) { repo.reconcileAndScan() }
+                library = summary
+                saveScanSummary(prefs, repo.rootPath, repo.scannedFileCount)
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                onboardingError = error.friendlyMessage()
+            } finally {
+                scanning = false
+                refreshTick++
+            }
+        }
+    }
+
+    fun runAction(
+        key: String,
+        onError: (String) -> Unit = { onboardingError = it },
+        block: suspend () -> Unit,
+    ) {
+        if (key in busyActions) return
+        busyActions = busyActions + key
+        scope.launch {
+            try {
+                block()
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                onError(error.friendlyMessage())
+            } finally {
+                busyActions = busyActions - key
+            }
+        }
+    }
+
+    fun switchLibrary(path: String) {
+        if (path == library?.path) return
+        repository?.cancelJob()
+        browsingLibrary = false
+        scanning = false
+        openRepository(path) {
+            screen = AppScreen.Main(RootTab.Sort)
         }
     }
 
@@ -211,7 +270,7 @@ fun SiftRoot() {
         val saved = prefs.getString("root", null)
         if (saved != null && Environment.isExternalStorageManager() && File(saved).isDirectory) {
             openRepository(saved) {
-                screen = AppScreen.Main(RootTab.Library)
+                screen = AppScreen.Main(RootTab.Sort)
                 ready = true
             }
         } else {
@@ -226,63 +285,29 @@ fun SiftRoot() {
         }
     }
 
-    fun startPlan(preset: String) {
+    fun startSorterPlan() {
         val repo = repository ?: return
-        if (preset == "Busy days") {
-            screen = AppScreen.BusyDaysNames
-            return
-        }
+        if (scanning) return
+        loadingStopping = false
         screen = AppScreen.LoadingPlan
-        loadingMessage = "Checking files and building the plan"
+        loadingMessage = "Checking files and building the preview"
         scope.launch {
             try {
-                val summary = withContext(Dispatchers.IO) { repo.createPlan(preset) }
+                val summary = withContext(Dispatchers.IO) {
+                    repo.createSorterPlan(dateRule, includeAllFiles)
+                }
                 planSummary = summary
                 groups = repo.planGroups()
                 editMessage = null
                 editError = null
+                loadingStopping = false
                 screen = AppScreen.Plan
             } catch (error: Throwable) {
-                onboardingError = error.message ?: "Could not build the plan"
-                screen = AppScreen.Main(RootTab.Library)
-            }
-        }
-    }
-
-    fun startBusyDaysPlan(dayNames: Map<String, String>) {
-        val repo = repository ?: return
-        screen = AppScreen.LoadingPlan
-        loadingMessage = "Building the plan"
-        scope.launch {
-            try {
-                val summary = withContext(Dispatchers.IO) { repo.createBusyDaysPlan(dayNames) }
-                planSummary = summary
-                groups = repo.planGroups()
-                editMessage = null
-                editError = null
-                screen = AppScreen.Plan
-            } catch (error: Throwable) {
-                onboardingError = error.message ?: "Could not build the plan"
-                screen = AppScreen.Main(RootTab.Library)
-            }
-        }
-    }
-
-    fun startModePlan(request: ModeRequest) {
-        val repo = repository ?: return
-        screen = AppScreen.LoadingPlan
-        loadingMessage = "Building the plan"
-        scope.launch {
-            try {
-                val summary = withContext(Dispatchers.IO) { repo.createPlan(request) }
-                planSummary = summary
-                groups = repo.planGroups()
-                editMessage = null
-                editError = null
-                screen = AppScreen.Plan
-            } catch (error: Throwable) {
-                onboardingError = error.message ?: "Could not build the plan"
-                screen = AppScreen.Main(RootTab.Library)
+                loadingStopping = false
+                if ((error as? BridgeException)?.code != "cancelled") {
+                    onboardingError = error.friendlyMessage()
+                }
+                screen = AppScreen.Main(RootTab.Sort)
             }
         }
     }
@@ -294,10 +319,17 @@ fun SiftRoot() {
             try {
                 val plan = withContext(Dispatchers.IO) { repo.undoPlan(operationId) }
                 undoPlan = plan
-                undoResult = null
+                undoResult = if (
+                    plan.blockers.isEmpty() && plan.conflicts.isEmpty() && plan.moveCount > 0
+                ) {
+                    withContext(Dispatchers.IO) { repo.applyUndoPlan(plan) }
+                } else {
+                    null
+                }
+                refreshTick++
                 screen = AppScreen.Undo
             } catch (error: Throwable) {
-                onboardingError = error.message ?: "Could not prepare undo"
+                onboardingError = error.friendlyMessage()
             }
         }
     }
@@ -330,9 +362,22 @@ fun SiftRoot() {
             refreshTick++
         }
     }
-
-    SiftTheme(themeMode = themePreferences.mode, palette = themePreferences.palette) {
-        when {
+    SiftTheme(
+        themeMode = themePreferences.mode,
+        palette = themePreferences.palette,
+        seedColorOverride = themePreferences.seedColor,
+    ) {
+        if (browsingLibrary) {
+            BackHandler { browsingLibrary = false }
+            val root = Environment.getExternalStorageDirectory()
+            val start = library?.path?.let { File(it) }?.takeIf { it.isDirectory } ?: root
+            FolderBrowserScreen(
+                root = root,
+                start = start,
+                onBack = { browsingLibrary = false },
+                onSelect = { file -> switchLibrary(file.absolutePath) },
+            )
+        } else when {
             !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
@@ -357,77 +402,10 @@ fun SiftRoot() {
                     onComplete = { path ->
                         selectedPath = path
                         openRepository(path) {
-                            screen = AppScreen.Main(RootTab.Library)
+                            screen = AppScreen.Main(RootTab.Sort)
                         }
                     },
                     onSkip = { },
-                )
-            }
-            screen == AppScreen.ModelSetup -> {
-                BackHandler { screen = AppScreen.Main(RootTab.Settings) }
-                Column(Modifier.fillMaxSize()) {
-                    ScreenHeader(title = "Smart groups", onBack = { screen = AppScreen.Main(RootTab.Settings) })
-                    ModelSetupScreen(
-                        model = MobileClip2Model.S2,
-                        consent = modelConsent,
-                        modelInstalled = modelInstalled,
-                        importInProgress = modelImporting,
-                        onAcceptLicense = {
-                            modelConsentStore.recordAcceptance(MobileClip2Model.S2)
-                            modelConsent = modelConsentStore.consentFor(MobileClip2Model.S2)
-                        },
-                        onImportModel = { modelImportLauncher.launch(null) },
-                        onEnableSemanticMode = {
-                            modelMessage = null
-                            screen = AppScreen.SmartGroups
-                        },
-                        statusMessage = modelMessage,
-                    )
-                }
-            }
-            screen == AppScreen.SmartGroups -> {
-                val repo = repository
-                BackHandler { screen = AppScreen.ModelSetup }
-                var smartGroups by remember { mutableStateOf<List<SmartGroupUi>>(emptyList()) }
-                var busy by remember { mutableStateOf(false) }
-                LaunchedEffect(refreshTick) {
-                    if (repo != null) {
-                        runCatching { withContext(Dispatchers.IO) { repo.semanticGroups() } }
-                            .onSuccess { smartGroups = it }
-                    }
-                }
-                SmartGroupsScreen(
-                    groups = smartGroups,
-                    message = modelMessage,
-                    busy = busy,
-                    onBack = { screen = AppScreen.ModelSetup },
-                    onMaterialize = { group, copy ->
-                        if (repo != null) scope.launch {
-                            try {
-                                val summary = withContext(Dispatchers.IO) { repo.materializeGroup(group, copy) }
-                                planSummary = summary
-                                groups = repo.planGroups()
-                                editMessage = null
-                                editError = null
-                                screen = AppScreen.Plan
-                            } catch (error: Throwable) {
-                                modelMessage = error.message ?: "Could not build materialization plan"
-                            }
-                        }
-                    },
-                    onIndex = {
-                        if (repo != null) scope.launch {
-                            busy = true
-                            try {
-                                modelMessage = withContext(Dispatchers.IO) { repo.semanticIndex() }
-                                smartGroups = withContext(Dispatchers.IO) { repo.semanticGroups() }
-                            } catch (error: Throwable) {
-                                modelMessage = error.message ?: "Semantic indexing is unavailable"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
                 )
             }
             screen == AppScreen.About -> {
@@ -437,117 +415,28 @@ fun SiftRoot() {
                     AboutScreen()
                 }
             }
-            screen == AppScreen.MoreWays -> {
-                BackHandler { screen = AppScreen.Main(RootTab.Library) }
-                MoreWaysScreen(
-                    onBack = { screen = AppScreen.Main(RootTab.Library) },
-                    onOneByOne = { screen = AppScreen.OneByOne },
-                    onMode = { screen = AppScreen.ModeSetup(it) },
-                )
-            }
-            screen is AppScreen.ModeSetup -> {
-                val mode = (screen as AppScreen.ModeSetup).mode
-                BackHandler { screen = AppScreen.MoreWays }
-                ModeSetupScreen(
-                    mode = mode,
-                    onBack = { screen = AppScreen.MoreWays },
-                    onCreatePlan = { request -> startModePlan(request) },
-                )
-            }
-            screen == AppScreen.BusyDaysNames -> {
-                val repo = repository
-                BackHandler { screen = AppScreen.Main(RootTab.Library) }
-                val days by produceState<List<BusyDayUi>>(emptyList()) {
-                    value = if (repo != null) withContext(Dispatchers.IO) { repo.busyDays() } else emptyList()
-                }
-                BusyDaysNamesScreen(
-                    busyDays = days,
-                    onBack = { screen = AppScreen.Main(RootTab.Library) },
-                    onSkipNames = { startBusyDaysPlan(emptyMap()) },
-                    onNext = { names -> startBusyDaysPlan(names) },
-                )
-            }
-            screen == AppScreen.OneByOne -> {
-                val repo = repository
-                BackHandler { screen = AppScreen.MoreWays }
-                val options by produceState<OneByOneOptionsUi?>(oneByOneOptions, refreshTick) {
-                    value = if (repo != null) withContext(Dispatchers.IO) { repo.oneByOne() } else oneByOneOptions
-                    oneByOneOptions = value
-                }
-                val current = options ?: OneByOneOptionsUi()
-                OneByOneScreen(
-                    options = current,
-                    onToggleIncludeSorted = { enabled ->
-                        if (repo != null) scope.launch {
-                            oneByOneOptions = withContext(Dispatchers.IO) { repo.setIncludeSorted(enabled) }
-                            refreshTick++
-                        }
-                    },
-                    onBack = { screen = AppScreen.MoreWays },
-                    onDone = { screen = AppScreen.MoreWays },
-                    onStart = {
-                        if (repo != null) scope.launch {
-                            val session = withContext(Dispatchers.IO) { repo.startOneByOne() }
-                            oneByOneSession = session
-                            screen = AppScreen.OneByOneViewer
-                        }
-                    },
-                    onAddSlot = { name, path ->
-                        if (repo == null) OneByOneEditResult(error = "No library is open")
-                        else kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                            val result = repo.addOneByOneSlot(name, path)
-                            if (result.options != null) oneByOneOptions = result.options
-                            result
-                        }
-                    },
-                    onRemoveSlot = { name ->
-                        if (repo != null) scope.launch {
-                            oneByOneOptions = withContext(Dispatchers.IO) { repo.removeOneByOneSlot(name) }
-                            refreshTick++
-                        }
-                    },
-                )
-            }
-            screen == AppScreen.OneByOneViewer -> {
-                val repo = repository
-                BackHandler {
-                    if (repo != null) scope.launch {
-                        withContext(Dispatchers.IO) { repo.finishOneByOne() }
-                        refreshTick++
-                        screen = AppScreen.MoreWays
-                    } else screen = AppScreen.MoreWays
-                }
-                val session = oneByOneSession ?: OneByOneSessionUi()
-                val slots = oneByOneOptions?.slots ?: emptyList()
-                fun update(action: suspend () -> OneByOneSessionUi) {
-                    scope.launch {
-                        oneByOneSession = withContext(Dispatchers.IO) { action() }
-                        refreshTick++
-                    }
-                }
-                OneByOneViewerScreen(
-                    session = session,
-                    slots = slots,
-                    onMoveHere = { slot -> if (repo != null) update { repo.oneByOneMove(slot) } },
-                    onNotNeeded = { if (repo != null) update { repo.oneByOneNotNeeded() } },
-                    onSkip = { if (repo != null) update { repo.oneByOneSkip() } },
-                    onPrevious = { if (repo != null) update { repo.oneByOnePrevious() } },
-                    onUndoLast = { if (repo != null) update { repo.oneByOneUndoLast() } },
-                    onFinish = { if (repo != null) update { repo.finishOneByOne() } },
-                    onExit = { screen = AppScreen.MoreWays },
-                )
-            }
             screen == AppScreen.LoadingPlan -> {
+                BackHandler {
+                    loadingStopping = true
+                    repository?.cancelJob()
+                    loadingStopping = false
+                    screen = AppScreen.Main(RootTab.Sort)
+                }
                 Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(loadingMessage, style = MaterialTheme.typography.headlineSmall)
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp))
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        repository?.cancelJob()
-                    }) { Text("Stop") }
+                    SiftLoading(message = loadingMessage)
+                    OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = !loadingStopping,
+                        onClick = {
+                            loadingStopping = true
+                            repository?.cancelJob()
+                        },
+                        modifier = Modifier.padding(top = 24.dp),
+                    ) { Text(if (loadingStopping) "Stopping…" else "Stop") }
                 }
             }
             screen == AppScreen.Plan -> {
@@ -556,7 +445,7 @@ fun SiftRoot() {
                 if (summary == null || repo == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
-                    BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                    BackHandler { screen = AppScreen.Main(RootTab.Sort) }
                     BoxWithConstraints {
                         PlanReviewScreen(
                             summary = summary,
@@ -565,30 +454,38 @@ fun SiftRoot() {
                             expanded = maxWidth >= 840.dp,
                             editMessage = editMessage,
                             editError = editError,
-                            loadItems = { repo.planItems(it) },
+                            loadItemsPage = { groupId, cursor, limit -> repo.planItemsPage(groupId, cursor, limit) },
                             onPreviewEdit = { edit -> repo.previewEdit(edit) },
                             onEdit = { edit ->
-                                scope.launch {
-                                    try {
-                                        val result = withContext(Dispatchers.IO) { repo.editPlan(edit) }
-                                        editError = result.error
-                                        editMessage = result.message
-                                        planSummary = result.summary
-                                        groups = repo.planGroups()
-                                    } catch (error: Throwable) {
-                                        editError = error.message ?: "Edit failed"
-                                    }
+                                runAction("plan.edit", onError = { editError = it }) {
+                                    val result = withContext(Dispatchers.IO) { repo.editPlan(edit) }
+                                    editError = result.error
+                                    editMessage = result.message
+                                    planSummary = result.summary
+                                    groups = repo.planGroups()
                                 }
                             },
-                            onRefresh = { startPlan(selectedPreset) },
-                            onBack = { screen = AppScreen.Main(RootTab.Library) },
+                            onRefresh = { startSorterPlan() },
+                            onBack = { screen = AppScreen.Main(RootTab.Sort) },
                             onApply = { startApply(summary.id); screen = AppScreen.Apply },
+                            libraryRoot = library?.path.orEmpty(),
                         )
                     }
                 }
             }
             screen == AppScreen.Apply -> {
-                BackHandler { }
+                BackHandler {
+                    if (jobState is ApplyUiState.Running) {
+                        repository?.cancelJob()
+                    } else {
+                        editMessage = null
+                        editError = null
+                        planSummary = repository?.plan()
+                        groups = repository?.planGroups().orEmpty()
+                        SiftJobBus.state.value = ApplyUiState.Idle
+                        screen = AppScreen.Plan
+                    }
+                }
                 val total = planSummary?.moveCount ?: 0
                 ApplyScreen(
                     state = jobState,
@@ -608,9 +505,9 @@ fun SiftRoot() {
                             cleanFlow = false
                             val moved = planSummary?.moveCount ?: 0
                             scope.launch {
-                                val trashCount = withContext(Dispatchers.IO) {
-                                    repository?.trashPage()?.totalCount ?: 0
-                                }
+                                val trashCount = runCatching {
+                                    withContext(Dispatchers.IO) { repository?.trashPage()?.totalCount ?: 0 }
+                                }.getOrDefault(0)
                                 screen = AppScreen.CleanResult(
                                     CleanResultUi(
                                         operationId = "",
@@ -620,7 +517,8 @@ fun SiftRoot() {
                                 )
                             }
                         } else {
-                            screen = AppScreen.Main(RootTab.Library)
+                            refreshTick++
+                            screen = AppScreen.Main(RootTab.Sort)
                         }
                     },
                     onHistory = {
@@ -632,35 +530,59 @@ fun SiftRoot() {
             }
             screen == AppScreen.Trash -> {
                 val repo = repository
-                val page by produceState<TrashPageUi?>(null, refreshTick) {
-                    value = if (repo != null) withContext(Dispatchers.IO) { repo.trashPage(0, 50) } else null
+                var trashPage by remember(refreshTick) { mutableStateOf<TrashPageUi?>(null) }
+                var trashLoadingMore by remember(refreshTick) { mutableStateOf(false) }
+                val trashScope = rememberCoroutineScope()
+                LaunchedEffect(refreshTick) {
+                    trashPage = if (repo != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { repo.trashPage(0, 50) }.getOrNull()
+                        }
+                    } else null
                 }
-                BackHandler { screen = AppScreen.Main(RootTab.Library) }
-                val current = page
+                BackHandler { screen = AppScreen.Main(RootTab.Misc) }
+                val current = trashPage
                 if (current == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SiftLoading("Loading trash", compact = true) }
                 } else {
                     TrashScreen(
                         items = current.items,
                         totalCount = current.totalCount,
                         totalBytes = current.totalBytes,
-                        onBack = { screen = AppScreen.Main(RootTab.Library) },
+                        onBack = { screen = AppScreen.Main(RootTab.Misc) },
+                        onLoadMore = {
+                            if (!trashLoadingMore && current.items.size < current.totalCount) {
+                                trashLoadingMore = true
+                                trashScope.launch {
+                                    val next = withContext(Dispatchers.IO) {
+                                        runCatching { repo?.trashPage(current.items.size, 50) }.getOrNull()
+                                    }
+                                    if (next != null) {
+                                        trashPage = current.copy(
+                                            items = current.items + next.items,
+                                            nextOffset = next.nextOffset,
+                                        )
+                                    }
+                                    trashLoadingMore = false
+                                }
+                            }
+                        },
                         onRestore = { ids ->
-                            if (repo != null) scope.launch {
+                            if (repo != null) runAction("trash") {
                                 undoPlan = withContext(Dispatchers.IO) { repo.trashRestorePlan(ids) }
                                 undoResult = null
                                 screen = AppScreen.Undo
                             }
                         },
                         onEmpty = { ids ->
-                            if (repo != null) scope.launch {
+                            if (repo != null) runAction("trash") {
                                 withContext(Dispatchers.IO) { repo.emptyTrash(ids) }
                                 refreshTick++
                             }
                         },
                         onEmptyAll = if (repo != null) {
                             {
-                                scope.launch {
+                                runAction("trash") {
                                     withContext(Dispatchers.IO) { repo.emptyAllTrash() }
                                     refreshTick++
                                 }
@@ -671,67 +593,82 @@ fun SiftRoot() {
             }
             screen is AppScreen.CleanResult -> {
                 val result = (screen as AppScreen.CleanResult).result
-                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                BackHandler { screen = AppScreen.Main(RootTab.Sort) }
                 DuplicateCleanResultScreen(
                     result = result,
                     onUndoClean = { screen = AppScreen.Main(RootTab.History) },
                     onOpenTrash = { screen = AppScreen.Trash },
-                    onDone = { screen = AppScreen.Main(RootTab.Library) },
+                    onDone = { screen = AppScreen.Main(RootTab.Sort) },
                 )
             }
             screen == AppScreen.Duplicates -> {
                 val repo = repository
-                BackHandler { screen = AppScreen.Main(RootTab.Library) }
+                BackHandler { screen = AppScreen.Main(RootTab.Misc) }
                 val planResult by produceState<DuplicatePlanUi?>(repo?.duplicatePlan(), refreshTick) {
                     value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicatePlan() } else null
                 }
-                val groupResult by produceState<List<DuplicateGroupUi>>(emptyList(), refreshTick, duplicateFilter) {
-                    value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicateGroups(duplicateFilter) } else emptyList()
+                val groupResult by produceState<List<DuplicateGroupUi>>(emptyList(), refreshTick) {
+                    value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicateGroups() } else emptyList()
                 }
                 DuplicateReviewScreen(
                     plan = planResult,
-                    filter = duplicateFilter,
                     groups = groupResult,
-                    onFilter = { duplicateFilter = it },
-                    onBack = { screen = AppScreen.Main(RootTab.Library) },
-                    onPlanDuplicates = {
-                        if (repo != null) scope.launch {
-                            withContext(Dispatchers.IO) { repo.planDuplicates() }
+                    libraryRoot = library?.path.orEmpty(),
+                    onBack = { screen = AppScreen.Main(RootTab.Misc) },
+                    finding = "duplicates.find" in busyActions,
+                    hasMoreGroups = repo?.hasMoreDuplicateGroups() == true,
+                    onLoadMoreGroups = {
+                        val current = repository
+                        if (current != null) runAction("duplicates.groups") {
+                            withContext(Dispatchers.IO) { current.loadMoreDuplicateGroups() }
                             refreshTick++
                         }
                     },
-                    onLoadMoreCopies = { groupId -> repo?.loadMoreDuplicateCopies(groupId) },
+                    onPlanDuplicates = {
+                        val current = repository
+                        if (current != null) runAction("duplicates.find") {
+                            withContext(Dispatchers.IO) { current.planDuplicates() }
+                            refreshTick++
+                        }
+                    },
+                    onLoadMoreCopies = { groupId ->
+                        val current = repository
+                        if (current != null) runAction("duplicates.copies") {
+                            withContext(Dispatchers.IO) { current.loadMoreDuplicateCopies(groupId) }
+                            refreshTick++
+                        }
+                    },
                     onDecide = { groupId, copyId, state ->
-                        if (repo != null) scope.launch {
-                            withContext(Dispatchers.IO) { repo.decideDuplicate(groupId, copyId, state) }
+                        val current = repository
+                        if (current != null) runAction("duplicates.decide") {
+                            withContext(Dispatchers.IO) { current.decideDuplicate(groupId, copyId, state) }
                             refreshTick++
                         }
                     },
                     onKeepAll = { groupId ->
-                        if (repo != null) scope.launch {
-                            withContext(Dispatchers.IO) { repo.keepAllDuplicates(groupId) }
+                        val current = repository
+                        if (current != null) runAction("duplicates.decide") {
+                            withContext(Dispatchers.IO) { current.keepAllDuplicates(groupId) }
                             refreshTick++
                         }
                     },
                     onRemoveAllExact = { groupId ->
-                        if (repo != null) scope.launch {
-                            withContext(Dispatchers.IO) { repo.removeAllExactDuplicates(groupId) }
+                        val current = repository
+                        if (current != null) runAction("duplicates.decide") {
+                            withContext(Dispatchers.IO) { current.removeAllExactDuplicates(groupId) }
                             refreshTick++
                         }
                     },
                     onReviewCleanPlan = {
-                        if (repo != null) scope.launch {
-                            try {
-                                val summary = withContext(Dispatchers.IO) { repo.createCleanPlan() }
-                                planSummary = summary
-                                groups = repo.planGroups()
-                                cleanFlow = true
-                                editMessage = null
-                                editError = null
-                                screen = AppScreen.Plan
-                            } catch (error: Throwable) {
-                                onboardingError = error.message ?: "Could not build clean plan"
-                            }
+                        val current = repository
+                        if (current != null) runAction("duplicates.clean") {
+                            val summary = withContext(Dispatchers.IO) { current.createCleanPlan() }
+                            planSummary = summary
+                            groups = current.planGroups()
+                            cleanFlow = true
+                            editMessage = null
+                            editError = null
+                            screen = AppScreen.Plan
                         }
                     },
                 )
@@ -747,12 +684,10 @@ fun SiftRoot() {
                         result = undoResult,
                         onBack = { screen = AppScreen.Main(RootTab.History) },
                         onApply = {
-                            val repo = repository
-                            if (repo != null) {
-                                scope.launch {
-                                    undoResult = withContext(Dispatchers.IO) { repo.applyUndoPlan(plan) }
-                                    refreshTick++
-                                }
+                            val current = repository
+                            if (current != null) runAction("undo") {
+                                undoResult = withContext(Dispatchers.IO) { current.applyUndoPlan(plan) }
+                                refreshTick++
                             }
                         },
                         onOpenBlocker = { operationId ->
@@ -772,7 +707,11 @@ fun SiftRoot() {
                 val repo = repository
                 BackHandler { screen = AppScreen.Main(RootTab.History) }
                 val detail by produceState<OperationDetailUi?>(initialValue = null, detailScreen.operationId, refreshTick) {
-                    value = if (repo != null) withContext(Dispatchers.IO) { repo.operation(detailScreen.operationId) } else null
+                    value = if (repo != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { repo.operation(detailScreen.operationId) }.getOrNull()
+                        }
+                    } else null
                 }
                 OperationDetailScreen(
                     detail = detail,
@@ -781,25 +720,55 @@ fun SiftRoot() {
                 )
             }
             else -> {
-                val main = screen as? AppScreen.Main ?: AppScreen.Main(RootTab.Library)
+                val main = screen as? AppScreen.Main ?: AppScreen.Main(RootTab.Sort)
+                val choices = recentRoots.map { path ->
+                    LibraryChoiceUi(
+                        name = File(path).name.ifBlank { path },
+                        path = path,
+                        selected = path == library?.path,
+                    )
+                }
                 MainScaffold(
                     tab = main.tab,
                     onTab = { screen = AppScreen.Main(it) },
                     repository = repository,
                     library = library,
-                    selectedPreset = selectedPreset,
-                    onSelectPreset = { selectedPreset = it },
-                    onReviewPlan = {
+                    recentLibraries = choices,
+                    sorter = SorterViewState(
+                        dateRule = dateRule,
+                        includeAllFiles = includeAllFiles,
+                        scanning = scanning,
+                    ),
+                    onChooseLibrary = { browsingLibrary = true },
+                    onSelectLibrary = { switchLibrary(it) },
+                    onStopScan = { repository?.cancelJob() },
+                    onRescan = { refreshLibrary() },
+                    onSelectDateRule = {
+                        dateRule = it
+                        val key = library?.path ?: "default"
+                        prefs.edit().putString("date_rule_$key", it).apply()
+                    },
+                    onToggleIncludeAll = {
+                        includeAllFiles = it
+                        val key = library?.path ?: "default"
+                        prefs.edit().putBoolean("include_all_files_$key", it).apply()
+                    },
+                    onSort = {
                         if (!Environment.isExternalStorageManager()) {
                             onboardingError = "File access was revoked. Restore access to scan or apply."
                         } else {
-                            startPlan(selectedPreset)
+                            startSorterPlan()
                         }
                     },
+                    onDuplicateScreen = { screen = AppScreen.Duplicates },
                     onTrash = { screen = AppScreen.Trash },
-                    onMoreWays = { screen = AppScreen.MoreWays },
-                    onDuplicates = { screen = AppScreen.Duplicates },
-                    onModelSetup = { screen = AppScreen.ModelSetup },
+                    onCleanEmptyFolders = {
+                        val current = repository
+                        if (current != null) runAction("empty-dirs") {
+                            withContext(Dispatchers.IO) { current.cleanEmptyDirs() }
+                            refreshTick++
+                        }
+                    },
                     onAbout = { screen = AppScreen.About },
                     themePreferences = themePreferences,
                     onThemePreferences = {
@@ -812,16 +781,6 @@ fun SiftRoot() {
                     onPrepareUndo = { prepareUndo(it) },
                     refreshTick = refreshTick,
                     onRefresh = { refreshTick++ },
-                    onStartPlan = { startPlan(selectedPreset) },
-                    onDonePlan = { startApply(it); screen = AppScreen.Apply },
-                    onScan = {
-                        val repo = repository ?: return@MainScaffold
-                        scope.launch {
-                            loadingMessage = "Checking files"
-                            library = withContext(Dispatchers.IO) { repo.scan() }
-                            refreshTick++
-                        }
-                    },
                 )
             }
         }
@@ -837,19 +796,36 @@ fun SiftRoot() {
     }
 }
 
+private fun saveScanSummary(
+    prefs: android.content.SharedPreferences,
+    root: String,
+    count: Long,
+) {
+    val label = "Scanned " + SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date())
+    prefs.edit()
+        .putLong("scan_count_$root", count)
+        .putString("scan_label_$root", label)
+        .apply()
+}
+
 @Composable
 private fun MainScaffold(
     tab: RootTab,
     onTab: (RootTab) -> Unit,
     repository: NativeSiftRepository?,
     library: app.sift.android.ui.model.LibrarySummary?,
-    selectedPreset: String,
-    onSelectPreset: (String) -> Unit,
-    onReviewPlan: () -> Unit,
+    recentLibraries: List<LibraryChoiceUi>,
+    sorter: SorterViewState,
+    onChooseLibrary: () -> Unit,
+    onSelectLibrary: (String) -> Unit,
+    onStopScan: () -> Unit,
+    onRescan: () -> Unit,
+    onSelectDateRule: (String) -> Unit,
+    onToggleIncludeAll: (Boolean) -> Unit,
+    onSort: () -> Unit,
+    onDuplicateScreen: () -> Unit,
     onTrash: () -> Unit,
-    onMoreWays: () -> Unit,
-    onDuplicates: () -> Unit,
-    onModelSetup: () -> Unit,
+    onCleanEmptyFolders: () -> Unit,
     onAbout: () -> Unit,
     themePreferences: SiftThemePreferences,
     onThemePreferences: (SiftThemePreferences) -> Unit,
@@ -859,72 +835,52 @@ private fun MainScaffold(
     onPrepareUndo: (String) -> Unit,
     refreshTick: Int,
     onRefresh: () -> Unit,
-    onStartPlan: () -> Unit,
-    onDonePlan: (String) -> Unit,
-    onScan: () -> Unit,
 ) {
-    val context = LocalContext.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxWidth < 600.dp
-        NavigationSuiteScaffold(
-            navigationSuiteType = if (compact) NavigationSuiteType.ShortNavigationBarCompact else NavigationSuiteType.WideNavigationRailCollapsed,
-            navigationItems = {
-                NavigationSuiteItem(
-                    selected = tab == RootTab.Library,
-                    onClick = { onTab(RootTab.Library) },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("Library") },
-                )
-                NavigationSuiteItem(
-                    selected = tab == RootTab.History,
-                    onClick = { onTab(RootTab.History) },
-                    icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                    label = { Text("History") },
-                )
-                NavigationSuiteItem(
-                    selected = tab == RootTab.Settings,
-                    onClick = { onTab(RootTab.Settings) },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("Settings") },
-                )
-            },
-        ) {
-            val lib = library ?: repository?.library()
-            if (repository == null || lib == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                return@NavigationSuiteScaffold
-            }
+    if (tab != RootTab.Sort) {
+        BackHandler { onTab(RootTab.Sort) }
+    }
+    val lib = library ?: repository?.library()
+    if (repository == null || lib == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    val selectedNav = when (tab) {
+        RootTab.Sort -> PillNavItem.Sort
+        RootTab.History -> PillNavItem.History
+        RootTab.Misc -> PillNavItem.Misc
+        RootTab.Settings -> PillNavItem.Settings
+    }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
-                RootTab.Library -> {
-                    Column(Modifier.fillMaxSize()) {
-                        if (lib.status == app.sift.android.ui.model.LibraryStatus.Busy) {
-                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onScan, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                Text("Retry")
-                            }
-                        }
-                        LibraryHomeScreen(
-                            library = lib,
-                            presets = repository.presets(),
-                            selectedPreset = selectedPreset,
-                            tools = repository.libraryTools(),
-                            onSelectPreset = onSelectPreset,
-                            onReviewPlan = onReviewPlan,
-                            onTrash = onTrash,
-                            onMoreWays = onMoreWays,
-                            onDuplicates = onDuplicates,
-                        )
-                    }
-                }
+                RootTab.Sort -> LibraryHomeScreen(
+                    library = lib,
+                    recentLibraries = recentLibraries,
+                    sorter = sorter,
+                    onChooseLibrary = onChooseLibrary,
+                    onSelectLibrary = onSelectLibrary,
+                    onStopScan = onStopScan,
+                    onRescan = onRescan,
+                    onSelectDateRule = onSelectDateRule,
+                    onToggleIncludeAll = onToggleIncludeAll,
+                    onSort = onSort,
+                )
                 RootTab.History -> {
-                    val operations by produceState<List<HistoryOperationUi>>(
-                        initialValue = emptyList(),
-                        historyFilter,
-                        refreshTick,
-                    ) {
-                        value = withContext(Dispatchers.IO) { repository.history(historyFilter) }
+                    var historyPage by remember(historyFilter, refreshTick) {
+                        mutableStateOf<HistoryPageUi?>(null)
                     }
+                    var historyLoadingMore by remember(historyFilter, refreshTick) {
+                        mutableStateOf(false)
+                    }
+                    val historyScope = rememberCoroutineScope()
+                    LaunchedEffect(historyFilter, refreshTick) {
+                        historyPage = withContext(Dispatchers.IO) {
+                            runCatching { repository.historyPage(historyFilter, 0, 50) }.getOrNull()
+                        }
+                    }
+                    val current = historyPage
                     HistoryScreen(
-                        operations = operations,
+                        operations = current?.operations.orEmpty(),
                         filter = historyFilter,
                         onFilter = onHistoryFilter,
                         onOpen = onHistoryDetail,
@@ -933,18 +889,74 @@ private fun MainScaffold(
                             repository.archiveOperation(it)
                             onRefresh()
                         },
+                        onUnarchive = {
+                            repository.unarchiveOperation(it)
+                            onRefresh()
+                        },
+                        onLoadMore = {
+                            val page = historyPage
+                            val cursor = page?.nextCursor
+                            if (page != null && cursor != null && !historyLoadingMore) {
+                                historyLoadingMore = true
+                                historyScope.launch {
+                                    val updated = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val next = repository.historyPage(historyFilter, cursor, 50)
+                                            page.copy(
+                                                operations = page.operations + next.operations,
+                                                nextCursor = next.nextCursor,
+                                            )
+                                        }.getOrDefault(page)
+                                    }
+                                    historyPage = updated
+                                    historyLoadingMore = false
+                                }
+                            }
+                        },
+                        hasMore = current?.nextCursor != null,
+                        loadingMore = historyLoadingMore,
+                        onBack = null,
+                    )
+                }
+                RootTab.Misc -> {
+                    val trashCount by produceState(0, refreshTick) {
+                        value = withContext(Dispatchers.IO) {
+                            runCatching { repository.trashPage(0, 1).totalCount }.getOrDefault(0)
+                        }
+                    }
+                    val emptyDirs by produceState(EmptyDirsUi(), refreshTick) {
+                        value = withContext(Dispatchers.IO) {
+                            runCatching { repository.emptyDirsPreview() }.getOrDefault(EmptyDirsUi())
+                        }
+                    }
+                    MiscScreen(
+                        trashCount = trashCount,
+                        emptyDirs = emptyDirs,
+                        onDuplicates = onDuplicateScreen,
+                        onTrash = onTrash,
+                        onCleanEmptyFolders = onCleanEmptyFolders,
                     )
                 }
                 RootTab.Settings -> SettingsScreen(
                     library = lib.name,
                     path = lib.path,
-                    onTrash = onTrash,
-                    onModelSetup = onModelSetup,
                     onAbout = onAbout,
                     themePreferences = themePreferences,
                     onThemePreferences = onThemePreferences,
+                    onBack = null,
                 )
             }
         }
+        PillNavBar(
+            selected = selectedNav,
+            onSelect = { item ->
+                when (item) {
+                    PillNavItem.Sort -> onTab(RootTab.Sort)
+                    PillNavItem.History -> onTab(RootTab.History)
+                    PillNavItem.Misc -> onTab(RootTab.Misc)
+                    PillNavItem.Settings -> onTab(RootTab.Settings)
+                }
+            },
+        )
     }
 }

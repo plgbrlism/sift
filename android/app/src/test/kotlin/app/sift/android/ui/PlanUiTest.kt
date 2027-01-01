@@ -47,7 +47,7 @@ class PlanUiTest {
                     expanded = false,
                     editMessage = null,
                     editError = null,
-                    loadItems = { emptyList() },
+                    loadItemsPage = { _, _, _ -> app.sift.android.ui.model.PlanItemsPageUi(emptyList(), 0, null) },
                     onPreviewEdit = { summary(stale = false, moves = 3) },
                     onEdit = {},
                     onRefresh = {},
@@ -58,7 +58,7 @@ class PlanUiTest {
         }
         rule.onNodeWithText("Files changed since this plan. Refresh the plan.").assertIsDisplayed()
         rule.onNodeWithText("Refresh plan").assertIsDisplayed()
-        rule.onNodeWithText("Apply 3 moves").assertDoesNotExist()
+        rule.onNodeWithText("Apply").assertDoesNotExist()
     }
 
     @Test
@@ -73,7 +73,7 @@ class PlanUiTest {
                     expanded = false,
                     editMessage = null,
                     editError = null,
-                    loadItems = { emptyList() },
+                    loadItemsPage = { _, _, _ -> app.sift.android.ui.model.PlanItemsPageUi(emptyList(), 0, null) },
                     onPreviewEdit = { summary(stale = false, moves = 0) },
                     onEdit = {},
                     onRefresh = {},
@@ -83,6 +83,6 @@ class PlanUiTest {
             }
         }
         rule.onAllNodesWithText("Nothing to move").onFirst().assertIsDisplayed()
-        rule.onNodeWithText("Apply 0 moves").assertDoesNotExist()
+        rule.onNodeWithText("Apply").assertDoesNotExist()
     }
 }

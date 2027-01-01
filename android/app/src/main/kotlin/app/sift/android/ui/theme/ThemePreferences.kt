@@ -17,7 +17,8 @@ enum class SiftPalette(val label: String, val style: PaletteStyle) {
 
 data class SiftThemePreferences(
     val mode: ThemeMode = ThemeMode.System,
-    val palette: SiftPalette = SiftPalette.Fidelity,
+    val palette: SiftPalette = SiftPalette.TonalSpot,
+    val seedColor: Long? = null,
 )
 
 fun readThemePreferences(prefs: SharedPreferences): SiftThemePreferences {
@@ -26,16 +27,21 @@ fun readThemePreferences(prefs: SharedPreferences): SiftThemePreferences {
         ?: ThemeMode.System
     val palette = prefs.getString(KEY_PALETTE, null)
         ?.let { saved -> SiftPalette.entries.firstOrNull { it.name == saved } }
-        ?: SiftPalette.Fidelity
-    return SiftThemePreferences(mode = mode, palette = palette)
+        ?: SiftPalette.TonalSpot
+    val seed = prefs.getLong(KEY_SEED_COLOR, Long.MIN_VALUE)
+        .takeIf { it != Long.MIN_VALUE }
+    return SiftThemePreferences(mode = mode, palette = palette, seedColor = seed)
 }
 
 fun writeThemePreferences(prefs: SharedPreferences, preferences: SiftThemePreferences) {
     prefs.edit {
         putString(KEY_THEME_MODE, preferences.mode.name)
         putString(KEY_PALETTE, preferences.palette.name)
+        val seed = preferences.seedColor
+        if (seed == null) remove(KEY_SEED_COLOR) else putLong(KEY_SEED_COLOR, seed)
     }
 }
 
 private const val KEY_THEME_MODE = "theme_mode"
 private const val KEY_PALETTE = "palette_style"
+private const val KEY_SEED_COLOR = "seed_color"

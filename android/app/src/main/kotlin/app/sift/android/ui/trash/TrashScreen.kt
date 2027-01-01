@@ -16,12 +16,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.Icon
@@ -77,10 +78,13 @@ fun TrashScreen(
                     IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }, enabled = totalCount > 0) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Trash actions")
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
                             DropdownMenuItem(
                                 text = { Text("Empty all") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Delete, contentDescription = null)
+                                },
                                 shape = MenuDefaults.leadingItemShape,
                                 enabled = totalCount > 0,
                                 onClick = {

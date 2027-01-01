@@ -10,7 +10,7 @@ use crate::library::Library;
 use crate::media::{self, Kind};
 use crate::paths::{self, RelPath};
 use crate::plan::PlanIssue;
-use crate::probe::{self, MediaFacts};
+use crate::progress::Progress;
 
 #[derive(Debug, Clone)]
 pub struct SourceFile {
@@ -23,13 +23,11 @@ pub struct SourceFile {
     pub date: Option<String>,
     pub date_source: Option<String>,
     pub datetime: Option<String>,
-    pub facts: MediaFacts,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanSpec {
     pub all_files: bool,
-    pub facts: bool,
 }
 
 fn mtime_ns(meta: &fs::Metadata) -> i64 {
@@ -58,10 +56,7 @@ fn partial_or_clutter(name: &str) -> bool {
 }
 
 fn managed_tree(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "dates" | "events" | "locations" | "cameras" | "types" | "extensions" | "anyfiles"
-    )
+    matches!(name.to_ascii_lowercase().as_str(), "dates" | "anyfiles")
 }
 
 fn should_visit_dir(root: &Path, rel: Option<&RelPath>, name: &str) -> bool {
@@ -105,9 +100,14 @@ fn scan_dir(
     rel_dir: Option<&RelPath>,
     spec: ScanSpec,
     policy: &DatePolicy,
+    library_id: &str,
     out: &mut Vec<SourceFile>,
     issues: &mut Vec<PlanIssue>,
+    progress: Option<&Progress>,
 ) -> Result<()> {
+    if let Some(progress) = progress {
+        progress.check_cancel()?;
+    }
     let entries = match fs::read_dir(dir) {
         Ok(it) => it,
         Err(e) => {
@@ -125,6 +125,9 @@ fn scan_dir(
     let mut children: Vec<_> = entries.filter_map(|e| e.ok()).collect();
     children.sort_by_key(|e| e.file_name());
     for entry in children {
+        if let Some(progress) = progress {
+            progress.check_cancel()?;
+        }
         let os_name = entry.file_name();
         let Some(name) = os_name.to_str() else {
             anyhow::bail!(crate::error::coded(
@@ -155,7 +158,17 @@ fn scan_dir(
             if !should_visit_dir(root, Some(&rel), name) {
                 continue;
             }
-            scan_dir(root, &path, Some(&rel), spec, policy, out, issues)?;
+            scan_dir(
+                root,
+                &path,
+                Some(&rel),
+                spec,
+                policy,
+                library_id,
+                out,
+                issues,
+                progress,
+            )?;
             continue;
         }
         if !meta.file_type().is_file() {
@@ -183,45 +196,59 @@ fn scan_dir(
             .map(|(_, k)| k.as_str().to_string())
             .unwrap_or_else(|| "other".to_string());
         let media_kind = media_hit.map(|(_, k)| k);
-        let hash = match crate::scan::hash_file(&path) {
-            Ok(h) => format!("blake3:{h}"),
-            Err(e) => {
-                issues.push(PlanIssue {
-                    code: "read_error".into(),
-                    path: rel.as_str().to_string(),
-                    message: format!("cannot hash file: {e}"),
-                });
-                continue;
+        let size = meta.len();
+        let mtime = mtime_ns(&meta);
+        let cached = crate::date_plan::lookup_hash_cache(library_id, rel.as_str(), size, mtime);
+        let (hash, capture) = match cached {
+            Some(entry) => (
+                entry.hash,
+                Capture {
+                    date: entry.date,
+                    datetime: entry.datetime,
+                    source: entry.date_source,
+                },
+            ),
+            None => {
+                let hash = if media_kind.is_some() {
+                    match crate::scan::hash_file(&path) {
+                        Ok(h) => format!("blake3:{h}"),
+                        Err(e) => {
+                            issues.push(PlanIssue {
+                                code: "read_error".into(),
+                                path: rel.as_str().to_string(),
+                                message: format!("cannot hash file: {e}"),
+                            });
+                            continue;
+                        }
+                    }
+                } else {
+                    String::new()
+                };
+                let capture = match media_kind {
+                    Some(k) => policy.resolve(&path, k),
+                    None => Capture {
+                        date: None,
+                        datetime: None,
+                        source: None,
+                    },
+                };
+                (hash, capture)
             }
-        };
-        let capture = match media_kind {
-            Some(k) => policy.resolve(&path, k),
-            None => Capture {
-                date: None,
-                datetime: None,
-                source: None,
-            },
-        };
-        let facts = if spec.facts {
-            match media_kind {
-                Some(k) => probe::media_facts(&path, k),
-                None => MediaFacts::default(),
-            }
-        } else {
-            MediaFacts::default()
         };
         out.push(SourceFile {
             rel,
             kind,
             media_kind,
             hash,
-            size: meta.len(),
-            mtime_ns: mtime_ns(&meta),
+            size,
+            mtime_ns: mtime,
             date: capture.date,
             date_source: capture.source,
             datetime: capture.datetime,
-            facts,
         });
+        if let Some(progress) = progress {
+            progress.inc(1);
+        }
     }
     Ok(())
 }
@@ -230,7 +257,54 @@ pub fn collect_sources(
     library: &Library,
     spec: ScanSpec,
 ) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
+    collect_sources_with_progress(library, spec, None)
+}
+
+pub fn collect_sources_with_progress(
+    library: &Library,
+    spec: ScanSpec,
+    progress: Option<&Progress>,
+) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
     let policy = DatePolicy::new(&library.meta().time_zone, None)?;
+    let library_id = library.meta().library_id.clone();
+    if let Some(snapshot) = crate::date_plan::library_snapshot(&library_id)
+        && !snapshot.is_empty()
+    {
+        if let Some(progress) = progress {
+            progress.check_cancel()?;
+            progress.set_phase("scan", snapshot.len() as u64, "files");
+        }
+        let mut out = Vec::with_capacity(snapshot.len());
+        for (rel_text, entry) in snapshot {
+            if let Some(progress) = progress {
+                progress.check_cancel()?;
+            }
+            if !spec.all_files && entry.kind == "other" {
+                continue;
+            }
+            let rel = RelPath::parse(&rel_text)?;
+            let media_kind = match entry.kind.as_str() {
+                "image" => Some(Kind::Image),
+                "video" => Some(Kind::Video),
+                _ => None,
+            };
+            out.push(SourceFile {
+                rel,
+                kind: entry.kind,
+                media_kind,
+                hash: entry.hash,
+                size: entry.size,
+                mtime_ns: entry.mtime_ns,
+                date: entry.date,
+                date_source: entry.date_source,
+                datetime: entry.datetime,
+            });
+            if let Some(progress) = progress {
+                progress.inc(1);
+            }
+        }
+        return Ok((out, Vec::new()));
+    }
     let mut out = Vec::new();
     let mut issues = Vec::new();
     scan_dir(
@@ -239,40 +313,47 @@ pub fn collect_sources(
         None,
         spec,
         &policy,
+        &library_id,
         &mut out,
         &mut issues,
+        progress,
     )
     .with_context(|| format!("walk {}", library.root().display()))?;
+    if let Some(progress) = progress {
+        progress.check_cancel()?;
+    }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.code.cmp(&b.code)));
     Ok((out, issues))
 }
 
-pub fn media_sources(library: &Library, facts: bool) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
-    collect_sources(
-        library,
-        ScanSpec {
-            all_files: false,
-            facts,
-        },
-    )
+pub fn media_sources(library: &Library) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
+    collect_sources(library, ScanSpec { all_files: false })
 }
 
-pub fn all_sources(library: &Library, facts: bool) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
-    collect_sources(
-        library,
-        ScanSpec {
-            all_files: true,
-            facts,
-        },
-    )
+pub fn media_sources_with_progress(
+    library: &Library,
+    progress: Option<&Progress>,
+) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
+    collect_sources_with_progress(library, ScanSpec { all_files: false }, progress)
+}
+
+pub fn all_sources(library: &Library) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
+    collect_sources(library, ScanSpec { all_files: true })
+}
+
+pub fn all_sources_with_progress(
+    library: &Library,
+    progress: Option<&Progress>,
+) -> Result<(Vec<SourceFile>, Vec<PlanIssue>)> {
+    collect_sources_with_progress(library, ScanSpec { all_files: true }, progress)
 }
 
 pub fn protected_or_unknown_sift(rel: &RelPath) -> bool {
     if paths::is_protected(rel) {
         return true;
     }
-    rel.as_str().starts_with("Sift/") && !rel.as_str().starts_with("Sift/Dates/")
+    rel.as_str().starts_with(".sift/")
 }
 
 pub fn path_set(items: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {

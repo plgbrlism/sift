@@ -10,7 +10,8 @@ use walkdir::WalkDir;
 use crate::error::{ErrorCode, ErrorRecord, coded, error_code};
 use crate::fsutil;
 use crate::journal::{
-    EntryRecord, OperationRecord, append_entry, append_operation, read_entries, read_operations,
+    EntryRecord, OperationRecord, append_entry, append_entry_deferred, append_operation,
+    read_entries, read_operations,
 };
 use crate::library::{Library, now_rfc3339};
 use crate::paths::{ensure_no_symlink, is_protected};
@@ -32,6 +33,8 @@ pub struct ApplyReport {
     pub removed: u64,
     pub skipped: u64,
     pub failed: u64,
+    pub duplicates: u64,
+    pub removed_dirs: u64,
     pub errors: Vec<ErrorRecord>,
 }
 
@@ -70,40 +73,9 @@ pub fn resolve_plan(library: &Library, target: &str) -> Result<PlanFile> {
 }
 
 fn check_source(library: &Library, item: &PlanItem) -> Result<(PathBuf, fs::Metadata)> {
-    check_source_allowing_materialized(library, item, false)
-}
-
-fn is_materialized_path(rel: &crate::paths::RelPath) -> bool {
-    let folded = rel.folded();
-    (folded.starts_with("sift/tags/") && folded.len() > "sift/tags/".len())
-        || (folded.starts_with("sift/groups/") && folded.len() > "sift/groups/".len())
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (fs::metadata(a), fs::metadata(b)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-            _ => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (a, b);
-        false
-    }
-}
-
-fn check_source_allowing_materialized(
-    library: &Library,
-    item: &PlanItem,
-    allow_materialized: bool,
-) -> Result<(PathBuf, fs::Metadata)> {
     let abs = item.source_abs(library.root());
     if item.source_scope == PathScope::Library {
-        if is_protected(&item.source) && !(allow_materialized && is_materialized_path(&item.source))
-        {
+        if is_protected(&item.source) {
             bail!(coded(
                 ErrorCode::InvalidInput,
                 "source is in a protected folder"
@@ -130,24 +102,11 @@ fn check_source_allowing_materialized(
             format!("source metadata changed: {}", item.source_key())
         ));
     }
-    let actual = crate::scan::hash_file(&abs)
-        .map(|h| format!("blake3:{h}"))
-        .unwrap_or_default();
-    if actual != item.content_hash {
-        bail!(coded(
-            ErrorCode::SourceChanged,
-            format!("source content changed: {}", item.source_key())
-        ));
-    }
     Ok((abs, meta))
 }
 
 fn check_destination_policy(plan: &PlanFile, item: &PlanItem) -> Result<()> {
-    if item.destination_scope == PathScope::Library
-        && is_protected(&item.destination)
-        && !(matches!(plan.kind, PlanKind::Materialize | PlanKind::Undo)
-            && is_materialized_path(&item.destination))
-    {
+    if item.destination_scope == PathScope::Library && is_protected(&item.destination) {
         bail!(coded(
             ErrorCode::Conflict,
             "plan item references a protected destination"
@@ -160,7 +119,7 @@ fn check_destination_policy(plan: &PlanFile, item: &PlanItem) -> Result<()> {
         .mode
         .ok_or_else(|| coded(ErrorCode::InvalidInput, "sort plan has no mode"))?;
     let dest = item.destination.as_str();
-    if !dest.starts_with(mode.tree_prefix()) {
+    if !mode.allows_destination(dest) {
         bail!(coded(
             ErrorCode::InvalidInput,
             format!("destination is outside {}: {dest}", mode.tree_prefix())
@@ -169,19 +128,37 @@ fn check_destination_policy(plan: &PlanFile, item: &PlanItem) -> Result<()> {
     Ok(())
 }
 
-fn check_case_collision(dir: &Path, part: &str, key: &str) -> Result<()> {
+fn dir_names<'a>(
+    dir: &Path,
+    cache: &'a mut HashMap<PathBuf, std::collections::HashSet<String>>,
+) -> &'a std::collections::HashSet<String> {
+    cache.entry(dir.to_path_buf()).or_insert_with(|| {
+        fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(|s| s.to_lowercase()))
+            .collect()
+    })
+}
+
+fn check_case_collision(
+    dir: &Path,
+    part: &str,
+    key: &str,
+    cache: &mut HashMap<PathBuf, std::collections::HashSet<String>>,
+) -> Result<()> {
     let folded = part.to_lowercase();
-    if dir.is_dir()
-        && let Ok(entries) = fs::read_dir(dir)
-    {
-        for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            if name != part && name.to_lowercase() == folded {
+    if dir.is_dir() {
+        let names = dir_names(dir, cache);
+        if names.contains(&folded) {
+            // Exact match is handled by metadata below; only different case blocks here.
+            let exact = dir.join(part);
+            if fs::symlink_metadata(&exact).is_err() {
                 bail!(coded(
                     ErrorCode::Conflict,
-                    format!("case-folded destination collision: {key} conflicts with {name}")
+                    format!("case-folded destination collision: {key} conflicts with another name")
                 ));
             }
         }
@@ -190,7 +167,11 @@ fn check_case_collision(dir: &Path, part: &str, key: &str) -> Result<()> {
 }
 
 /// Check destination absence and case-folded component collisions.
-fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
+fn check_destination_absent(
+    library: &Library,
+    item: &PlanItem,
+    cache: &mut HashMap<PathBuf, std::collections::HashSet<String>>,
+) -> Result<()> {
     let abs = item.destination_abs(library.root());
     let library_scope = item.destination_scope == PathScope::Library;
     if library_scope {
@@ -198,7 +179,7 @@ fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
         let mut current = library.root().to_path_buf();
         let parts: Vec<&str> = item.destination.as_str().split('/').collect();
         for (index, part) in parts.iter().enumerate() {
-            check_case_collision(&current, part, &item.destination_key())?;
+            check_case_collision(&current, part, &item.destination_key(), cache)?;
             if !current.join(part).exists() {
                 return Ok(());
             }
@@ -235,7 +216,7 @@ fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
         ));
     }
     if let Some(name) = abs.file_name().and_then(|n| n.to_str()) {
-        check_case_collision(parent, name, &item.destination_key())?;
+        check_case_collision(parent, name, &item.destination_key(), cache)?;
     }
     if fs::symlink_metadata(&abs).is_ok() {
         bail!(coded(
@@ -248,33 +229,21 @@ fn check_destination_absent(library: &Library, item: &PlanItem) -> Result<()> {
 
 enum Prepared {
     Move,
-    Copy,
-    Link,
-    RemoveCopy,
-    RemoveLink,
     InPlace,
     Skip,
     Exclude,
 }
 
 impl Prepared {
-    fn from_action(plan: &PlanFile, action: PlanAction) -> Result<Self> {
+    fn from_action(_plan: &PlanFile, action: PlanAction) -> Result<Self> {
         match action {
             PlanAction::Move => Ok(Self::Move),
             PlanAction::InPlace => Ok(Self::InPlace),
             PlanAction::Skip => Ok(Self::Skip),
             PlanAction::Exclude => Ok(Self::Exclude),
-            PlanAction::Copy if plan.kind == PlanKind::Materialize => Ok(Self::Copy),
-            PlanAction::Link if plan.kind == PlanKind::Materialize => Ok(Self::Link),
-            PlanAction::RemoveCopy if plan.kind == PlanKind::Undo => Ok(Self::RemoveCopy),
-            PlanAction::RemoveLink if plan.kind == PlanKind::Undo => Ok(Self::RemoveLink),
             PlanAction::Blocked => bail!(coded(
                 ErrorCode::Conflict,
                 "plan contains a blocked item; refresh or edit the plan before apply"
-            )),
-            _ => bail!(coded(
-                ErrorCode::InvalidInput,
-                "plan action is not valid for this plan kind"
             )),
         }
     }
@@ -282,6 +251,7 @@ impl Prepared {
 
 fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)>> {
     let mut prepared = Vec::with_capacity(plan.items.len());
+    let mut collision_cache = HashMap::new();
     for (index, item) in plan.items.iter().enumerate() {
         let action = Prepared::from_action(plan, item.action)?;
         match action {
@@ -296,46 +266,7 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
                         format!("move source equals destination: {}", item.source)
                     ));
                 }
-                check_destination_absent(library, item)?;
-            }
-            Prepared::Copy | Prepared::Link => {
-                check_destination_policy(plan, item)?;
-                check_source_allowing_materialized(library, item, true)?;
-                if item.source_scope == item.destination_scope
-                    && item.source_key() == item.destination_key()
-                {
-                    bail!(coded(
-                        ErrorCode::Conflict,
-                        format!("materialization source equals destination: {}", item.source)
-                    ));
-                }
-                check_destination_absent(library, item)?;
-            }
-            Prepared::RemoveCopy => {
-                if !is_materialized_path(&item.source) {
-                    bail!(coded(
-                        ErrorCode::InvalidInput,
-                        "undo removal is outside Tags or Groups"
-                    ));
-                }
-                check_source_allowing_materialized(library, item, true)?;
-            }
-            Prepared::RemoveLink => {
-                if !is_materialized_path(&item.source) {
-                    bail!(coded(
-                        ErrorCode::InvalidInput,
-                        "undo removal is outside Tags or Groups"
-                    ));
-                }
-                let target = item.source_abs(library.root());
-                let original = item.destination_abs(library.root());
-                check_source_allowing_materialized(library, item, true)?;
-                if !same_file(&target, &original) {
-                    bail!(coded(
-                        ErrorCode::Conflict,
-                        format!("created link no longer matches source: {}", item.source)
-                    ));
-                }
+                check_destination_absent(library, item, &mut collision_cache)?;
             }
             Prepared::InPlace => {
                 check_destination_policy(plan, item)?;
@@ -357,22 +288,18 @@ fn preflight(library: &Library, plan: &PlanFile) -> Result<Vec<(usize, Prepared)
     let mut destinations = HashMap::new();
     let mut sources = HashSet::new();
     for (index, item) in plan.items.iter().enumerate() {
-        if matches!(
-            item.action,
-            PlanAction::Move | PlanAction::Copy | PlanAction::Link | PlanAction::InPlace
-        ) && !sources.insert(item.source_key().to_lowercase())
+        if matches!(item.action, PlanAction::Move | PlanAction::InPlace)
+            && !sources.insert(item.source_key().to_lowercase())
         {
             bail!(coded(
                 ErrorCode::Conflict,
                 format!("source appears more than once in plan: {}", item.source)
             ));
         }
-        if matches!(
-            item.action,
-            PlanAction::Move | PlanAction::Copy | PlanAction::Link
-        ) && destinations
-            .insert(item.destination_key().to_lowercase(), index)
-            .is_some()
+        if matches!(item.action, PlanAction::Move)
+            && destinations
+                .insert(item.destination_key().to_lowercase(), index)
+                .is_some()
         {
             bail!(coded(
                 ErrorCode::Conflict,
@@ -485,7 +412,7 @@ pub fn apply_plan_with_progress(
     if plan.kind == PlanKind::Clean {
         return crate::trash_flow::apply_clean_plan(library, plan);
     }
-    if plan.kind == PlanKind::Undo && plan.restore.is_some() {
+    if plan.kind == PlanKind::Undo && plan.restore.is_some() && plan.items.is_empty() {
         return crate::trash_flow::apply_restore_plan(library, plan);
     }
     if plan.kind == PlanKind::Dedup {
@@ -494,13 +421,10 @@ pub fn apply_plan_with_progress(
             "dedup plans are for review and clean planning; they do not move files"
         ));
     }
-    if !matches!(
-        plan.kind,
-        PlanKind::Sort | PlanKind::Materialize | PlanKind::Undo
-    ) {
+    if !matches!(plan.kind, PlanKind::Sort | PlanKind::Undo) {
         bail!(coded(
             ErrorCode::InvalidInput,
-            "this engine applies sort, materialize, and undo plans only"
+            "this engine applies sort and undo plans only"
         ));
     }
     match plan.status {
@@ -536,11 +460,29 @@ pub fn apply_plan_with_progress(
         ));
     }
     let prepared = preflight(library, &plan)?;
+    let cleanup_active = plan.exact_cleanup_active();
+    if cleanup_active {
+        crate::trash_flow::clean_preflight(library, &plan)?;
+    }
+    let restore_body = if plan.kind == PlanKind::Undo && plan.restore.is_some() {
+        Some(crate::trash_flow::restore_preflight(library, &plan)?)
+    } else {
+        None
+    };
     let expected_moves = plan
         .items
         .iter()
         .filter(|item| item.action == PlanAction::Move)
         .count() as u64;
+    let expected_restore = restore_body
+        .as_ref()
+        .map(|body| {
+            body.items
+                .iter()
+                .filter(|item| item.action == PlanAction::Move)
+                .count() as u64
+        })
+        .unwrap_or(0);
     let op_id = format!("op-{}", Uuid::new_v4().simple());
     let started = now_rfc3339()?;
     let mut counts = BTreeMap::new();
@@ -558,18 +500,44 @@ pub fn apply_plan_with_progress(
     })?;
     set_plan_status(library, &plan.plan_id, PlanStatus::Applying, Some(&op_id))?;
 
+    // Journal every move intent durably before touching the filesystem.
+    let mut intents = Vec::with_capacity(prepared.len());
+    for (index, action) in &prepared {
+        if matches!(action, Prepared::Move) {
+            let item = &plan.items[*index];
+            intents.push(entry(&op_id, item, "intent", None, None)?);
+        }
+    }
+    crate::journal::append_entries_batch(library, intents, true)?;
+
     let mut applied = 0u64;
     let mut moved = 0u64;
-    let mut copied = 0u64;
-    let mut linked = 0u64;
+    let copied = 0u64;
+    let linked = 0u64;
     let mut removed = 0u64;
     let mut skipped = 0u64;
     let mut failed = 0u64;
+    let mut duplicates_removed = 0u64;
+    let mut restored = 0u64;
+    let mut prune_parents: Vec<PathBuf> = Vec::new();
+    let mut sync_dirs: HashSet<PathBuf> = HashSet::new();
     let mut errors: Vec<ErrorRecord> = Vec::new();
     let mut stop = false;
     let mut stopped = false;
     progress.set_phase("apply", prepared.len() as u64, "files");
+    if cleanup_active {
+        let run = crate::trash_flow::apply_clean_items_for_op(library, &plan, &op_id)?;
+        duplicates_removed = run.moved;
+        removed += run.moved;
+        applied += run.moved;
+        failed += run.failed;
+        errors.extend(run.errors);
+        if run.stopped {
+            stop = true;
+        }
+    }
 
+    let mut results: Vec<EntryRecord> = Vec::new();
     for (index, action) in prepared {
         let item = &plan.items[index];
         if stop {
@@ -582,86 +550,89 @@ pub fn apply_plan_with_progress(
         match action {
             Prepared::Skip => {
                 skipped += 1;
-                append_entry(library, |_| {
-                    entry(&op_id, item, "result", Some("skipped"), None)
-                })?;
+                results.push(entry(&op_id, item, "result", Some("skipped"), None)?);
             }
             Prepared::Exclude => {
-                append_entry(library, |_| {
-                    entry(&op_id, item, "result", Some("excluded"), None)
-                })?;
+                results.push(entry(&op_id, item, "result", Some("excluded"), None)?);
             }
             Prepared::InPlace => {
                 if let Err(err) = check_source(library, item) {
                     failed += 1;
                     errors.push(item_error(&err, "recheck", &item.source_key()));
-                    append_entry(library, |_| {
-                        entry(
-                            &op_id,
-                            item,
-                            "result",
-                            Some("failed"),
-                            Some(&err.to_string()),
-                        )
-                    })?;
+                    results.push(entry(
+                        &op_id,
+                        item,
+                        "result",
+                        Some("failed"),
+                        Some(&err.to_string()),
+                    )?);
                     stop = true;
                 } else {
                     skipped += 1;
-                    append_entry(library, |_| {
-                        entry(&op_id, item, "result", Some("in_place"), None)
-                    })?;
+                    results.push(entry(&op_id, item, "result", Some("in_place"), None)?);
                 }
             }
             Prepared::Move => {
                 if let Err(err) = check_source(library, item) {
                     failed += 1;
                     errors.push(item_error(&err, "source_recheck", &item.source_key()));
-                    append_entry(library, |_| {
-                        entry(
-                            &op_id,
-                            item,
-                            "result",
-                            Some("failed"),
-                            Some(&err.to_string()),
-                        )
-                    })?;
+                    results.push(entry(
+                        &op_id,
+                        item,
+                        "result",
+                        Some("failed"),
+                        Some(&err.to_string()),
+                    )?);
                     stop = true;
                     continue;
                 }
-                if let Err(err) = check_destination_absent(library, item) {
+                if fs::symlink_metadata(item.destination_abs(library.root())).is_ok() {
+                    let err = coded(
+                        ErrorCode::Conflict,
+                        format!("destination already exists: {}", item.destination_key()),
+                    );
                     failed += 1;
                     errors.push(item_error(
                         &err,
                         "destination_recheck",
                         &item.destination_key(),
                     ));
-                    append_entry(library, |_| {
-                        entry(
-                            &op_id,
-                            item,
-                            "result",
-                            Some("failed"),
-                            Some(&err.to_string()),
-                        )
-                    })?;
+                    results.push(entry(
+                        &op_id,
+                        item,
+                        "result",
+                        Some("failed"),
+                        Some(&err.to_string()),
+                    )?);
                     stop = true;
                     continue;
                 }
-                append_entry(library, |_| entry(&op_id, item, "intent", None, None))?;
                 let src = item.source_abs(library.root());
                 let dst = item.destination_abs(library.root());
-                match fsutil::move_no_replace(&src, &dst) {
+                match fsutil::move_no_replace_deferred(&src, &dst) {
                     Ok(()) => {
-                        let verified = fs::symlink_metadata(&dst).is_ok()
-                            && crate::scan::hash_file(&dst)
-                                .map(|h| format!("blake3:{h}"))
-                                .is_ok_and(|h| h == item.content_hash);
+                        if let Some(p) = src.parent() {
+                            sync_dirs.insert(p.to_path_buf());
+                        }
+                        if let Some(p) = dst.parent() {
+                            sync_dirs.insert(p.to_path_buf());
+                        }
+                        let verified = fs::symlink_metadata(&dst)
+                            .map(|m| {
+                                m.file_type().is_file()
+                                    && m.len() == item.size
+                                    && mtime_ns(&m) == item.mtime_ns
+                            })
+                            .unwrap_or(false);
                         if verified {
                             moved += 1;
                             applied += 1;
-                            append_entry(library, |_| {
-                                entry(&op_id, item, "result", Some("ok"), None)
-                            })?;
+                            if item.source_scope == PathScope::Library
+                                && let Some(parent) = src.parent()
+                            {
+                                prune_parents.push(parent.to_path_buf());
+                            }
+                            results.push(entry(&op_id, item, "result", Some("ok"), None)?);
                         } else {
                             failed += 1;
                             let err = coded(
@@ -676,212 +647,26 @@ pub fn apply_plan_with_progress(
                                 "verify_destination",
                                 &item.destination_key(),
                             ));
-                            append_entry(library, |_| {
-                                entry(
-                                    &op_id,
-                                    item,
-                                    "result",
-                                    Some("failed"),
-                                    Some(&err.to_string()),
-                                )
-                            })?;
+                            results.push(entry(
+                                &op_id,
+                                item,
+                                "result",
+                                Some("failed"),
+                                Some(&err.to_string()),
+                            )?);
                             stop = true;
                         }
                     }
                     Err(err) => {
                         failed += 1;
                         errors.push(item_error(&err, "move", &item.source_key()));
-                        append_entry(library, |_| {
-                            entry(
-                                &op_id,
-                                item,
-                                "result",
-                                Some("failed"),
-                                Some(&err.to_string()),
-                            )
-                        })?;
-                        stop = true;
-                    }
-                }
-            }
-            Prepared::Copy | Prepared::Link => {
-                let is_link = matches!(action, Prepared::Link);
-                let method = if is_link { "link" } else { "copy" };
-                if let Err(err) = check_source_allowing_materialized(library, item, true) {
-                    failed += 1;
-                    errors.push(item_error(&err, "source_recheck", &item.source_key()));
-                    append_entry(library, |_| {
-                        entry_kind(
+                        results.push(entry(
                             &op_id,
                             item,
-                            method,
                             "result",
                             Some("failed"),
                             Some(&err.to_string()),
-                        )
-                    })?;
-                    stop = true;
-                    continue;
-                }
-                if let Err(err) = check_destination_absent(library, item) {
-                    failed += 1;
-                    errors.push(item_error(
-                        &err,
-                        "destination_recheck",
-                        &item.destination_key(),
-                    ));
-                    append_entry(library, |_| {
-                        entry_kind(
-                            &op_id,
-                            item,
-                            method,
-                            "result",
-                            Some("failed"),
-                            Some(&err.to_string()),
-                        )
-                    })?;
-                    stop = true;
-                    continue;
-                }
-                append_entry(library, |_| {
-                    entry_kind(&op_id, item, method, "intent", None, None)
-                })?;
-                let src = item.source_abs(library.root());
-                let dst = item.destination_abs(library.root());
-                let placed = if is_link {
-                    fsutil::hard_link_no_replace(&src, &dst)
-                } else {
-                    fsutil::place_no_replace(&src, &dst).map(|_| ())
-                };
-                match placed {
-                    Ok(()) => {
-                        let verified = if is_link {
-                            same_file(&src, &dst)
-                        } else {
-                            fs::symlink_metadata(&dst).is_ok()
-                                && crate::scan::hash_file(&dst)
-                                    .map(|h| format!("blake3:{h}"))
-                                    .is_ok_and(|h| h == item.content_hash)
-                        };
-                        if verified {
-                            if is_link {
-                                linked += 1;
-                            } else {
-                                copied += 1;
-                            }
-                            applied += 1;
-                            append_entry(library, |_| {
-                                entry_kind(&op_id, item, method, "result", Some("ok"), None)
-                            })?;
-                        } else {
-                            failed += 1;
-                            let err = coded(
-                                ErrorCode::SourceChanged,
-                                format!(
-                                    "materialization verification failed: {}",
-                                    item.destination
-                                ),
-                            );
-                            errors.push(item_error(
-                                &err,
-                                "verify_destination",
-                                &item.destination_key(),
-                            ));
-                            append_entry(library, |_| {
-                                entry_kind(
-                                    &op_id,
-                                    item,
-                                    method,
-                                    "result",
-                                    Some("failed"),
-                                    Some(&err.to_string()),
-                                )
-                            })?;
-                            stop = true;
-                        }
-                    }
-                    Err(err) => {
-                        failed += 1;
-                        let err = anyhow::Error::from(err);
-                        errors.push(item_error(&err, method, &item.source_key()));
-                        append_entry(library, |_| {
-                            entry_kind(
-                                &op_id,
-                                item,
-                                method,
-                                "result",
-                                Some("failed"),
-                                Some(&err.to_string()),
-                            )
-                        })?;
-                        stop = true;
-                    }
-                }
-            }
-            Prepared::RemoveCopy | Prepared::RemoveLink => {
-                let is_link = matches!(action, Prepared::RemoveLink);
-                let method = if is_link {
-                    "remove-link"
-                } else {
-                    "remove-copy"
-                };
-                let target = item.source_abs(library.root());
-                let valid = if is_link {
-                    same_file(&target, &item.destination_abs(library.root()))
-                } else {
-                    check_source_allowing_materialized(library, item, true).is_ok()
-                };
-                if !valid {
-                    failed += 1;
-                    let err = coded(
-                        ErrorCode::Conflict,
-                        format!(
-                            "refusing to remove changed materialized file: {}",
-                            item.source
-                        ),
-                    );
-                    errors.push(item_error(&err, method, &item.source_key()));
-                    append_entry(library, |_| {
-                        entry_kind(
-                            &op_id,
-                            item,
-                            method,
-                            "result",
-                            Some("failed"),
-                            Some(&err.to_string()),
-                        )
-                    })?;
-                    stop = true;
-                    continue;
-                }
-                append_entry(library, |_| {
-                    entry_kind(&op_id, item, method, "intent", None, None)
-                })?;
-                match fs::remove_file(&target) {
-                    Ok(()) => {
-                        if let Some(parent) = target.parent() {
-                            let _ = fsutil::sync_dir(parent);
-                        }
-                        removed += 1;
-                        applied += 1;
-                        append_entry(library, |_| {
-                            entry_kind(&op_id, item, method, "result", Some("ok"), None)
-                        })?;
-                    }
-                    Err(err) => {
-                        failed += 1;
-                        let err = anyhow::Error::from(err);
-                        errors.push(item_error(&err, method, &item.source_key()));
-                        append_entry(library, |_| {
-                            entry_kind(
-                                &op_id,
-                                item,
-                                method,
-                                "result",
-                                Some("failed"),
-                                Some(&err.to_string()),
-                            )
-                        })?;
+                        )?);
                         stop = true;
                     }
                 }
@@ -889,14 +674,34 @@ pub fn apply_plan_with_progress(
         }
         progress.inc(1);
     }
+    if !results.is_empty() {
+        crate::journal::append_entries_batch(library, results, true)?;
+    }
 
-    counts.insert("moved".into(), moved);
+    if !stop
+        && !stopped
+        && let Some(body) = restore_body.as_ref()
+    {
+        let run = crate::trash_flow::apply_restore_items_for_op(library, &plan, body, &op_id)?;
+        restored = run.restored;
+        failed += run.failed;
+        errors.extend(run.errors);
+        let _ = run.stopped;
+    }
+    crate::fsutil::sync_dirs(&sync_dirs)?;
+    let removed_dirs = crate::empty_dirs::prune_empty_dirs_from(library.root(), &prune_parents);
+    crate::journal::sync_entries(library)?;
+    let undo_move_total = moved + restored;
+    counts.insert("moved".into(), undo_move_total);
+    counts.insert("removed_dirs".into(), removed_dirs);
     counts.insert("copied".into(), copied);
     counts.insert("linked".into(), linked);
     counts.insert("removed".into(), removed);
     counts.insert("skipped".into(), skipped);
     counts.insert("failed".into(), failed);
-    let applied_total = moved + copied + linked + removed;
+    counts.insert("duplicates".into(), duplicates_removed);
+    counts.insert("restored".into(), restored);
+    let applied_total = moved + copied + linked + removed + restored;
     let final_state = if stopped {
         "stopped"
     } else if failed > 0 {
@@ -943,7 +748,7 @@ pub fn apply_plan_with_progress(
             library,
             target,
             &plan,
-            failed == 0 && moved == expected_moves,
+            failed == 0 && moved == expected_moves && restored == expected_restore,
         )?;
     }
     Ok(ApplyReport {
@@ -951,23 +756,37 @@ pub fn apply_plan_with_progress(
         plan_id: plan.plan_id,
         state: final_state.to_string(),
         applied,
-        moved,
+        moved: moved + restored,
         copied,
         linked,
         removed,
         skipped,
         failed,
+        duplicates: duplicates_removed,
+        removed_dirs,
         errors,
     })
 }
 
+fn tmp_name_has_numeric_suffix(name: &str) -> bool {
+    let Some(suffix) = name.rsplit(".sift-tmp-").next() else {
+        return false;
+    };
+    let suffix = suffix.strip_prefix('.').unwrap_or(suffix);
+    let suffix = suffix.split('.').next().unwrap_or("");
+    !suffix.is_empty()
+        && suffix
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn cleanup_temp_files(library: &Library) -> Result<()> {
-    let managed = library.root().join("Sift");
+    let managed = library.root();
     if !managed.is_dir() {
         return Ok(());
     }
     let mut changed_dirs = HashSet::new();
-    for entry in WalkDir::new(&managed)
+    for entry in WalkDir::new(managed)
         .follow_links(false)
         .into_iter()
         .filter_map(std::result::Result::ok)
@@ -976,7 +795,7 @@ fn cleanup_temp_files(library: &Library) -> Result<()> {
             continue;
         }
         let name = entry.file_name().to_string_lossy();
-        if !fsutil::is_tmp_name(&name) {
+        if !fsutil::is_tmp_name(&name) || !tmp_name_has_numeric_suffix(&name) {
             continue;
         }
         match fs::remove_file(entry.path()) {
@@ -1023,77 +842,13 @@ pub fn reconcile(library: &Library) -> Result<()> {
         .collect();
     for record in applying {
         let entries = read_entries(library)?;
-        if record.kind == "one_by_one" || record.plan_id.is_empty() {
-            let results: HashSet<String> = entries
-                .iter()
-                .filter(|e| e.op_id == record.op_id && e.phase == "result")
-                .map(|e| e.item_id.clone())
-                .collect();
-            for e in entries
-                .iter()
-                .filter(|e| e.op_id == record.op_id && e.phase == "intent")
-            {
-                if results.contains(&e.item_id) {
-                    continue;
-                }
-                let src = e.src.as_deref().unwrap_or("");
-                let dst = e.dst.as_deref().unwrap_or("");
-                let hash = e.hash.as_deref().unwrap_or("");
-                let check = |p: &str| {
-                    Path::new(p).is_file()
-                        && crate::scan::hash_file(Path::new(p))
-                            .map(|h| format!("blake3:{h}"))
-                            .is_ok_and(|h| h == hash)
-                };
-                let status = if check(dst) && !check(src) {
-                    "ok"
-                } else {
-                    "failed"
-                };
-                append_entry(library, |_| {
-                    Ok(EntryRecord {
-                        seq: 0,
-                        op_id: record.op_id.clone(),
-                        kind: "move".into(),
-                        phase: "result".into(),
-                        item_id: e.item_id.clone(),
-                        path_scope: e.path_scope.clone(),
-                        src: e.src.clone(),
-                        dst: e.dst.clone(),
-                        hash: e.hash.clone(),
-                        status: Some(status.into()),
-                        error: None,
-                        ts: now_rfc3339()?,
-                        checksum: String::new(),
-                    })
-                })?;
-            }
-            let rev = library.read_revision()?;
-            append_operation(library, |_| {
-                Ok(OperationRecord {
-                    seq: 0,
-                    op_id: record.op_id.clone(),
-                    record: "finish".into(),
-                    kind: record.kind.clone(),
-                    mode: record.mode.clone(),
-                    plan_id: String::new(),
-                    plan_digest: String::new(),
-                    state: "applied".into(),
-                    revision: rev,
-                    started: record.started.clone(),
-                    finished: Some(now_rfc3339()?),
-                    counts: record.counts.clone(),
-                    checksum: String::new(),
-                })
-            })?;
-            continue;
-        }
         let plan = load_stored_plan(library, &record.plan_id)?;
         let results: HashSet<String> = entries
             .iter()
             .filter(|e| e.op_id == record.op_id && e.phase == "result")
             .map(|e| e.item_id.clone())
             .collect();
+        let mut pending_results = Vec::new();
         for e in entries
             .iter()
             .filter(|e| e.op_id == record.op_id && e.phase == "intent")
@@ -1113,39 +868,17 @@ pub fn reconcile(library: &Library) -> Result<()> {
                 })?;
             let src = item.source_abs(library.root());
             let dst = item.destination_abs(library.root());
-            let hash = item.content_hash.as_str();
             let check = |p: &Path| {
-                p.is_file()
-                    && crate::scan::hash_file(p)
-                        .map(|h| format!("blake3:{h}"))
-                        .is_ok_and(|h| h == hash)
+                fs::symlink_metadata(p)
+                    .map(|m| {
+                        m.file_type().is_file()
+                            && m.len() == item.size
+                            && mtime_ns(&m) == item.mtime_ns
+                    })
+                    .unwrap_or(false)
             };
             let (src_ok, dst_ok) = (check(&src), check(&dst));
-            let method = e.kind.as_str();
-            let (status, err) = if method == "copy" || method == "link" {
-                if dst_ok && src_ok {
-                    ("ok", None)
-                } else if src_ok {
-                    (
-                        "failed",
-                        Some("reconcile: materialized file missing; source remains"),
-                    )
-                } else {
-                    (
-                        "failed",
-                        Some("reconcile: materialized file not verified; left in place"),
-                    )
-                }
-            } else if method == "remove-copy" || method == "remove-link" {
-                if fs::symlink_metadata(&src).is_err() {
-                    ("ok", None)
-                } else {
-                    (
-                        "failed",
-                        Some("reconcile: created materialization remains; left in place"),
-                    )
-                }
-            } else if dst_ok && !src_ok {
+            let (status, err) = if dst_ok && !src_ok {
                 ("ok", None)
             } else if src_ok && !dst_ok {
                 ("failed", Some("reconcile: source remains"))
@@ -1160,10 +893,9 @@ pub fn reconcile(library: &Library) -> Result<()> {
                     Some("reconcile: neither source nor destination verified"),
                 )
             };
-            append_entry(library, |_| {
-                entry(&record.op_id, item, "result", Some(status), err)
-            })?;
+            pending_results.push(entry(&record.op_id, item, "result", Some(status), err)?);
         }
+        crate::journal::append_entries_batch(library, pending_results, false)?;
         let entries = read_entries(library)?;
         let mut moved = 0u64;
         let mut skipped = 0u64;
@@ -1204,6 +936,7 @@ pub fn reconcile(library: &Library) -> Result<()> {
         counts.insert("moved".into(), moved);
         counts.insert("skipped".into(), skipped);
         counts.insert("failed".into(), failed);
+        crate::journal::sync_entries(library)?;
         let finished = now_rfc3339()?;
         append_operation(library, |_| {
             Ok(op_record(

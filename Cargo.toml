@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sift-media-core", "crates/sift-media", "crates/sift-mobile-ffi"]
+members = ["crates/sift-media-core", "crates/sift-mobile-ffi"]
 resolver = "3"
 
 [workspace.package]
@@ -10,29 +10,16 @@ authors = ["sift contributors"]
 repository = "https://github.com/plgbrlism/sift"
 
 [workspace.dependencies]
-anstream = "1"
-anstyle = "1"
 anyhow = "1"
 blake3 = "1"
-flate2 = "1"
-clap = { version = "4", features = ["derive", "env"] }
-half = "2"
-hf-hub = { version = "1", features = ["blocking"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
-indicatif = "0.17"
 jiff = "1"
 kamadak-exif = "0.6"
-libloading = "0.8"
-libc = "0.2"
-open_clip_inference = { version = "0.5", default-features = false, features = ["download-binaries", "copy-dylibs", "fast_image_resize"] }
 rayon = "1"
+libc = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 time = { version = "0.3", features = ["formatting"] }
-toml = "0.8"
 unicode-normalization = "0.1"
-usearch = "2"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"

@@ -16,7 +16,7 @@ pub fn extract(path: &Path, kind: Kind) -> (Option<String>, &'static str) {
             }
         }
         Kind::Video => {
-            if let Some(secs) = crate::video::mp4_creation_secs(path)
+            if let Some(secs) = crate::probe::mp4_creation_secs(path)
                 && let Some(date) = unix_date(secs)
             {
                 return (Some(date), "video");

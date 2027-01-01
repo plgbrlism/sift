@@ -1,6 +1,7 @@
 package app.sift.android.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -39,6 +41,33 @@ fun formatBytes(bytes: Long): String {
 }
 
 fun exactBytes(bytes: Long): String = "${NumberFormat.getIntegerInstance(java.util.Locale.US).format(bytes)} bytes"
+
+private val monthNames = listOf(
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+fun displayDestination(path: String): String {
+    var value = path.removePrefix("Sift/")
+    value = value.removePrefix("Dates/").removePrefix("SmartDays/")
+    value = value.replace(Regex("""(\d{4})-(\d{2})""")) { match ->
+        val year = match.groupValues[1]
+        val month = match.groupValues[2].toIntOrNull() ?: 0
+        if (month in 1..12) "$year / ${monthNames[month - 1]}" else match.value
+    }
+    value = value.replace(Regex("""\b\d{2}-([A-Za-z]+)\b""")) { match -> match.groupValues[1] }
+    value = value.replace(Regex("""week-(\d+)"""), "Week $1")
+    value = value.replace(Regex("""(\d{2})-(\d{2})-(\d{4})""")) { match ->
+        val day = match.groupValues[1].toIntOrNull() ?: 0
+        val month = match.groupValues[2].toIntOrNull() ?: 0
+        if (day > 0 && month in 1..12) "${day} ${monthNames[month - 1]}" else match.value
+    }
+    return value.split('/')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(" / ")
+        .replace(Regex("""\s+"""), " ")
+}
 
 @Composable
 fun PlanCountText(summary: PlanSummaryUi, modifier: Modifier = Modifier) {
@@ -102,10 +131,17 @@ fun PlanGroupRow(
     modifier: Modifier = Modifier,
 ) {
     val container = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val interaction = remember { MutableInteractionSource() }
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics { contentDescription = "${group.label}. ${group.countLabel}" },
         colors = CardDefaults.cardColors(containerColor = container),
     ) {
@@ -131,7 +167,7 @@ fun PlanGroupRow(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = group.destination,
+                text = displayDestination(group.destination),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -165,7 +201,7 @@ fun PlanItemRow(
                 overflow = TextOverflow.MiddleEllipsis,
             )
             Text(
-                text = "${item.currentFolder} → ${item.newFolder}",
+                text = "${displayDestination(item.currentFolder)} → ${displayDestination(item.newFolder)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

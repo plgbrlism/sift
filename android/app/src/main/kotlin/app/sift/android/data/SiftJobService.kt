@@ -77,9 +77,9 @@ class SiftJobService : Service() {
                         }
                         SiftJobBus.state.value = ApplyUiState.Done(result)
                     } catch (error: BridgeException) {
-                        SiftJobBus.state.value = ApplyUiState.Failed(error.message)
+                        SiftJobBus.state.value = ApplyUiState.Failed(error.friendlyMessage())
                     } catch (error: Throwable) {
-                        SiftJobBus.state.value = ApplyUiState.Failed(error.message ?: "Apply failed")
+                        SiftJobBus.state.value = ApplyUiState.Failed(error.friendlyMessage())
                     } finally {
                         runCatching { wakeLock?.release() }
                         wakeLock = null

@@ -46,7 +46,6 @@ fn plan_kind(kind: PlanKind) -> &'static str {
         PlanKind::Sort => "sort",
         PlanKind::Dedup => "dedup",
         PlanKind::Clean => "clean",
-        PlanKind::Materialize => "materialize",
         PlanKind::Undo => "undo",
     }
 }

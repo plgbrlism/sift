@@ -14,13 +14,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.FilterChip
@@ -60,9 +65,14 @@ fun HistoryScreen(
     onOpen: (String) -> Unit,
     onUndo: (String) -> Unit,
     onArchive: (String) -> Unit,
+    onUnarchive: (String) -> Unit = {},
+    onLoadMore: (() -> Unit)? = null,
+    hasMore: Boolean = false,
+    loadingMore: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title = "History", subtitle = "Sorts and cleanups from all sift apps")
+        ScreenHeader(title = "History", subtitle = "Recent sorts and cleanups", onBack = onBack)
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
@@ -88,20 +98,31 @@ fun HistoryScreen(
                 Text("Sorts and cleanups appear here.", style = MaterialTheme.typography.bodyLarge)
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
-                    .padding(bottom = 96.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                operations.forEach { operation ->
+                items(operations, key = { it.id }) { operation ->
                     HistoryCard(
                         operation = operation,
                         onOpen = { onOpen(operation.id) },
                         onUndo = { onUndo(operation.id) },
                         onArchive = { onArchive(operation.id) },
+                        onUnarchive = { onUnarchive(operation.id) },
                     )
+                }
+                if (hasMore && onLoadMore != null) {
+                    item {
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !loadingMore,
+                            onClick = onLoadMore,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(if (loadingMore) "Loading…" else "Load more") }
+                    }
                 }
             }
         }
@@ -114,6 +135,7 @@ private fun HistoryCard(
     onOpen: () -> Unit,
     onUndo: () -> Unit,
     onArchive: () -> Unit,
+    onUnarchive: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -151,19 +173,27 @@ private fun HistoryCard(
                     TextButton(shapes = ButtonDefaults.shapes(), onClick = onUndo) { Text("Undo this...") }
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
-                        DropdownMenuItem(
-                            text = { Text("Archive") },
-                            shape = MenuDefaults.leadingItemShape,
-                            onClick = {
-                                menu = false
-                                onArchive()
-                            },
-                        )
+                Box {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
+                    }
+                    DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
+                            DropdownMenuItem(
+                                text = { Text(if (operation.archived) "Unarchive" else "Archive") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (operation.archived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                        contentDescription = null,
+                                    )
+                                },
+                                shape = MenuDefaults.leadingItemShape,
+                                onClick = {
+                                    menu = false
+                                    if (operation.archived) onUnarchive() else onArchive()
+                                },
+                            )
+                        }
                     }
                 }
             }

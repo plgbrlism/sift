@@ -97,7 +97,7 @@ pub fn trash_rel_path(trash_id: &str, original_name: &str) -> Result<RelPath> {
             format!("invalid original file name: {original_name:?}")
         ));
     }
-    RelPath::parse(&format!("Sift/Trash/{trash_id}/{original_name}"))
+    RelPath::parse(&format!(".sift/Trash/{trash_id}/{original_name}"))
 }
 
 pub fn write_sidecar_new(library: &Library, sidecar: &TrashSidecar) -> Result<()> {
@@ -152,7 +152,7 @@ pub fn validate_sidecar(library: &Library, sidecar: &TrashSidecar) -> Result<()>
             "trash sidecar source is a protected path"
         ));
     }
-    let prefix = format!("Sift/Trash/{}/", sidecar.trash_id);
+    let prefix = format!(".sift/Trash/{}/", sidecar.trash_id);
     if !sidecar.trash_path.as_str().starts_with(&prefix)
         || sidecar.trash_path.as_str().split('/').count() != 4
     {
@@ -280,7 +280,7 @@ pub fn remove_sidecar(library: &Library, trash_id: &str) -> Result<()> {
 
 pub fn remove_empty_trash_dir(library: &Library, trash_id: &str) -> Result<()> {
     validate_trash_id(trash_id)?;
-    let path = library.root().join("Sift").join("Trash").join(trash_id);
+    let path = library.root().join(".sift").join("Trash").join(trash_id);
     let meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -300,7 +300,7 @@ pub fn remove_empty_trash_dir(library: &Library, trash_id: &str) -> Result<()> {
 
 pub fn ensure_trash_dir(library: &Library, trash_id: &str) -> Result<PathBuf> {
     validate_trash_id(trash_id)?;
-    let root = library.root().join("Sift").join("Trash");
+    let root = library.root().join(".sift").join("Trash");
     fsutil::create_dir_synced(&root)?;
     let dir = root.join(trash_id);
     fsutil::create_dir_synced(&dir)?;
@@ -412,7 +412,7 @@ pub fn new_sidecar(item: &CleanItem, plan: &PlanFile, operation_id: &str) -> Res
 
 pub fn parse_trash_id_from_path(rel: &RelPath) -> Option<&str> {
     let mut parts = rel.as_str().split('/');
-    if parts.next()? != "Sift" || parts.next()? != "Trash" {
+    if parts.next()? != ".sift" || parts.next()? != "Trash" {
         return None;
     }
     let id = parts.next()?;

@@ -11,13 +11,9 @@ license = "Apache-2.0"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[features]
-default = []
-semantic = ["sift-media-core/semantic"]
-
 [dependencies]
 anyhow.workspace = true
 jni = "0.22.5"
 serde.workspace = true
 serde_json.workspace = true
-sift-media-core = { path = "../sift-media-core", version = "0.3.1", default-features = false }
+sift-media-core = { path = "../sift-media-core", version = "0.3.1" }

@@ -153,7 +153,7 @@ fn verify_file_facts(
     Ok(())
 }
 
-fn clean_preflight(library: &Library, plan: &PlanFile) -> Result<()> {
+pub(crate) fn clean_preflight(library: &Library, plan: &PlanFile) -> Result<()> {
     let clean = plan
         .clean
         .as_ref()
@@ -278,42 +278,23 @@ fn clean_preflight(library: &Library, plan: &PlanFile) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<ApplyReport> {
-    if plan.kind != PlanKind::Clean {
-        bail!(coded(ErrorCode::InvalidInput, "not a clean plan"));
-    }
-    if plan.status != PlanStatus::Sealed {
-        bail!(coded(
-            ErrorCode::Conflict,
-            format!("clean plan {} is not sealed", plan.plan_id)
-        ));
-    }
-    clean_preflight(library, &plan)?;
-    let clean = plan.clean.clone().unwrap();
-    let current_revision = library.read_revision()?;
-    let next_revision = if clean.items.is_empty() {
-        current_revision
-    } else {
-        current_revision + 1
-    };
-    let op_id = format!("op-{}", uuid::Uuid::new_v4().simple());
-    let started = now_rfc3339()?;
-    append_operation(library, |_| {
-        Ok(op_record(
-            &op_id,
-            "start",
-            "clean",
-            &plan.plan_id,
-            &plan.digest,
-            "applying",
-            next_revision,
-            &started,
-            None,
-            BTreeMap::new(),
-        ))
-    })?;
-    set_plan_status(library, &plan, PlanStatus::Applying, Some(&op_id))?;
+pub(crate) struct CleanRun {
+    pub moved: u64,
+    pub failed: u64,
+    pub errors: Vec<ErrorRecord>,
+    pub stopped: bool,
+}
 
+/// Execute embedded clean items under an already-open operation id.
+pub(crate) fn apply_clean_items_for_op(
+    library: &Library,
+    plan: &PlanFile,
+    op_id: &str,
+) -> Result<CleanRun> {
+    let clean = plan
+        .clean
+        .as_ref()
+        .ok_or_else(|| coded(ErrorCode::InvalidInput, "clean plan is missing body"))?;
     let mut moved = 0u64;
     let mut failed = 0u64;
     let mut errors: Vec<ErrorRecord> = Vec::new();
@@ -362,7 +343,7 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
             ));
             append_entry(library, |_| {
                 entry(
-                    &op_id,
+                    op_id,
                     "clean",
                     "result",
                     &item.item_id,
@@ -378,7 +359,7 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
         }
         append_entry(library, |_| {
             entry(
-                &op_id,
+                op_id,
                 "clean",
                 "intent",
                 &item.item_id,
@@ -391,7 +372,7 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
         })?;
         let move_result = (|| -> Result<()> {
             portable_trash::ensure_trash_dir(library, &item.trash_id)?;
-            let mut sidecar = portable_trash::new_sidecar(item, &plan, &op_id)?;
+            let mut sidecar = portable_trash::new_sidecar(item, plan, op_id)?;
             portable_write_new(library, &sidecar)?;
             let src = library.to_absolute(&item.source);
             let dst = library.to_absolute(&item.trash_path);
@@ -409,7 +390,7 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
                 moved += 1;
                 append_entry(library, |_| {
                     entry(
-                        &op_id,
+                        op_id,
                         "clean",
                         "result",
                         &item.item_id,
@@ -442,7 +423,7 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
                 }
                 append_entry(library, |_| {
                     entry(
-                        &op_id,
+                        op_id,
                         "clean",
                         "result",
                         &item.item_id,
@@ -457,6 +438,54 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
             }
         }
     }
+    Ok(CleanRun {
+        moved,
+        failed,
+        errors,
+        stopped: stop,
+    })
+}
+
+pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<ApplyReport> {
+    if plan.kind != PlanKind::Clean {
+        bail!(coded(ErrorCode::InvalidInput, "not a clean plan"));
+    }
+    if plan.status != PlanStatus::Sealed {
+        bail!(coded(
+            ErrorCode::Conflict,
+            format!("clean plan {} is not sealed", plan.plan_id)
+        ));
+    }
+    clean_preflight(library, &plan)?;
+    let clean = plan.clean.clone().unwrap();
+    let current_revision = library.read_revision()?;
+    let next_revision = if clean.items.is_empty() {
+        current_revision
+    } else {
+        current_revision + 1
+    };
+    let op_id = format!("op-{}", uuid::Uuid::new_v4().simple());
+    let started = now_rfc3339()?;
+    append_operation(library, |_| {
+        Ok(op_record(
+            &op_id,
+            "start",
+            "clean",
+            &plan.plan_id,
+            &plan.digest,
+            "applying",
+            next_revision,
+            &started,
+            None,
+            BTreeMap::new(),
+        ))
+    })?;
+    set_plan_status(library, &plan, PlanStatus::Applying, Some(&op_id))?;
+
+    let run = apply_clean_items_for_op(library, &plan, &op_id)?;
+    let moved = run.moved;
+    let failed = run.failed;
+    let errors = run.errors;
     let mut counts = BTreeMap::new();
     counts.insert("moved".into(), moved);
     counts.insert("failed".into(), failed);
@@ -501,6 +530,8 @@ pub(crate) fn apply_clean_plan(library: &Library, plan: PlanFile) -> Result<Appl
         removed: 0,
         skipped: 0,
         failed,
+        duplicates: 0,
+        removed_dirs: 0,
         errors,
     })
 }
@@ -533,14 +564,11 @@ fn clean_operation_blockers(
     // A partial restore of this same clean operation does not block retry.
     let mut ignore = HashSet::new();
     for op in newer.clone() {
-        if let Some(record) = latest.get(op) {
-            if record.kind == "restore" {
-                if let Ok(plan) = load_stored_plan(library, &record.plan_id) {
-                    if plan.undo_of.as_deref() == Some(target.op_id.as_str()) {
-                        ignore.insert(op.to_string());
-                    }
-                }
-            }
+        if let Some(record) = latest.get(op)
+            && let Ok(plan) = load_stored_plan(library, &record.plan_id)
+            && plan.undo_of.as_deref() == Some(target.op_id.as_str())
+        {
+            ignore.insert(op.to_string());
         }
     }
     let entries = read_entries(library)?;
@@ -560,7 +588,10 @@ fn clean_operation_blockers(
     Ok(list)
 }
 
-pub(crate) fn prepare_clean_undo(library: &Library, target: &OperationRecord) -> Result<PlanFile> {
+pub(crate) fn build_clean_undo_plan(
+    library: &Library,
+    target: &OperationRecord,
+) -> Result<PlanFile> {
     let clean_plan = load_stored_plan(library, &target.plan_id)?;
     let clean = clean_plan
         .clean
@@ -686,6 +717,11 @@ pub(crate) fn prepare_clean_undo(library: &Library, target: &OperationRecord) ->
         Some(target.op_id.clone()),
         warnings,
     )?;
+    Ok(plan)
+}
+
+pub(crate) fn prepare_clean_undo(library: &Library, target: &OperationRecord) -> Result<PlanFile> {
+    let plan = build_clean_undo_plan(library, target)?;
     store_new_plan(library, &plan)?;
     Ok(plan)
 }
@@ -810,7 +846,7 @@ fn verify_restore_source(
     Ok(())
 }
 
-fn restore_preflight(library: &Library, plan: &PlanFile) -> Result<RestorePlanBody> {
+pub(crate) fn restore_preflight(library: &Library, plan: &PlanFile) -> Result<RestorePlanBody> {
     let body = plan
         .restore
         .clone()
@@ -895,36 +931,19 @@ fn restore_preflight(library: &Library, plan: &PlanFile) -> Result<RestorePlanBo
     Ok(body)
 }
 
-pub(crate) fn apply_restore_plan(library: &Library, plan: PlanFile) -> Result<ApplyReport> {
-    if plan.kind != PlanKind::Undo || plan.restore.is_none() {
-        bail!(coded(ErrorCode::InvalidInput, "not a restore plan"));
-    }
-    if plan.status != PlanStatus::Sealed {
-        bail!(coded(
-            ErrorCode::Conflict,
-            format!("restore plan {} is not sealed", plan.plan_id)
-        ));
-    }
-    let body = restore_preflight(library, &plan)?;
-    let current_revision = library.read_revision()?;
-    let next_revision = current_revision + 1;
-    let op_id = format!("op-{}", uuid::Uuid::new_v4().simple());
-    let started = now_rfc3339()?;
-    append_operation(library, |_| {
-        Ok(op_record(
-            &op_id,
-            "start",
-            "restore",
-            &plan.plan_id,
-            &plan.digest,
-            "applying",
-            next_revision,
-            &started,
-            None,
-            BTreeMap::new(),
-        ))
-    })?;
-    set_plan_status(library, &plan, PlanStatus::Applying, Some(&op_id))?;
+pub(crate) struct RestoreRun {
+    pub restored: u64,
+    pub failed: u64,
+    pub errors: Vec<ErrorRecord>,
+    pub stopped: bool,
+}
+
+pub(crate) fn apply_restore_items_for_op(
+    library: &Library,
+    _plan: &PlanFile,
+    body: &RestorePlanBody,
+    op_id: &str,
+) -> Result<RestoreRun> {
     let mut restored = 0u64;
     let mut failed = 0u64;
     let mut errors: Vec<ErrorRecord> = Vec::new();
@@ -1066,6 +1085,48 @@ pub(crate) fn apply_restore_plan(library: &Library, plan: PlanFile) -> Result<Ap
             }
         }
     }
+    Ok(RestoreRun {
+        restored,
+        failed,
+        errors,
+        stopped: stop,
+    })
+}
+
+pub(crate) fn apply_restore_plan(library: &Library, plan: PlanFile) -> Result<ApplyReport> {
+    if plan.kind != PlanKind::Undo || plan.restore.is_none() {
+        bail!(coded(ErrorCode::InvalidInput, "not a restore plan"));
+    }
+    if plan.status != PlanStatus::Sealed {
+        bail!(coded(
+            ErrorCode::Conflict,
+            format!("restore plan {} is not sealed", plan.plan_id)
+        ));
+    }
+    let body = restore_preflight(library, &plan)?;
+    let current_revision = library.read_revision()?;
+    let next_revision = current_revision + 1;
+    let op_id = format!("op-{}", uuid::Uuid::new_v4().simple());
+    let started = now_rfc3339()?;
+    append_operation(library, |_| {
+        Ok(op_record(
+            &op_id,
+            "start",
+            "restore",
+            &plan.plan_id,
+            &plan.digest,
+            "applying",
+            next_revision,
+            &started,
+            None,
+            BTreeMap::new(),
+        ))
+    })?;
+    set_plan_status(library, &plan, PlanStatus::Applying, Some(&op_id))?;
+    let run = apply_restore_items_for_op(library, &plan, &body, &op_id)?;
+    let restored = run.restored;
+    let failed = run.failed;
+    let errors = run.errors;
     let mut counts = BTreeMap::new();
     counts.insert("moved".into(), restored);
     counts.insert("failed".into(), failed);
@@ -1108,6 +1169,8 @@ pub(crate) fn apply_restore_plan(library: &Library, plan: PlanFile) -> Result<Ap
         removed: 0,
         skipped: 0,
         failed,
+        duplicates: 0,
+        removed_dirs: 0,
         errors,
     })
 }

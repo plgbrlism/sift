@@ -8,17 +8,15 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use crate::canonical::blake3_digest;
-use crate::catalog::VideoFrameSig;
-use crate::date_plan::collect_sources;
-use crate::dedup::{self, FileRef, Group, Row};
+use crate::date_plan::{SourceFile, collect_sources_with_cache};
 use crate::error::{ErrorCode, coded};
 use crate::fsutil;
 use crate::library::Library;
-use crate::library_scan::scan_library;
+use crate::library_scan::{index_exists, scan_library, seed_index_cache};
 use crate::paths::{RelPath, ensure_no_symlink, is_protected};
 use crate::plan::{
-    CleanItem, CleanPlanBody, DedupFileRef, DedupGroup, DedupPlanBody, DedupThresholds, PlanFile,
-    PlanKind, load_stored_plan, store_new_plan,
+    CleanItem, CleanPlanBody, DedupFileRef, DedupGroup, DedupPlanBody, PlanFile, PlanKind,
+    load_stored_plan, store_new_plan,
 };
 use crate::portable_trash;
 use crate::review::DecisionState;
@@ -167,196 +165,99 @@ fn mtime_ns(meta: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-fn normalize_kinds(kinds: &[String]) -> Vec<String> {
-    let known = ["exact", "creation", "resized", "similar", "video"];
-    let mut wanted = if kinds.is_empty() || kinds.iter().any(|k| k == "all") {
-        known.iter().map(|s| s.to_string()).collect()
-    } else {
-        kinds
-            .iter()
-            .filter(|k| **k != "all")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    wanted.sort_by_key(|k| match k.as_str() {
-        "exact" => 0,
-        "creation" => 1,
-        "resized" => 2,
-        "similar" => 3,
-        _ => 4,
-    });
-    wanted.dedup();
-    wanted
-}
-
-fn row(rel: &RelPath, hash: &str, size: u64, mtime_ns: i64) -> Row {
-    Row {
-        path: rel.as_str().to_string(),
-        hash: hash.to_string(),
-        size: size.min(i64::MAX as u64) as i64,
-        mtime_ns,
+fn group_id(kind: &str, keeper: &RelPath, copies: &[DedupFileRef]) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(kind.as_bytes());
+    h.update(b"\n");
+    h.update(keeper.as_str().as_bytes());
+    h.update(b"\n");
+    for c in copies {
+        h.update(c.path.as_str().as_bytes());
+        h.update(b"\n");
     }
+    let hex = h.finalize().to_hex();
+    format!("g-{}", &hex[..12])
 }
 
-fn file_ref(file: &FileRef) -> Result<DedupFileRef> {
-    let size = u64::try_from(file.size).map_err(|_| {
-        coded(
-            ErrorCode::InvalidInput,
-            format!("negative file size in dedup result: {}", file.path),
-        )
-    })?;
+fn keeper_cmp(a: &SourceFile, b: &SourceFile) -> std::cmp::Ordering {
+    b.size
+        .cmp(&a.size)
+        .then(a.mtime_ns.cmp(&b.mtime_ns))
+        .then(a.rel.cmp(&b.rel))
+}
+
+fn file_ref(file: &SourceFile) -> Result<DedupFileRef> {
     Ok(DedupFileRef {
-        path: RelPath::parse(&file.path)?,
-        size,
+        path: file.rel.clone(),
+        size: file.size,
         mtime_ns: file.mtime_ns,
         hash: file.hash.clone(),
     })
 }
 
-fn dedup_group(group: &Group) -> Result<DedupGroup> {
-    if group.copies.is_empty() {
-        bail!(coded(
-            ErrorCode::InvalidInput,
-            "dedup algorithm returned an empty group"
-        ));
-    }
-    Ok(DedupGroup {
-        group_id: crate::review::group_id(group),
-        kind: group.kind.clone(),
-        hash: group.hash.clone(),
-        keeper: file_ref(&group.keeper)?,
-        copies: group
-            .copies
-            .iter()
-            .map(file_ref)
-            .collect::<Result<Vec<_>>>()?,
-        review_only: !dedup::can_auto_act(&group.kind),
-    })
-}
-
-/// Scan the library, group duplicates with library-relative paths, seal the plan,
-/// and store it under `Sift/.sift/plans/`. Never moves media.
+/// Scan the library, group exact duplicates, seal the plan, and store it under
+/// `Sift/.sift/plans/`. Never moves media.
 pub fn create_dedup_plan(
     library: &Library,
     cache_dir: &Path,
     kinds: &[String],
 ) -> Result<PlanFile> {
-    for kind in kinds {
-        if !matches!(
-            kind.as_str(),
-            "exact" | "creation" | "resized" | "similar" | "video" | "all"
-        ) {
-            bail!(coded(
-                ErrorCode::InvalidInput,
-                format!("unknown dedup kind {kind:?}")
-            ));
-        }
+    if kinds.iter().any(|kind| kind != "exact" && kind != "all") {
+        bail!(coded(
+            ErrorCode::InvalidInput,
+            "only exact duplicate detection is supported"
+        ));
     }
-    scan_library(library, cache_dir)?;
-    let sources = collect_sources(library)?;
-    let mut all_rows = Vec::new();
-    let mut image_rows = Vec::new();
-    let mut video_rows = Vec::new();
-    let mut abs_by_rel: HashMap<RelPath, std::path::PathBuf> = HashMap::new();
-    let mut abs_by_hash: HashMap<String, std::path::PathBuf> = HashMap::new();
+    if !index_exists(library, cache_dir) {
+        scan_library(library, cache_dir)?;
+    }
+    seed_index_cache(library, cache_dir);
+    let sources = collect_sources_with_cache(library, cache_dir)?;
+    let mut by_hash: HashMap<&str, Vec<&SourceFile>> = HashMap::new();
     for source in &sources {
-        let r = row(&source.rel, &source.hash, source.size, source.mtime_ns);
-        all_rows.push(r.clone());
-        if source.kind == "image" {
-            image_rows.push(r);
-        } else if source.kind == "video" {
-            video_rows.push(r);
+        if !source.hash.is_empty() {
+            by_hash
+                .entry(source.hash.as_str())
+                .or_default()
+                .push(source);
         }
-        let abs = library.to_absolute(&source.rel);
-        abs_by_rel.insert(source.rel.clone(), abs.clone());
-        abs_by_hash.entry(source.hash.clone()).or_insert(abs);
     }
-    let wanted = normalize_kinds(kinds);
-    let need_images = wanted.iter().any(|k| k == "resized" || k == "similar");
-    let mut sigs = HashMap::new();
+    let mut converted = Vec::new();
     let mut warnings = Vec::new();
-    if need_images {
-        let mut seen = HashSet::new();
-        for row in &image_rows {
-            if row.hash.is_empty() || !seen.insert(row.hash.clone()) {
-                continue;
-            }
-            let Some(abs) = abs_by_hash.get(&row.hash) else {
-                continue;
-            };
-            match crate::signature::compute(abs) {
-                Ok(sig) => {
-                    sigs.insert(row.hash.clone(), sig);
-                }
-                Err(err) => warnings.push(format!("signature failed for {}: {err:#}", row.path)),
-            }
+    for (hash, mut files) in by_hash {
+        if files.len() < 2 {
+            continue;
         }
-    }
-    let mut video_sigs = HashMap::new();
-    if wanted.iter().any(|k| k == "video") {
-        let frames_dir = cache_dir.join(&library.meta().library_id).join("frames");
-        let mut seen = HashSet::new();
-        for row in &video_rows {
-            if row.hash.is_empty() || !seen.insert(row.hash.clone()) {
-                continue;
-            }
-            let Some(abs) = abs_by_hash.get(&row.hash) else {
-                continue;
-            };
-            let computed = (|| -> Result<Vec<VideoFrameSig>> {
-                let duration = crate::video::duration_secs(abs)?;
-                let files =
-                    crate::video::extract_dedup_frames(abs, &row.hash, &frames_dir, duration)?;
-                let mut out = Vec::with_capacity(files.len());
-                for f in files {
-                    out.push(VideoFrameSig {
-                        frame_idx: f.idx,
-                        ts_ms: f.ts_ms,
-                        sig: crate::signature::compute(&f.path)?,
-                    });
-                }
-                Ok(out)
-            })();
-            match computed {
-                Ok(frames) => {
-                    video_sigs.insert(row.hash.clone(), frames);
-                }
-                Err(err) => {
-                    warnings.push(format!("video signature failed for {}: {err:#}", row.path))
-                }
-            }
+        files.sort_by(|a, b| keeper_cmp(a, b));
+        let keeper = file_ref(files[0])?;
+        let mut copies = Vec::new();
+        for file in &files[1..] {
+            copies.push(file_ref(file)?);
         }
+        let gid = group_id("exact", &keeper.path, &copies);
+        converted.push(DedupGroup {
+            group_id: gid,
+            kind: "exact".to_string(),
+            hash: hash.to_string(),
+            keeper,
+            copies,
+            review_only: false,
+        });
     }
-    let (normalized, groups) = dedup::plan_from_parts(
-        &wanted,
-        all_rows,
-        image_rows,
-        video_rows,
-        &sigs,
-        &video_sigs,
-    )?;
-    let mut converted = Vec::with_capacity(groups.len());
-    for group in &groups {
-        converted.push(dedup_group(group)?);
-    }
+    converted.sort_by(|a, b| a.group_id.cmp(&b.group_id));
+    let _ = &mut warnings;
     let files_in_groups = converted.iter().map(|g| 1 + g.copies.len()).sum();
-    let copies = converted
-        .iter()
-        .filter(|g| g.kind == "exact")
-        .map(|g| g.copies.len())
-        .sum();
+    let copies = converted.iter().map(|g| g.copies.len()).sum();
     let bytes_reclaimable = converted
         .iter()
-        .filter(|g| g.kind == "exact")
         .flat_map(|g| g.copies.iter())
         .map(|c| c.size)
         .sum();
     let body = DedupPlanBody {
-        policy_version: dedup::POLICY_VERSION,
-        algorithm_version: dedup::ALGORITHM_VERSION,
-        kinds: normalized,
+        policy_version: 1,
+        algorithm_version: 1,
+        kinds: vec!["exact".to_string()],
         scan_roots: vec![".".to_string()],
-        thresholds: DedupThresholds::default(),
         files_in_groups,
         copies,
         bytes_reclaimable,
@@ -566,7 +467,7 @@ pub fn list_review_groups(library: &Library, dedup_plan_id: &str) -> Result<Vec<
     let keepers = keeper_paths(&body);
     let mut out = Vec::with_capacity(body.groups.len());
     for group in &body.groups {
-        let review_only = !dedup::can_auto_act(&group.kind);
+        let review_only = false;
         let copies = group
             .copies
             .iter()
@@ -639,7 +540,7 @@ pub fn update_review_decisions(
 }
 
 /// Seal a clean plan from the current review decisions. No media or sidecar changes.
-pub fn create_clean_plan(library: &Library, dedup_plan_id: &str) -> Result<PlanFile> {
+pub fn build_clean_body(library: &Library, dedup_plan_id: &str) -> Result<CleanPlanBody> {
     let (dedup_plan, body, states, review_digest) = review_snapshot(library, dedup_plan_id)?;
     verify_dedup_sources(library, &body)?;
     let keepers_set = keeper_paths(&body);
@@ -693,7 +594,7 @@ pub fn create_clean_plan(library: &Library, dedup_plan_id: &str) -> Result<PlanF
     let items: Vec<CleanItem> = selected.into_values().collect();
     let count = items.len();
     let bytes = items.iter().map(|i| i.size).sum();
-    let clean_body = CleanPlanBody {
+    Ok(CleanPlanBody {
         dedup_plan_id: dedup_plan.plan_id.clone(),
         dedup_plan_digest: dedup_plan.digest.clone(),
         review_digest,
@@ -701,9 +602,64 @@ pub fn create_clean_plan(library: &Library, dedup_plan_id: &str) -> Result<PlanF
         items,
         count,
         bytes,
-    };
+    })
+}
+
+pub fn create_clean_plan(library: &Library, dedup_plan_id: &str) -> Result<PlanFile> {
+    let clean_body = build_clean_body(library, dedup_plan_id)?;
     let revision = library.read_revision()?;
     let plan = PlanFile::new_clean(&library.meta().library_id, revision, clean_body, Vec::new())?;
     store_new_plan(library, &plan)?;
     Ok(plan)
+}
+
+/// Attach exact-duplicate cleanup to an existing sorting plan. Copies that are
+/// part of the sorting plan are excluded from moves; duplicates outside the
+/// plan are never touched.
+pub fn attach_exact_duplicates(
+    library: &Library,
+    cache_dir: &Path,
+    plan: &mut PlanFile,
+) -> Result<()> {
+    if plan.kind != crate::plan::PlanKind::Sort || plan.clean.is_some() {
+        return Ok(());
+    }
+    let copy_paths: HashSet<RelPath> = plan
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.action,
+                crate::plan::PlanAction::Move | crate::plan::PlanAction::InPlace
+            )
+        })
+        .map(|item| item.source.clone())
+        .collect();
+    let dedup_plan = create_dedup_plan(library, cache_dir, &["exact".to_string()])?;
+    let mut clean = build_clean_body(library, &dedup_plan.plan_id)?;
+    clean.items.retain(|item| copy_paths.contains(&item.source));
+    let removed: HashSet<RelPath> = clean.items.iter().map(|item| item.source.clone()).collect();
+    if removed.is_empty() {
+        return Ok(());
+    }
+    // The keeper must survive either as a planned move or because it is not
+    // part of this plan. Never clean copies when no keeper exists.
+    let keeper_exists = clean
+        .items
+        .iter()
+        .all(|item| library.to_absolute(&item.keeper).is_file());
+    if !keeper_exists {
+        return Ok(());
+    }
+    for item in &mut plan.items {
+        if removed.contains(&item.source) && item.action == crate::plan::PlanAction::Move {
+            item.action = crate::plan::PlanAction::Exclude;
+            item.reason = "duplicate.cleanup".to_string();
+        }
+    }
+    clean.count = clean.items.len();
+    clean.bytes = clean.items.iter().map(|item| item.size).sum();
+    plan.clean = Some(clean);
+    plan.seal()?;
+    Ok(())
 }

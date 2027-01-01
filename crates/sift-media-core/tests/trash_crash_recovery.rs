@@ -163,7 +163,7 @@ fn crash_after_prepared_sidecar_before_move_removes_orphan_sidecar() {
             .unwrap()
             .is_none()
     );
-    let trash_dir = root.join("Sift/Trash").join(&item.trash_id);
+    let trash_dir = root.join(".sift/Trash").join(&item.trash_id);
     assert!(!trash_dir.exists());
     assert_eq!(latest_op(&reopened, op_id).state, "partial");
     let _ = fs::remove_dir_all(root);

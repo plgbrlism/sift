@@ -145,31 +145,92 @@ fn parse_record<T: DeserializeOwned + Serialize + Seq>(line: &[u8]) -> Result<T>
     Ok(record)
 }
 
-fn repair_tail(path: &Path, valid_offset: u64) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let len = std::fs::metadata(path)?.len();
-    if len == valid_offset {
-        return Ok(());
-    }
-    let file = OpenOptions::new().read(true).write(true).open(path)?;
-    file.set_len(valid_offset)?;
-    file.sync_all()?;
+fn sync_parent(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         crate::fsutil::sync_dir(parent)?;
     }
     Ok(())
 }
 
+fn truncate_to(path: &Path, len: u64) -> Result<()> {
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    file.set_len(len)?;
+    file.sync_all()?;
+    sync_parent(path)?;
+    Ok(())
+}
+
+fn find_line_start(file: &mut File, line_end: u64) -> Result<u64> {
+    if line_end == 0 {
+        return Ok(0);
+    }
+    let mut pos = line_end;
+    let mut buf = [0u8; 8192];
+    while pos > 0 {
+        let take = (pos as usize).min(buf.len());
+        pos -= take as u64;
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut buf[..take])?;
+        if let Some(i) = buf[..take].iter().rposition(|b| *b == b'\n') {
+            return Ok(pos + i as u64 + 1);
+        }
+    }
+    Ok(0)
+}
+
+/// Read only the last complete record and repair a torn tail if present.
+fn last_record<T: DeserializeOwned + Serialize + Seq>(path: &Path) -> Result<(Option<T>, u64)> {
+    if !path.exists() {
+        return Ok((None, 0));
+    }
+    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok((None, 0));
+    }
+    let mut last_byte = [0u8; 1];
+    file.seek(SeekFrom::Start(len - 1))?;
+    file.read_exact(&mut last_byte)?;
+    let mut valid_end = len;
+    if last_byte[0] != b'\n' {
+        // An unterminated tail is an interrupted append. Truncate it.
+        let start = find_line_start(&mut file, len)?;
+        valid_end = start;
+        truncate_to(path, valid_end)?;
+        file = OpenOptions::new().read(true).write(true).open(path)?;
+        if valid_end == 0 {
+            return Ok((None, 0));
+        }
+    }
+    // Last complete line ends at valid_end - 1; find its start.
+    let end_without_nl = valid_end.saturating_sub(1);
+    if end_without_nl == 0 {
+        return Ok((None, 0));
+    }
+    let start = find_line_start(&mut file, end_without_nl)?;
+    let line_len = (end_without_nl - start) as usize;
+    let mut line = vec![0u8; line_len];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut line)?;
+    let record = parse_record::<T>(&line).with_context(|| {
+        format!(
+            "journal integrity error in last record of {}",
+            path.display()
+        )
+    })?;
+    Ok((Some(record), valid_end))
+}
+
 fn append<T: Serialize + DeserializeOwned, R: DeserializeOwned + Serialize + Seq>(
     path: &Path,
-    mut make: impl FnMut(u64) -> Result<T>,
+    make: impl FnMut(u64) -> Result<T>,
+    sync: bool,
 ) -> Result<T> {
     crate::fsutil::create_dir_synced(path.parent().unwrap())?;
-    let (records, valid_offset) = read_records::<R>(path)?;
-    repair_tail(path, valid_offset)?;
-    let next = records.last().map(seq_of).unwrap_or(0) + 1;
+    let existed = path.exists();
+    let (last, _valid_offset) = last_record::<R>(path)?;
+    let next = last.map(|r| seq_of(&r)).unwrap_or(0) + 1;
+    let mut make = make;
     let record = make(next)?;
     let mut value = serde_json::to_value(&record)?;
     if let Value::Object(map) = &mut value {
@@ -183,10 +244,13 @@ fn append<T: Serialize + DeserializeOwned, R: DeserializeOwned + Serialize + Seq
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(&bytes)?;
     file.write_all(b"\n")?;
-    file.sync_all()?;
-    crate::fsutil::sync_dir(path.parent().unwrap())?;
+    if sync {
+        file.sync_all()?;
+        if !existed {
+            sync_parent(path)?;
+        }
+    }
     let final_record: T = serde_json::from_value(value)?;
-    let _ = records;
     Ok(final_record)
 }
 
@@ -195,7 +259,52 @@ pub fn append_entry(
     make: impl FnMut(u64) -> Result<EntryRecord>,
 ) -> Result<EntryRecord> {
     let path = library.journal_dir().join("entries.jsonl");
-    append::<EntryRecord, EntryRecord>(&path, make)
+    append::<EntryRecord, EntryRecord>(&path, make, true)
+}
+
+/// Append a result entry without an immediate fsync. The next synced intent
+/// persists it; after a crash, reconcile rebuilds missing results from source
+/// and destination metadata.
+pub fn append_entry_deferred(
+    library: &Library,
+    make: impl FnMut(u64) -> Result<EntryRecord>,
+) -> Result<EntryRecord> {
+    let path = library.journal_dir().join("entries.jsonl");
+    append::<EntryRecord, EntryRecord>(&path, make, false)
+}
+
+/// Append many entries in one file open and sequence read. Each record keeps
+/// its own checksum; a sync writes the whole batch durably.
+pub fn append_entries_batch(
+    library: &Library,
+    records: Vec<EntryRecord>,
+    sync: bool,
+) -> Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let path = library.journal_dir().join("entries.jsonl");
+    crate::fsutil::create_dir_synced(path.parent().unwrap())?;
+    let existed = path.exists();
+    let (last, _) = last_record::<EntryRecord>(&path)?;
+    let mut next = last.map(|r| r.seq).unwrap_or(0) + 1;
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    for mut record in records {
+        record.seq = next;
+        record.checksum.clear();
+        record.checksum = checksum(&record)?;
+        let line = serde_json::to_vec(&record)?;
+        file.write_all(&line)?;
+        file.write_all(b"\n")?;
+        next += 1;
+    }
+    if sync {
+        file.sync_all()?;
+        if !existed {
+            sync_parent(&path)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn append_operation(
@@ -203,7 +312,15 @@ pub fn append_operation(
     make: impl FnMut(u64) -> Result<OperationRecord>,
 ) -> Result<OperationRecord> {
     let path = library.journal_dir().join("operations.jsonl");
-    append::<OperationRecord, OperationRecord>(&path, make)
+    append::<OperationRecord, OperationRecord>(&path, make, true)
+}
+
+pub fn sync_entries(library: &Library) -> Result<()> {
+    let path = library.journal_dir().join("entries.jsonl");
+    if let Ok(file) = OpenOptions::new().read(true).open(&path) {
+        file.sync_all()?;
+    }
+    sync_parent(&path)
 }
 
 pub fn read_entries(library: &Library) -> Result<Vec<EntryRecord>> {

@@ -12,6 +12,12 @@ data class LibrarySummary(
     val status: LibraryStatus = LibraryStatus.Ready,
 )
 
+data class LibraryChoiceUi(
+    val name: String,
+    val path: String,
+    val selected: Boolean,
+)
+
 data class DatePreset(
     val title: String,
     val meaning: String,
@@ -19,16 +25,21 @@ data class DatePreset(
     val default: Boolean = false,
 )
 
-data class LibraryToolsSummary(
-    val trashCount: Int,
-    val trashSizeBytes: Long,
-    val smartGroupsStatus: String = "Model not installed",
-    val duplicatesText: String? = null,
+data class EmptyDirsUi(
+    val count: Int = 0,
+    val dirs: List<String> = emptyList(),
 )
 
 enum class PlanAction { Move, Skip, Exclude, InPlace, Blocked }
 
 enum class PlanKindUi { Sort, Clean, Undo }
+
+data class DuplicateSummaryUi(
+    val active: Boolean = false,
+    val groups: Int = 0,
+    val copies: Int = 0,
+    val bytes: Long = 0,
+)
 
 data class PlanSummaryUi(
     val id: String,
@@ -41,11 +52,12 @@ data class PlanSummaryUi(
     val blockedCount: Int,
     val warnings: List<String>,
     val stale: Boolean = false,
-    val createdLabel: String = "Created just now",
+    val createdLabel: String = "Created now",
     val libraryName: String = "Phone photos",
     val itemNoun: String = "files",
     val applyActionLabel: String? = null,
     val kind: PlanKindUi = PlanKindUi.Sort,
+    val duplicates: DuplicateSummaryUi = DuplicateSummaryUi(),
 )
 
 data class PlanGroupUi(
@@ -63,14 +75,22 @@ data class PlanItemUi(
     val newFolder: String,
     val capture: String,
     val action: PlanAction,
+    val sourcePath: String = "",
+    val kind: String = "image",
+    val extension: String = "",
+    val sizeBytes: Long = 0,
+)
+
+data class PlanItemsPageUi(
+    val items: List<PlanItemUi>,
+    val total: Int,
+    val nextCursor: Int?,
 )
 
 data class PlanCapabilities(
     val canRenameGroups: Boolean = true,
     val canSkipGroups: Boolean = true,
-    val canMergeGroups: Boolean = false,
-    val canSplitEvents: Boolean = false,
-    val canNameDays: Boolean = false,
+    val canToggleDuplicates: Boolean = false,
 )
 
 sealed interface PlanEdit {
@@ -78,9 +98,7 @@ sealed interface PlanEdit {
     data class Include(val itemId: String) : PlanEdit
     data class RenameGroup(val groupId: String, val name: String) : PlanEdit
     data class SkipGroup(val groupId: String) : PlanEdit
-    data class MergeGroups(val groupIds: List<String>, val name: String) : PlanEdit
-    data class SplitGroup(val groupId: String) : PlanEdit
-    data class DayName(val groupId: String, val name: String?) : PlanEdit
+    data class RemoveExactDuplicates(val remove: Boolean) : PlanEdit
 }
 
 data class PlanEditResult(
@@ -88,8 +106,6 @@ data class PlanEditResult(
     val error: String? = null,
     val message: String? = null,
 )
-
-enum class ConflictChoice { Unresolved, KeepInPlace, NewName }
 
 data class UndoConflictUi(
     val id: String,
@@ -140,6 +156,7 @@ enum class HistoryFilter(val label: String) {
     All("All"),
     NeedsAttention("Needs attention"),
     Undone("Undone"),
+    Archived("Archived"),
 }
 
 data class OperationErrorUi(
@@ -176,96 +193,6 @@ data class TrashEmptyPreviewUi(
     val bytes: Long,
 )
 
-enum class SortMode(val title: String, val detail: String) {
-    Events("Events", "Groups photos by time gaps. You can name, merge, split, or skip groups."),
-    Location("Location", "Groups photos by country and city from GPS metadata."),
-    Camera("Camera", "Groups photos by camera make and model."),
-    TypeSource("Type / source", "Groups media as Camera Photos, Screenshots, WhatsApp, Videos, or Other."),
-    Extension("Extension", "Moves every file into extension folders. Review the plan first."),
-    DateAllFiles("Date, all files", "Dates every file. Media uses capture date; other files use file time."),
-}
-
-enum class FileTimeSource(val label: String) {
-    Modified("Modified time"),
-    Created("Created time"),
-}
-
-enum class AnyFilesScheme(val label: String, val example: String) {
-    WeekOfMonth("Week of month", "Sift/AnyFiles/2026-12/week-2"),
-    Month("Month", "Sift/AnyFiles/2026-12"),
-    Year("Year", "Sift/AnyFiles/2026"),
-    BusyDays("Busy days", "Sift/AnyFiles/SmartDays/2026/12-December"),
-}
-
-sealed interface ModeOptions {
-    data object None : ModeOptions
-    data class Events(val gapHours: Int = 6, val minFiles: Int = 10) : ModeOptions
-    data class DateAllFiles(
-        val fileTimeSource: FileTimeSource = FileTimeSource.Modified,
-        val scheme: AnyFilesScheme = AnyFilesScheme.WeekOfMonth,
-    ) : ModeOptions
-}
-
-data class ModeRequest(val mode: SortMode, val options: ModeOptions = ModeOptions.None)
-
-data class BusyDayUi(
-    val date: String,
-    val photoCount: Int,
-    val folderPreview: String,
-)
-
-data class OneByOneSlotUi(
-    val name: String,
-    val path: String,
-    val external: Boolean = false,
-)
-
-data class OneByOneOptionsUi(
-    val includeSorted: Boolean = false,
-    val defaultQueueCount: Int = 36,
-    val sortedQueueCount: Int = 50,
-    val slots: List<OneByOneSlotUi> = listOf(
-        OneByOneSlotUi("Camera roll", "Pictures"),
-        OneByOneSlotUi("Keep", "Keep"),
-    ),
-    val maxSlots: Int = 10,
-) {
-    val queueCount: Int get() = if (includeSorted) sortedQueueCount else defaultQueueCount
-}
-
-enum class QueuePreviewKind { Photo, Video, Placeholder }
-
-data class OneByOneQueueItemUi(
-    val id: String,
-    val name: String,
-    val path: String,
-    val previewKind: QueuePreviewKind,
-)
-
-data class OneByOneSessionUi(
-    val active: Boolean = false,
-    val current: OneByOneQueueItemUi? = null,
-    val position: Int = 0,
-    val total: Int = 0,
-    val movedCount: Int = 0,
-    val canUndoLast: Boolean = false,
-    val finished: Boolean = false,
-    val message: String? = null,
-)
-
-data class OneByOneEditResult(
-    val options: OneByOneOptionsUi? = null,
-    val error: String? = null,
-)
-
-enum class DuplicateKind(val label: String) {
-    Exact("Exact copies"),
-    Creation("Creation date match"),
-    Resized("Resized copy"),
-    Similar("Similar photos"),
-    Video("Video match"),
-}
-
 enum class ReviewState { Keep, Remove, Undecided }
 
 data class DuplicateCopyUi(
@@ -273,8 +200,6 @@ data class DuplicateCopyUi(
     val name: String,
     val path: String,
     val sizeBytes: Long,
-    val resolution: String? = null,
-    val matchDistance: Int? = null,
     val state: ReviewState = ReviewState.Undecided,
     val effective: ReviewState = ReviewState.Undecided,
     val effectiveNote: String? = null,
@@ -283,27 +208,19 @@ data class DuplicateCopyUi(
 
 data class DuplicateGroupUi(
     val id: String,
-    val kind: DuplicateKind,
     val keeper: DuplicateCopyUi,
     val copies: List<DuplicateCopyUi>,
     val copyCount: Int,
     val loadedCount: Int,
     val keepCount: Int,
     val removeCount: Int,
-    val note: String? = null,
 )
-
-enum class DuplicateFilter(val label: String) {
-    NeedsReview("Needs review"),
-    ExactCopies("Exact copies"),
-}
 
 data class DuplicatePlanUi(
     val planId: String,
     val exactGroups: Int,
-    val needsReviewGroups: Int,
     val removeCount: Int,
-    val createdLabel: String = "Created just now",
+    val createdLabel: String = "Created now",
 )
 
 data class CleanResultUi(
@@ -312,8 +229,14 @@ data class CleanResultUi(
     val trashCount: Int,
 )
 
-data class SmartGroupUi(
-    val id: String,
-    val label: String,
-    val paths: List<String>,
+data class HistoryPageUi(
+    val operations: List<HistoryOperationUi>,
+    val total: Int,
+    val nextCursor: Int?,
+)
+
+data class DuplicateGroupsPageUi(
+    val groups: List<DuplicateGroupUi>,
+    val total: Int,
+    val nextCursor: Int?,
 )

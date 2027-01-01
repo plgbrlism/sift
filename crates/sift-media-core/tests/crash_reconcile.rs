@@ -153,14 +153,14 @@ fn reconcile_keeps_source_when_intent_was_written_before_move() {
 fn reconcile_cleans_sift_temps_without_touching_user_files() {
     let (root, lib) = fixture("temps");
     drop(lib);
-    fs::create_dir_all(root.join("Sift/Dates/tmp")).unwrap();
-    fs::write(root.join("Sift/Dates/tmp/.sift-tmp-11-0"), b"partial").unwrap();
-    fs::write(root.join("Sift/.sift/.sift-tmp-11-0"), b"stale").unwrap();
+    fs::create_dir_all(root.join("tmp")).unwrap();
+    fs::write(root.join("tmp/.sift-tmp-11-0"), b"partial").unwrap();
+    fs::write(root.join(".sift/.sift-tmp-11-0"), b"stale").unwrap();
     fs::write(root.join("Pictures/.sift-tmp-user"), b"user").unwrap();
 
     let reopened = Library::open_for_write(&root).unwrap();
-    assert!(!root.join("Sift/Dates/tmp/.sift-tmp-11-0").exists());
-    assert!(!root.join("Sift/.sift/.sift-tmp-11-0").exists());
+    assert!(!root.join("tmp/.sift-tmp-11-0").exists());
+    assert!(!root.join(".sift/.sift-tmp-11-0").exists());
     assert_eq!(
         fs::read(root.join("Pictures/.sift-tmp-user")).unwrap(),
         b"user"

@@ -3,29 +3,19 @@ package app.sift.android.data
 import app.sift.android.ui.model.DatePreset
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
+import app.sift.android.ui.model.HistoryPageUi
+import app.sift.android.ui.model.DuplicateGroupsPageUi
+import app.sift.android.ui.model.EmptyDirsUi
 import app.sift.android.ui.model.LibraryStatus
 import app.sift.android.ui.model.LibrarySummary
-import app.sift.android.ui.model.LibraryToolsSummary
-import app.sift.android.ui.model.BusyDayUi
 import app.sift.android.ui.model.CleanResultUi
 import app.sift.android.ui.model.DuplicateCopyUi
-import app.sift.android.ui.model.DuplicateFilter
 import app.sift.android.ui.model.DuplicateGroupUi
-import app.sift.android.ui.model.DuplicateKind
 import app.sift.android.ui.model.DuplicatePlanUi
+import app.sift.android.ui.model.DuplicateSummaryUi
 import app.sift.android.ui.model.ReviewState
-import app.sift.android.ui.model.SmartGroupUi
 import app.sift.android.ui.model.TrashEmptyPreviewUi
 import app.sift.android.ui.model.TrashPageUi
-import app.sift.android.ui.model.ModeOptions
-import app.sift.android.ui.model.ModeRequest
-import app.sift.android.ui.model.SortMode
-import app.sift.android.ui.model.OneByOneEditResult
-import app.sift.android.ui.model.OneByOneOptionsUi
-import app.sift.android.ui.model.OneByOneQueueItemUi
-import app.sift.android.ui.model.OneByOneSessionUi
-import app.sift.android.ui.model.OneByOneSlotUi
-import app.sift.android.ui.model.QueuePreviewKind
 import app.sift.android.ui.model.OperationDetailUi
 import app.sift.android.ui.model.OperationErrorUi
 import app.sift.android.ui.model.OperationStatus
@@ -35,6 +25,7 @@ import app.sift.android.ui.model.PlanEdit
 import app.sift.android.ui.model.PlanEditResult
 import app.sift.android.ui.model.PlanGroupUi
 import app.sift.android.ui.model.PlanItemUi
+import app.sift.android.ui.model.PlanItemsPageUi
 import app.sift.android.ui.model.PlanSummaryUi
 import app.sift.android.ui.model.TrashItemUi
 import app.sift.android.ui.model.UndoBlockerUi
@@ -52,6 +43,8 @@ data class ApplyResult(
     val failed: Long,
     val operationId: String?,
     val errors: List<String>,
+    val duplicates: Long = 0,
+    val removedDirs: Long = 0,
 )
 
 class NativeSiftRepository private constructor(
@@ -69,15 +62,22 @@ class NativeSiftRepository private constructor(
     private var currentPlanJson: JSONObject? = null
     private var groupsCache: List<PlanGroupUi> = emptyList()
     private val itemsCache = mutableMapOf<String, List<PlanItemUi>>()
-    private val archived = mutableSetOf<String>()
+    private val archived: MutableSet<String> by lazy { loadArchived() }
     private val undoOperations = mutableMapOf<String, String>()
+    @Volatile
     private var currentJobId: String? = null
-    private var oneByOne = OneByOneOptionsUi()
     private var duplicatePlanId: String? = null
     private var duplicateGroupsCache: List<DuplicateGroupUi> = emptyList()
+    private var duplicateGroupsNextCursor: Int? = 0
+    private var duplicateGroupsTotal: Int = 0
+    private val duplicateCopiesNextCursor = mutableMapOf<String, Int?>()
 
     companion object {
-        fun chooseLibrary(root: String, cacheDir: String, timeZone: String): NativeSiftRepository {
+        fun chooseLibrary(
+            root: String,
+            cacheDir: String,
+            timeZone: String,
+        ): NativeSiftRepository {
             return try {
                 open(root, cacheDir, init = false, timeZone = timeZone)
             } catch (error: BridgeException) {
@@ -89,7 +89,12 @@ class NativeSiftRepository private constructor(
             }
         }
 
-        fun open(root: String, cacheDir: String, init: Boolean, timeZone: String): NativeSiftRepository {
+        fun open(
+            root: String,
+            cacheDir: String,
+            init: Boolean,
+            timeZone: String,
+        ): NativeSiftRepository {
             val payload = JSONObject()
                 .put("root", root)
                 .put("cache_dir", cacheDir)
@@ -106,6 +111,23 @@ class NativeSiftRepository private constructor(
         libraryId = result.optString("library_id", libraryId)
         libraryName = result.optString("name", libraryName)
         revision = result.optLong("revision", revision)
+    }
+
+    fun reconcileOnly(): LibrarySummary {
+        try {
+            val result = SiftBridgeClient.call(handle, "library.reconcile").getJSONObject("result")
+            readSummary(result)
+            status = LibraryStatus.Ready
+        } catch (error: BridgeException) {
+            if (error.code == "catalog_busy") {
+                status = LibraryStatus.Busy
+            } else if (error.code == "permission") {
+                status = LibraryStatus.AccessRevoked
+            } else {
+                throw error
+            }
+        }
+        return library()
     }
 
     fun reconcileAndScan(onProgress: ((JobProgress) -> Unit)? = null): LibrarySummary {
@@ -134,6 +156,11 @@ class NativeSiftRepository private constructor(
             currentJobId = jobId
             val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
             currentJobId = null
+            if (outcome.state == "stopped") {
+                scanState = "Scan stopped"
+                status = LibraryStatus.Ready
+                return library()
+            }
             if (outcome.state == "failed") {
                 val error = outcome.error
                 if (error?.code == "catalog_busy") {
@@ -152,11 +179,22 @@ class NativeSiftRepository private constructor(
                 status = LibraryStatus.Busy
             } else if (error.code == "permission") {
                 status = LibraryStatus.AccessRevoked
+            } else if (error.code == "cancelled") {
+                scanState = "Scan stopped"
+                status = LibraryStatus.Ready
             } else {
                 throw error
             }
         }
         return library()
+    }
+
+    val scannedFileCount: Long get() = fileCount
+    val rootPath: String get() = root
+
+    fun seedScanSummary(count: Long, label: String) {
+        fileCount = count
+        scanState = label
     }
 
     override fun library(): LibrarySummary = LibrarySummary(
@@ -171,95 +209,29 @@ class NativeSiftRepository private constructor(
         DatePreset(
             title = "Week of month",
             meaning = "Small folders for the first, second, and later weeks of each month.",
-            destinationExample = "Sift/Dates/2026-12/week-2",
+            destinationExample = "2026/12-December/week-2",
             default = true,
         ),
         DatePreset(
             title = "Month",
             meaning = "One folder for each month.",
-            destinationExample = "Sift/Dates/2026-12",
+            destinationExample = "2026/12-December",
         ),
         DatePreset(
-            title = "Busy days",
-            meaning = "Days with 3 or more files get their own folder. Busy days can get a name.",
-            destinationExample = "Sift/Dates/SmartDays/2026/12-December/10-12-2026",
+            title = "Year",
+            meaning = "One folder for each year.",
+            destinationExample = "2026",
         ),
     )
 
-    override fun libraryTools(): LibraryToolsSummary = LibraryToolsSummary(
-        trashCount = 0,
-        trashSizeBytes = 0,
-        smartGroupsStatus = "Model not installed",
-    )
-
-    fun createPlan(presetTitle: String, onProgress: ((JobProgress) -> Unit)? = null): PlanSummaryUi {
+    override fun createSorterPlan(rule: String, includeAllFiles: Boolean): PlanSummaryUi {
         val payload = JSONObject()
-        when (presetTitle) {
-            "Week of month" -> payload.put("mode", "date.calendar").put("granularity", "week").put("layout", "flat")
-            "Month" -> payload.put("mode", "date.calendar").put("granularity", "month").put("layout", "flat")
-            "Busy days" -> payload.put("mode", "date.smart_days").put("layout", "flat")
-            else -> payload.put("mode", "date.calendar").put("granularity", "week").put("layout", "flat")
-        }
-        return createPlanWithPayload(payload, onProgress)
-    }
-
-    override fun createPlan(request: ModeRequest): PlanSummaryUi {
-        val payload = JSONObject()
-        when (request.mode) {
-            SortMode.Events -> {
-                val options = request.options as? ModeOptions.Events ?: ModeOptions.Events()
-                payload.put("mode", "events")
-                    .put("gap_hours", options.gapHours)
-                    .put("min_files", options.minFiles)
-            }
-            SortMode.Location -> payload.put("mode", "location")
-            SortMode.Camera -> payload.put("mode", "camera")
-            SortMode.TypeSource -> payload.put("mode", "type")
-            SortMode.Extension -> payload.put("mode", "extension")
-            SortMode.DateAllFiles -> {
-                val options = request.options as? ModeOptions.DateAllFiles ?: ModeOptions.DateAllFiles()
-                val smart = options.scheme == app.sift.android.ui.model.AnyFilesScheme.BusyDays
-                payload.put("mode", if (smart) "any_files.date_smart_days" else "any_files.date_calendar")
-                when (options.scheme) {
-                    app.sift.android.ui.model.AnyFilesScheme.WeekOfMonth -> payload.put("granularity", "week")
-                    app.sift.android.ui.model.AnyFilesScheme.Month -> payload.put("granularity", "month")
-                    app.sift.android.ui.model.AnyFilesScheme.Year -> payload.put("granularity", "year")
-                    app.sift.android.ui.model.AnyFilesScheme.BusyDays -> {}
-                }
-                payload.put("layout", "flat")
-                payload.put(
-                    "date_source",
-                    if (options.fileTimeSource == app.sift.android.ui.model.FileTimeSource.Created) "created" else "modified",
-                )
-            }
-        }
-        return createPlanWithPayload(payload, null)
-    }
-
-    override fun busyDays(): List<BusyDayUi> {
-        val result = SiftBridgeClient.call(handle, "busy_days.list", JSONObject()).getJSONObject("result")
-        val raw = result.optJSONArray("days") ?: JSONArray()
-        return buildList {
-            for (i in 0 until raw.length()) {
-                val day = raw.getJSONObject(i)
-                add(
-                    BusyDayUi(
-                        date = day.optString("date"),
-                        photoCount = day.optInt("photo_count"),
-                        folderPreview = day.optString("folder_preview"),
-                    ),
-                )
-            }
-        }
-    }
-
-    override fun createBusyDaysPlan(dayNames: Map<String, String>): PlanSummaryUi {
-        val names = JSONObject()
-        for ((date, name) in dayNames) names.put(date, name)
-        val payload = JSONObject()
-            .put("mode", "date.smart_days")
-            .put("layout", "flat")
-            .put("day_names", names)
+        val granularity = if (rule == "month" || rule == "year") rule else "week"
+        payload.put("mode", if (includeAllFiles) "any_files.date_calendar" else "date.calendar")
+        payload.put("granularity", granularity)
+        payload.put("layout", "flat")
+        if (includeAllFiles) payload.put("date_source", "modified")
+        payload.put("include_exact_duplicates", true)
         return createPlanWithPayload(payload, null)
     }
 
@@ -268,6 +240,9 @@ class NativeSiftRepository private constructor(
         currentJobId = jobId
         val outcome = SiftBridgeClient.waitJob(handle, jobId, onProgress)
         currentJobId = null
+        if (outcome.state == "stopped") {
+            throw BridgeException("cancelled", "plan.create", "Stopped")
+        }
         if (outcome.state != "succeeded" || outcome.result == null) {
             throw outcome.error ?: BridgeException("internal", "plan.create", "Plan creation failed")
         }
@@ -277,9 +252,6 @@ class NativeSiftRepository private constructor(
         refreshGroups(summary.getString("plan_id"))
         return summary.toPlanSummary()
     }
-
-    fun refreshPlan(presetTitle: String, onProgress: ((JobProgress) -> Unit)? = null): PlanSummaryUi =
-        createPlan(presetTitle, onProgress)
 
     override fun plan(): PlanSummaryUi = currentPlanJson?.toPlanSummary()
         ?: PlanSummaryUi(
@@ -327,27 +299,56 @@ class NativeSiftRepository private constructor(
 
     override fun planGroups(): List<PlanGroupUi> = groupsCache
 
+    override fun planItemsPage(groupId: String, cursor: Int, limit: Int): PlanItemsPageUi {
+        val planId = currentPlanJson?.optString("plan_id").orEmpty()
+        if (planId.isEmpty()) return PlanItemsPageUi(emptyList(), 0, null)
+        val result = SiftBridgeClient.call(
+            handle,
+            "plan.items",
+            JSONObject()
+                .put("plan_id", planId)
+                .put("group_id", groupId)
+                .put("cursor", cursor)
+                .put("limit", limit),
+        ).getJSONObject("result")
+        return PlanItemsPageUi(
+            items = result.getJSONArray("items").toPlanItems(),
+            total = result.optInt("total", 0),
+            nextCursor = if (result.isNull("next_cursor")) null else result.optInt("next_cursor"),
+        )
+    }
+
     override fun planItems(groupId: String): List<PlanItemUi> {
         val planId = currentPlanJson?.optString("plan_id").orEmpty()
         if (planId.isEmpty()) return emptyList()
         val key = "$planId:$groupId"
         return itemsCache.getOrPut(key) {
-            val result = SiftBridgeClient.call(
-                handle,
-                "plan.items",
-                JSONObject().put("plan_id", planId).put("group_id", groupId).put("limit", 500),
-            ).getJSONObject("result")
-            result.getJSONArray("items").toPlanItems()
+            val all = mutableListOf<PlanItemUi>()
+            var cursor: Int? = 0
+            while (cursor != null) {
+                val result = SiftBridgeClient.call(
+                    handle,
+                    "plan.items",
+                    JSONObject()
+                        .put("plan_id", planId)
+                        .put("group_id", groupId)
+                        .put("cursor", cursor)
+                        .put("limit", 500),
+                ).getJSONObject("result")
+                all.addAll(result.getJSONArray("items").toPlanItems())
+                cursor = if (result.isNull("next_cursor")) null else result.optInt("next_cursor")
+            }
+            all
         }
     }
 
-    override fun planCapabilities(): PlanCapabilities = PlanCapabilities(
-        canRenameGroups = true,
-        canSkipGroups = true,
-        canMergeGroups = false,
-        canSplitEvents = false,
-        canNameDays = false,
-    )
+    override fun planCapabilities(): PlanCapabilities {
+        return PlanCapabilities(
+            canRenameGroups = true,
+            canSkipGroups = true,
+            canToggleDuplicates = currentPlanJson?.optJSONObject("duplicates") != null,
+        )
+    }
 
     override fun previewEdit(edit: PlanEdit): PlanSummaryUi {
         val planId = currentPlanJson?.optString("plan_id").orEmpty()
@@ -400,6 +401,8 @@ class NativeSiftRepository private constructor(
             failed = result.optLong("failed"),
             operationId = result.optString("operation_id").takeIf { it.isNotEmpty() },
             errors = errorList,
+            duplicates = result.optLong("duplicates"),
+            removedDirs = result.optLong("removed_dirs"),
         )
     }
 
@@ -408,22 +411,47 @@ class NativeSiftRepository private constructor(
         runCatching { SiftBridgeClient.cancelJob(handle, jobId) }
     }
 
+    fun activeJobId(): String? = currentJobId
+
     override fun history(filter: HistoryFilter): List<HistoryOperationUi> {
-        val result = SiftBridgeClient.call(handle, "history.list", JSONObject().put("limit", 500)).getJSONObject("result")
-        val operations = result.getJSONArray("operations")
-        val mapped = buildList {
+        val all = mutableListOf<HistoryOperationUi>()
+        var cursor: Int? = 0
+        while (cursor != null) {
+            val page = historyPage(filter, cursor, 100)
+            all.addAll(page.operations)
+            cursor = page.nextCursor
+        }
+        return all
+    }
+
+    override fun historyPage(filter: HistoryFilter, cursor: Int, limit: Int): HistoryPageUi {
+        val collected = mutableListOf<HistoryOperationUi>()
+        var nextCursor: Int? = cursor
+        var total = 0
+        var guard = 0
+        while (nextCursor != null && collected.size < limit && guard < 20) {
+            guard++
+            val result = SiftBridgeClient.call(
+                handle,
+                "history.list",
+                JSONObject().put("cursor", nextCursor).put("limit", maxOf(limit, 50)),
+            ).getJSONObject("result")
+            total = result.optInt("total", total)
+            val operations = result.getJSONArray("operations")
             for (i in 0 until operations.length()) {
                 val op = operations.getJSONObject(i)
-                val opId = op.getString("op_id")
-                if (opId in archived) continue
-                add(op.toHistoryOperation(libraryName))
+                val mapped = op.toHistoryOperation(libraryName).copy(archived = op.getString("op_id") in archived)
+                val keep = when (filter) {
+                    HistoryFilter.All -> !mapped.archived
+                    HistoryFilter.NeedsAttention -> !mapped.archived && mapped.needsAttention
+                    HistoryFilter.Undone -> !mapped.archived && mapped.status == OperationStatus.Undone
+                    HistoryFilter.Archived -> mapped.archived
+                }
+                if (keep && collected.size < limit) collected.add(mapped)
             }
+            nextCursor = if (result.isNull("next_cursor")) null else result.optInt("next_cursor")
         }
-        return when (filter) {
-            HistoryFilter.All -> mapped
-            HistoryFilter.NeedsAttention -> mapped.filter { it.needsAttention }
-            HistoryFilter.Undone -> mapped.filter { it.status == OperationStatus.Undone }
-        }
+        return HistoryPageUi(collected, total, nextCursor)
     }
 
     override fun operation(id: String): OperationDetailUi? {
@@ -448,7 +476,7 @@ class NativeSiftRepository private constructor(
             }
             OperationDetailUi(
                 operation = operation,
-                planType = if (operation.type == "Undo") "Undo" else "Date sort",
+                planType = operation.type,
                 items = items,
                 errors = errors,
                 canUndo = operation.status in setOf(
@@ -465,6 +493,32 @@ class NativeSiftRepository private constructor(
 
     override fun archiveOperation(id: String) {
         archived.add(id)
+        saveArchived()
+    }
+
+    override fun unarchiveOperation(id: String) {
+        archived.remove(id)
+        saveArchived()
+    }
+
+    private fun archivedFile(): File = File(root, ".sift/archived-operations.json")
+
+    private fun loadArchived(): MutableSet<String> {
+        val file = archivedFile()
+        if (!file.isFile) return mutableSetOf()
+        return runCatching {
+            val array = JSONArray(file.readText())
+            buildSet { for (i in 0 until array.length()) add(array.getString(i)) }.toMutableSet()
+        }.getOrDefault(mutableSetOf())
+    }
+
+    private fun saveArchived() {
+        runCatching {
+            val file = archivedFile()
+            file.parentFile?.mkdirs()
+            val array = JSONArray(archived.sorted())
+            file.writeText(array.toString())
+        }
     }
 
     override fun undoPlan(key: String): UndoPlanUi {
@@ -500,13 +554,23 @@ class NativeSiftRepository private constructor(
                     }
                 }
             }
-            val moves = plan.optInt("moves")
+            val moved = plan.optInt("moves") + plan.optInt("restored")
+            val removals = plan.optInt("removals")
+            val total = moved + removals
             UndoPlanUi(
                 key = planId,
-                title = "Undo this date sort?",
-                summary = "$moves files will move back to their original folders.",
-                moveCount = moves,
-                applyLabel = "Apply undo plan · $moves files",
+                title = "Undo this operation?",
+                summary = when {
+                    removals > 0 && moved == 0 -> "$removals copies will be removed."
+                    moved > 0 && removals > 0 -> "$moved files will return and $removals copies will be removed."
+                    else -> "$moved files will return to their previous state."
+                },
+                moveCount = total,
+                applyLabel = if (removals > 0 && moved == 0) {
+                    "Remove $removals copies"
+                } else {
+                    "Apply undo · $moved files"
+                },
                 conflicts = conflicts,
                 blockers = emptyList(),
                 items = items,
@@ -550,10 +614,21 @@ class NativeSiftRepository private constructor(
         val result = outcome.result!!
         val apply = result.optJSONObject("apply") ?: JSONObject()
         val moved = apply.optLong("moved")
+        val removed = apply.optLong("removed")
+        val removedDirs = apply.optLong("removed_dirs")
+        val dirs = if (removedDirs > 0) " Removed $removedDirs empty folders." else ""
         return if (result.optBoolean("all_restored", false)) {
-            "Undid this sort. $moved files went back."
+            when {
+                moved > 0 -> "Undid this sort. $moved files went back.$dirs"
+                removed > 0 -> "Removed $removed items.$dirs"
+                else -> "Undo finished.$dirs"
+            }
         } else {
-            "Undid $moved files. Some files need attention."
+            if (moved > 0) {
+                "Undid $moved files. Some files need attention.$dirs"
+            } else {
+                "Undid $removed items. Some files need attention.$dirs"
+            }
         }
     }
 
@@ -623,10 +698,7 @@ class NativeSiftRepository private constructor(
     }
 
     override fun planDuplicates(): DuplicatePlanUi {
-        val payload = JSONObject().put(
-            "kinds",
-            JSONArray(listOf("exact", "creation", "resized", "similar", "video")),
-        )
+        val payload = JSONObject().put("kinds", JSONArray(listOf("exact")))
         val result = SiftBridgeClient.call(handle, "duplicate.plan", payload).getJSONObject("result")
         val id = result.optString("plan_id")
         duplicatePlanId = id
@@ -634,21 +706,52 @@ class NativeSiftRepository private constructor(
         return duplicateSummary(id)
     }
 
-    private fun duplicateSummary(planId: String): DuplicatePlanUi {
-        val exact = duplicateGroupsCache.count { it.kind == DuplicateKind.Exact }
-        val needs = duplicateGroupsCache.count { it.note == "review_only" }
-        val remove = duplicateGroupsCache.sumOf { it.removeCount }
-        return DuplicatePlanUi(
-            planId = planId,
-            exactGroups = exact,
-            needsReviewGroups = needs,
-            removeCount = remove,
+    private fun duplicateSummary(planId: String): DuplicatePlanUi = DuplicatePlanUi(
+        planId = planId,
+        exactGroups = duplicateGroupsCache.size,
+        removeCount = duplicateGroupsCache.sumOf { it.removeCount },
+    )
+
+    private fun fetchDuplicateGroups(
+        planId: String,
+        cursor: Int,
+        limit: Int,
+        groupId: String? = null,
+        copiesCursor: Int = 0,
+    ): DuplicateGroupsPageUi {
+        val payload = JSONObject()
+            .put("plan_id", planId)
+            .put("cursor", cursor)
+            .put("limit", limit)
+            .put("copies_cursor", copiesCursor)
+            .put("copies_limit", 50)
+        if (groupId != null) payload.put("group_id", groupId).put("copies_limit", 1000)
+        val result = SiftBridgeClient.call(handle, "duplicate.groups", payload).getJSONObject("result")
+        val groups = parseDuplicateGroups(result.optJSONArray("groups") ?: JSONArray())
+        return DuplicateGroupsPageUi(
+            groups = groups,
+            total = result.optInt("total", groups.size),
+            nextCursor = if (result.isNull("next_cursor")) null else result.optInt("next_cursor"),
         )
     }
 
     private fun refreshDuplicateGroups(planId: String) {
-        val result = SiftBridgeClient.call(handle, "duplicate.groups", JSONObject().put("plan_id", planId)).getJSONObject("result")
-        duplicateGroupsCache = parseDuplicateGroups(result.optJSONArray("groups") ?: JSONArray())
+        val page = fetchDuplicateGroups(planId, 0, 20)
+        duplicateGroupsCache = page.groups
+        duplicateGroupsNextCursor = page.nextCursor
+        duplicateGroupsTotal = page.total
+    }
+
+    override fun hasMoreDuplicateGroups(): Boolean = duplicateGroupsNextCursor != null
+
+    override fun loadMoreDuplicateGroups() {
+        val planId = duplicatePlanId ?: return
+        val cursor = duplicateGroupsNextCursor ?: return
+        val page = fetchDuplicateGroups(planId, cursor, 20)
+        val existing = duplicateGroupsCache.map { it.id }.toSet()
+        duplicateGroupsCache = duplicateGroupsCache + page.groups.filter { it.id !in existing }
+        duplicateGroupsNextCursor = page.nextCursor
+        duplicateGroupsTotal = page.total
     }
 
     private fun parseDuplicateGroups(raw: JSONArray): List<DuplicateGroupUi> {
@@ -656,13 +759,6 @@ class NativeSiftRepository private constructor(
         for (i in 0 until raw.length()) {
             val group = raw.getJSONObject(i)
             val keeperRaw = group.getJSONObject("keeper")
-            val kind = when (group.optString("kind")) {
-                "exact" -> DuplicateKind.Exact
-                "creation" -> DuplicateKind.Creation
-                "resized" -> DuplicateKind.Resized
-                "similar" -> DuplicateKind.Similar
-                else -> DuplicateKind.Video
-            }
             val keeper = DuplicateCopyUi(
                 id = keeperRaw.optString("path"),
                 name = keeperRaw.optString("path").substringAfterLast('/'),
@@ -689,18 +785,19 @@ class NativeSiftRepository private constructor(
                     )
                 }
             }
-            val reviewOnly = group.optBoolean("review_only")
+            val groupId = group.optString("group_id")
+            duplicateCopiesNextCursor[groupId] =
+                if (group.isNull("copies_next_cursor")) null else group.optInt("copies_next_cursor")
+            val copyTotal = group.optInt("copy_total", copies.size)
             out.add(
                 DuplicateGroupUi(
-                    id = group.optString("group_id"),
-                    kind = kind,
+                    id = groupId,
                     keeper = keeper,
                     copies = copies,
-                    copyCount = copies.size,
+                    copyCount = copyTotal,
                     loadedCount = copies.size,
                     keepCount = copies.count { it.effective == ReviewState.Keep },
                     removeCount = copies.count { it.effective == ReviewState.Remove },
-                    note = if (reviewOnly) "review_only" else null,
                 ),
             )
         }
@@ -713,12 +810,24 @@ class NativeSiftRepository private constructor(
         else -> ReviewState.Undecided
     }
 
-    override fun duplicateGroups(filter: DuplicateFilter): List<DuplicateGroupUi> = when (filter) {
-        DuplicateFilter.ExactCopies -> duplicateGroupsCache.filter { it.kind == DuplicateKind.Exact }
-        DuplicateFilter.NeedsReview -> duplicateGroupsCache.filter { it.note == "review_only" }
-    }
+    override fun duplicateGroups(): List<DuplicateGroupUi> = duplicateGroupsCache
 
-    override fun loadMoreDuplicateCopies(groupId: String) {}
+    override fun loadMoreDuplicateCopies(groupId: String) {
+        val planId = duplicatePlanId ?: return
+        val cursor = duplicateCopiesNextCursor[groupId] ?: return
+        val page = fetchDuplicateGroups(planId, 0, 20, groupId = groupId, copiesCursor = cursor)
+        val fetched = page.groups.firstOrNull() ?: return
+        val idx = duplicateGroupsCache.indexOfFirst { it.id == groupId }
+        if (idx >= 0) {
+            val old = duplicateGroupsCache[idx]
+            val merged = old.copy(
+                copies = old.copies + fetched.copies,
+                loadedCount = old.loadedCount + fetched.copies.size,
+                copyCount = fetched.copyCount,
+            )
+            duplicateGroupsCache = duplicateGroupsCache.toMutableList().also { it[idx] = merged }
+        }
+    }
 
     private fun setDecision(paths: List<String>, state: ReviewState) {
         val planId = duplicatePlanId ?: return
@@ -745,7 +854,6 @@ class NativeSiftRepository private constructor(
 
     override fun removeAllExactDuplicates(groupId: String) {
         val group = duplicateGroupsCache.firstOrNull { it.id == groupId } ?: return
-        if (group.kind != DuplicateKind.Exact) return
         setDecision(group.copies.map { it.path }, ReviewState.Remove)
     }
 
@@ -761,42 +869,18 @@ class NativeSiftRepository private constructor(
         return result.toPlanSummary()
     }
 
-    override fun semanticIndex(): String {
-        val result = SiftBridgeClient.call(handle, "semantic.index", JSONObject()).getJSONObject("result")
-        val indexed = result.optInt("indexed")
-        val total = result.optInt("total_images")
-        val failed = result.optInt("failed")
-        return "Indexed $indexed of $total images${if (failed > 0) " · $failed failed" else ""}."
-    }
+    override fun emptyDirsPreview(): EmptyDirsUi =
+        parseEmptyDirs(SiftBridgeClient.call(handle, "library.empty_dirs.preview").getJSONObject("result"))
 
-    override fun semanticGroups(): List<SmartGroupUi> {
-        val result = SiftBridgeClient.call(handle, "semantic.groups", JSONObject()).getJSONObject("result")
-        val raw = result.optJSONArray("groups") ?: JSONArray()
-        return buildList {
-            for (i in 0 until raw.length()) {
-                val group = raw.getJSONObject(i)
-                val members = group.optJSONArray("members") ?: JSONArray()
-                val paths = buildList {
-                    for (j in 0 until members.length()) {
-                        add(members.getJSONObject(j).optString("path"))
-                    }
-                }
-                add(SmartGroupUi(group.optString("id"), group.optString("label"), paths))
-            }
+    override fun cleanEmptyDirs(): EmptyDirsUi =
+        parseEmptyDirs(SiftBridgeClient.call(handle, "library.empty_dirs.clean").getJSONObject("result"))
+
+    private fun parseEmptyDirs(result: JSONObject): EmptyDirsUi {
+        val raw = result.optJSONArray("dirs") ?: JSONArray()
+        val dirs = buildList {
+            for (i in 0 until raw.length()) add(raw.optString(i))
         }
-    }
-
-    override fun materializeGroup(group: SmartGroupUi, copy: Boolean): PlanSummaryUi {
-        val payload = JSONObject()
-            .put("kind", "groups")
-            .put("view_id", group.id)
-            .put("label", group.label)
-            .put("sources", JSONArray(group.paths))
-            .put("copy", copy)
-        val result = SiftBridgeClient.call(handle, "semantic.materialize", payload).getJSONObject("result")
-        currentPlanJson = result
-        refreshGroups(result.optString("plan_id"))
-        return result.toPlanSummary()
+        return EmptyDirsUi(count = result.optInt("count", dirs.size), dirs = dirs)
     }
 
     override fun applyCleanPlan(): CleanResultUi {
@@ -817,78 +901,6 @@ class NativeSiftRepository private constructor(
         )
     }
 
-    override fun oneByOne(): OneByOneOptionsUi {
-        val result = SiftBridgeClient.call(handle, "one_by_one.options", JSONObject()).getJSONObject("result")
-        val slotsRaw = result.optJSONArray("slots") ?: JSONArray()
-        val slots = buildList {
-            for (i in 0 until slotsRaw.length()) {
-                val slot = slotsRaw.getJSONObject(i)
-                add(
-                    OneByOneSlotUi(
-                        name = slot.optString("name"),
-                        path = slot.optString("path"),
-                        external = slot.optBoolean("external"),
-                    ),
-                )
-            }
-        }
-        oneByOne = OneByOneOptionsUi(
-            includeSorted = result.optBoolean("include_sorted"),
-            defaultQueueCount = result.optInt("default_queue_count"),
-            sortedQueueCount = result.optInt("sorted_queue_count"),
-            slots = slots,
-            maxSlots = result.optInt("max_slots", 10),
-        )
-        return oneByOne
-    }
-
-    override fun setIncludeSorted(enabled: Boolean): OneByOneOptionsUi {
-        SiftBridgeClient.call(
-            handle,
-            "one_by_one.set_include_sorted",
-            JSONObject().put("enabled", enabled),
-        )
-        return oneByOne()
-    }
-
-    override fun addOneByOneSlot(name: String, path: String): OneByOneEditResult {
-        return try {
-            SiftBridgeClient.call(
-                handle,
-                "one_by_one.add_slot",
-                JSONObject().put("name", name).put("path", path),
-            )
-            OneByOneEditResult(options = oneByOne())
-        } catch (error: BridgeException) {
-            OneByOneEditResult(error = error.message)
-        }
-    }
-
-    override fun removeOneByOneSlot(name: String): OneByOneOptionsUi {
-        SiftBridgeClient.call(
-            handle,
-            "one_by_one.remove_slot",
-            JSONObject().put("name", name),
-        )
-        return oneByOne()
-    }
-
-    override fun oneByOneSession(): OneByOneSessionUi = oneByOneAction("one_by_one.session")
-
-    private fun oneByOneAction(op: String, payload: JSONObject = JSONObject()): OneByOneSessionUi {
-        val result = SiftBridgeClient.call(handle, op, payload).getJSONObject("result")
-        return result.toOneByOneSession()
-    }
-
-    override fun startOneByOne(): OneByOneSessionUi = oneByOneAction("one_by_one.start")
-    override fun oneByOneMove(slotName: String): OneByOneSessionUi =
-        oneByOneAction("one_by_one.move", JSONObject().put("slot", slotName))
-    override fun oneByOneNotNeeded(): OneByOneSessionUi = oneByOneAction("one_by_one.not_needed")
-    override fun oneByOneSkip(): OneByOneSessionUi = oneByOneAction("one_by_one.skip")
-    override fun oneByOnePrevious(): OneByOneSessionUi = oneByOneAction("one_by_one.previous")
-    override fun oneByOneUndoLast(): OneByOneSessionUi = oneByOneAction("one_by_one.undo_last")
-    override fun finishOneByOne(): OneByOneSessionUi = oneByOneAction("one_by_one.finish")
-
     fun close() {
         runCatching { SiftBridgeClient.close(handle) }
     }
@@ -902,17 +914,25 @@ private fun JSONObject.toPlanSummary(): PlanSummaryUi {
         val raw = optJSONArray("warnings")
         if (raw != null) for (i in 0 until raw.length()) add(raw.getString(i))
     }
-    val copies = optInt("copies")
-    val linked = optInt("linked")
-    val materialize = copies + linked > 0
-    val totalWork = moves + copies + linked
+    val duplicatesJson = optJSONObject("duplicates")
+    val duplicates = DuplicateSummaryUi(
+        active = duplicatesJson?.optBoolean("active", false) == true,
+        groups = duplicatesJson?.optInt("groups", 0) ?: 0,
+        copies = duplicatesJson?.optInt("copies", 0) ?: 0,
+        bytes = duplicatesJson?.optLong("bytes", 0) ?: 0,
+    )
+    val totalWork = moves + if (duplicates.active) duplicates.copies else 0
     return PlanSummaryUi(
         id = optString("plan_id"),
-        title = if (materialize) "Review materialization plan" else "Review plan",
-        subtitle = if (materialize) "$copies copies and $linked links will be created." else if (moves == 0) "Nothing to move." else "$moves files will move into $groups folders.",
+        title = "Preview",
+        subtitle = when {
+            totalWork == 0 -> "Nothing to move."
+            duplicates.active -> "$moves folder moves and ${duplicates.copies} copies to Trash."
+            else -> "$moves files will move into $groups ${if (groups == 1) "folder" else "folders"}."
+        },
         moveCount = totalWork,
-        itemNoun = if (materialize) "copies" else "files",
-        applyActionLabel = if (materialize) "Apply $totalWork copies" else null,
+        itemNoun = "files",
+        applyActionLabel = if (totalWork > 0) "Apply $totalWork moves" else null,
         inPlaceCount = optInt("in_place"),
         skippedCount = optInt("skips"),
         excludedCount = optInt("excluded"),
@@ -926,6 +946,7 @@ private fun JSONObject.toPlanSummary(): PlanSummaryUi {
             "undo" -> app.sift.android.ui.model.PlanKindUi.Undo
             else -> app.sift.android.ui.model.PlanKindUi.Sort
         },
+        duplicates = duplicates,
     )
 }
 
@@ -952,6 +973,10 @@ private fun JSONArray.toPlanItems(): List<PlanItemUi> {
                     "blocked" -> PlanAction.Blocked
                     else -> PlanAction.Move
                 },
+                sourcePath = source,
+                kind = item.optString("kind", "image").ifBlank { "image" },
+                extension = source.substringAfterLast('.', "").lowercase(),
+                sizeBytes = item.optLong("size", 0),
             ),
         )
     }
@@ -964,7 +989,8 @@ private fun JSONObject.toHistoryOperation(libraryName: String): HistoryOperation
     val mode = if (isNull("mode")) null else optString("mode")
     val state = optString("state")
     val counts = optJSONObject("counts") ?: JSONObject()
-    val moved = counts.optLong("moved", 0)
+    val moved = counts.optLong("moved", 0) + counts.optLong("copied", 0) +
+        counts.optLong("linked", 0) + counts.optLong("removed", 0)
     val status = when (state) {
         "applied" -> OperationStatus.Done
         "undone" -> OperationStatus.Undone
@@ -976,7 +1002,7 @@ private fun JSONObject.toHistoryOperation(libraryName: String): HistoryOperation
     val type = when {
         kind == "undo" -> "Undo"
         kind == "clean" -> "Clean duplicates"
-        mode == "date.smart_days" -> "Busy days"
+        kind == "restore" -> "Restore from Trash"
         else -> "Date sort"
     }
     return HistoryOperationUi(
@@ -1001,34 +1027,11 @@ private fun PlanEdit.toJson(): JSONObject {
         is PlanEdit.Include -> JSONObject().put("include", JSONArray().put(itemId))
         is PlanEdit.RenameGroup -> JSONObject().put("rename_groups", JSONArray().put(JSONArray().put(groupId).put(name)))
         is PlanEdit.SkipGroup -> JSONObject().put("skip_groups", JSONArray().put(groupId))
-        is PlanEdit.MergeGroups -> JSONObject().put("merge_groups", JSONArray())
-        is PlanEdit.SplitGroup -> JSONObject()
-        is PlanEdit.DayName -> JSONObject()
+        is PlanEdit.RemoveExactDuplicates -> JSONObject().put("remove_exact_duplicates", remove)
     }
 }
 
 private fun formatBytes(bytes: Long): String {
     val mb = bytes / 1_000_000.0
     return if (mb >= 1.0) String.format(Locale.US, "%.1f MB", mb) else "$bytes bytes"
-}
-
-private fun JSONObject.toOneByOneSession(): OneByOneSessionUi {
-    val current = optJSONObject("current")?.let { item ->
-        OneByOneQueueItemUi(
-            id = item.optString("id"),
-            name = item.optString("name"),
-            path = item.optString("path"),
-            previewKind = if (item.optString("preview_kind") == "video") QueuePreviewKind.Video else QueuePreviewKind.Photo,
-        )
-    }
-    return OneByOneSessionUi(
-        active = optBoolean("active"),
-        current = current,
-        position = optInt("position"),
-        total = optInt("total"),
-        movedCount = optInt("moved_count"),
-        canUndoLast = optBoolean("can_undo_last"),
-        finished = optBoolean("finished"),
-        message = if (isNull("message")) null else optString("message"),
-    )
 }

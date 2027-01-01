@@ -12,8 +12,8 @@ use crate::error::{ErrorCode, coded};
 
 /// Shared-storage-safe lease lock. Android FUSE returns ENOSYS for POSIX flock,
 /// so the claim is an exclusive directory with a heartbeat owner record.
-pub const LOCK_LEASE_MS: u64 = 1500;
-pub const LOCK_HEARTBEAT_MS: u64 = 250;
+pub const LOCK_LEASE_MS: u64 = 5000;
+pub const LOCK_HEARTBEAT_MS: u64 = 1000;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 

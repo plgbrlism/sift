@@ -113,6 +113,12 @@ private fun ApplyResultBody(
         Text("${result.failed} files need attention.", style = MaterialTheme.typography.bodyLarge)
         result.errors.take(5).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
+    if (result.removedDirs > 0) {
+        Text(
+            "Removed ${result.removedDirs} empty folders.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
     val opId = result.operationId
     if (result.moved > 0 && opId != null) {
         Button(shapes = ButtonDefaults.shapes(), onClick = { onUndo(opId) }, modifier = Modifier.fillMaxWidth()) {

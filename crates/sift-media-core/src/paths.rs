@@ -133,14 +133,7 @@ pub fn relative_to(root: &Path, path: &Path) -> Result<RelPath> {
 /// True when `rel` is in a protected area that is never a source or destination.
 pub fn is_protected(rel: &RelPath) -> bool {
     let folded = rel.folded();
-    let protected = [
-        "sift/.sift",
-        "sift/trash",
-        "sift/duplicates/staged",
-        "sift/tags",
-        "sift/groups",
-        "sift/onebyone",
-    ];
+    let protected = [".sift", ".sift/trash", "sift/.sift", "sift/trash"];
     protected
         .iter()
         .any(|p| folded == *p || folded.starts_with(&format!("{p}/")))
@@ -186,12 +179,10 @@ mod tests {
 
     #[test]
     fn protected_paths_are_case_folded() {
-        assert!(is_protected(
-            &RelPath::parse("Sift/.sift/library.json").unwrap()
-        ));
-        assert!(is_protected(&RelPath::parse("sift/Trash/x.jpg").unwrap()));
+        assert!(is_protected(&RelPath::parse(".sift/library.json").unwrap()));
+        assert!(is_protected(&RelPath::parse("Sift/Trash/x.jpg").unwrap()));
         assert!(!is_protected(
-            &RelPath::parse("Sift/Dates/2026/a.jpg").unwrap()
+            &RelPath::parse("2026/December/a.jpg").unwrap()
         ));
     }
 }

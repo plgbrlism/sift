@@ -16,11 +16,11 @@ class ThemePreferencesTest {
         .getSharedPreferences("theme-test", Context.MODE_PRIVATE)
 
     @Test
-    fun defaultsToSystemAndFidelity() {
+    fun defaultsToSystemAndTonalSpot() {
         prefs.edit().clear().commit()
 
         assertEquals(
-            SiftThemePreferences(mode = ThemeMode.System, palette = SiftPalette.Fidelity),
+            SiftThemePreferences(mode = ThemeMode.System, palette = SiftPalette.TonalSpot),
             readThemePreferences(prefs),
         )
     }
@@ -44,9 +44,22 @@ class ThemePreferencesTest {
             .commit()
 
         assertEquals(
-            SiftThemePreferences(mode = ThemeMode.System, palette = SiftPalette.Fidelity),
+            SiftThemePreferences(mode = ThemeMode.System, palette = SiftPalette.TonalSpot),
             readThemePreferences(prefs),
         )
+    }
+
+    @Test
+    fun roundTripsCustomSeedColorAndDefaultsToSystem() {
+        prefs.edit().clear().commit()
+        assertEquals(null, readThemePreferences(prefs).seedColor)
+
+        val expected = SiftThemePreferences(seedColor = 0xFF6750A4)
+        writeThemePreferences(prefs, expected)
+        assertEquals(expected, readThemePreferences(prefs))
+
+        writeThemePreferences(prefs, SiftThemePreferences(seedColor = null))
+        assertEquals(null, readThemePreferences(prefs).seedColor)
     }
 
     @Test

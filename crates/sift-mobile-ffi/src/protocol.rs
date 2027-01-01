@@ -6,22 +6,21 @@ use sift_media_core::duplicate;
 use sift_media_core::error::{ErrorCode, coded, error_code};
 use sift_media_core::history;
 use sift_media_core::library::Library;
-use sift_media_core::library_scan::scan_library;
-use sift_media_core::modes::{OneByOneSession, create_plan_for_mode_name, one_by_one_queue};
+use sift_media_core::library_scan::scan_library_with_progress;
+use sift_media_core::modes::create_plan_for_mode_name_with_progress;
 use sift_media_core::paths::RelPath;
 use sift_media_core::plan::{
     FileDateSource, Granularity, Layout, PlanAction, PlanFile, PlanStatus, load_stored_plan,
-    replace_plan, store_new_plan,
+    load_stored_plan_shared, replace_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan_with_progress;
 use sift_media_core::plan_edit::{EditRequest, edit_plan, preview_edit};
 use sift_media_core::portable_trash;
 use sift_media_core::progress::Progress;
 use sift_media_core::review::DecisionState;
-use sift_media_core::source_scan;
 use sift_media_core::trash_flow;
 use sift_media_core::undo_plan::{mark_operation_undone, prepare_undo};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -116,160 +115,6 @@ pub fn null_request_json() -> String {
     Response::error(None, ErrorCode::InvalidInput, "jni", "null request string").to_json()
 }
 
-struct OneByOneState {
-    include_sorted: bool,
-    session: Option<OneByOneSession>,
-    finished: bool,
-    moved_count: usize,
-    message: Option<String>,
-}
-
-fn one_by_one_state() -> &'static Mutex<HashMap<u64, OneByOneState>> {
-    static STATE: OnceLock<Mutex<HashMap<u64, OneByOneState>>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn one_by_one_session_json(state: &OneByOneState) -> Value {
-    let current = state.session.as_ref().and_then(|s| s.current()).map(|rel| {
-        let path = rel.as_str();
-        json!({
-            "id": path,
-            "name": path.rsplit('/').next().unwrap_or(path),
-            "path": path,
-            "preview_kind": if path.to_ascii_lowercase().ends_with(".mp4") || path.to_ascii_lowercase().ends_with(".mov") { "video" } else { "photo" }
-        })
-    });
-    let (position, total, can_undo) = match &state.session {
-        Some(session) => (session.index() + 1, session.len(), session.live_count() > 0),
-        None => (0, 0, false),
-    };
-    json!({
-        "active": state.session.is_some() && !state.finished,
-        "current": current,
-        "position": position,
-        "total": total,
-        "moved_count": if state.session.is_some() { state.session.as_ref().map(|s| s.live_count()).unwrap_or(state.moved_count) } else { state.moved_count },
-        "can_undo_last": can_undo,
-        "finished": state.finished,
-        "message": state.message,
-    })
-}
-
-#[cfg(feature = "semantic")]
-fn semantic_op(info: &SessionInfo, op: &str, payload: &Value) -> Result<Value> {
-    use sift_media_core::progress::CancelToken;
-    use sift_media_core::semantic;
-    let library = Library::open(&info.root)?;
-    let model_id = payload.get("model_id").and_then(Value::as_str);
-    if op == "semantic.index" {
-        let resolved = sift_media_core::model_manifest::resolve_model_id(model_id)?;
-        let dir_name = resolved.replace('/', "__");
-        let model_dir = payload
-            .get("model_dir")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| info.cache_dir.join("models").join(&dir_name));
-        let recipe = payload
-            .get("recipe_id")
-            .and_then(Value::as_str)
-            .unwrap_or("rust-image-v1");
-        let batch = payload
-            .get("batch_size")
-            .and_then(Value::as_u64)
-            .unwrap_or(4) as usize;
-        let cancel = CancelToken::new();
-        let report = semantic::index_images(
-            &library,
-            &semantic::IndexOptions {
-                model_id,
-                model_dir: &model_dir,
-                cache_dir: &info.cache_dir,
-                recipe_id: recipe,
-                batch_size: batch,
-                cancel: &cancel,
-            },
-        )?;
-        return serde_json::to_value(report).map_err(Into::into);
-    }
-    if op == "semantic.groups" {
-        let groups = semantic::list_groups(
-            &library,
-            &info.cache_dir,
-            model_id,
-            payload
-                .get("recipe_id")
-                .and_then(Value::as_str)
-                .unwrap_or("rust-image-v1"),
-            payload.get("k").and_then(Value::as_u64).unwrap_or(10) as usize,
-            payload
-                .get("threshold")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.80) as f32,
-        )?;
-        return Ok(json!({ "groups": groups }));
-    }
-    let resolved = sift_media_core::model_manifest::resolve_model_id(model_id)?;
-    let manifest = sift_media_core::model_manifest::manifest_for(resolved)?;
-    let kind = match payload
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("groups")
-    {
-        "tags" => sift_media_core::materialize::ViewKind::Tags,
-        _ => sift_media_core::materialize::ViewKind::Groups,
-    };
-    let raw_sources: Vec<String> = payload
-        .get("sources")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let mut sources = Vec::with_capacity(raw_sources.len());
-    for source in raw_sources {
-        sources.push(sift_media_core::paths::RelPath::parse(&source)?);
-    }
-    let request = sift_media_core::materialize::MaterializeRequest {
-        kind,
-        view_id: payload
-            .get("view_id")
-            .and_then(Value::as_str)
-            .unwrap_or("group")
-            .to_string(),
-        label: payload
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or("Group")
-            .to_string(),
-        model_id: resolved.to_string(),
-        model_revision: manifest.revision.to_string(),
-        recipe_id: payload
-            .get("recipe_id")
-            .and_then(Value::as_str)
-            .unwrap_or("rust-image-v1")
-            .to_string(),
-        taxonomy_hash: payload
-            .get("taxonomy_hash")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        sources,
-        copy: payload.get("copy").and_then(Value::as_bool).unwrap_or(true),
-    };
-    let write_library = Library::open_for_write(&info.root)?;
-    let plan = sift_media_core::materialize::create_materialization_plan(&write_library, &request)?;
-    store_new_plan(&write_library, &plan)?;
-    plan_summary(&write_library, &plan)
-}
-
-#[cfg(not(feature = "semantic"))]
-fn semantic_op(_info: &SessionInfo, op: &str, _payload: &Value) -> Result<Value> {
-    bail!(coded(
-        ErrorCode::InvalidInput,
-        format!(
-            "{op} requires the semantic build of sift-mobile-ffi; G-ONNX, G-MEMORY, and G-LICENSE remain open"
-        )
-    ))
-}
-
 pub fn hello() -> String {
     Response::ok(
         None,
@@ -284,7 +129,7 @@ pub fn hello() -> String {
                 "history.list", "history.detail", "undo.prepare", "undo.apply",
                 "duplicate.plan", "duplicate.groups", "duplicate.decide",
                 "duplicate.clean.create", "trash.list", "trash.preview",
-                "trash.empty", "trash.restore.plan", "busy_days.list", "semantic.index", "semantic.groups", "semantic.materialize", "job.status", "job.cancel"
+                "trash.empty", "trash.restore.plan", "library.empty_dirs.preview", "library.empty_dirs.clean", "job.status", "job.cancel"
             ],
         }),
     )
@@ -426,10 +271,129 @@ pub fn open(request_json: &str) -> String {
     Response::ok(request.request_id, result).to_json()
 }
 
+fn trash_cache() -> &'static Mutex<HashMap<String, (String, Value)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (String, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn trash_cache_stamp(library: &Library) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    library.read_revision().unwrap_or(0).hash(&mut hasher);
+    for name in ["entries.jsonl", "operations.jsonl"] {
+        if let Ok(meta) = std::fs::metadata(library.journal_dir().join(name)) {
+            meta.len().hash(&mut hasher);
+            meta.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+                .hash(&mut hasher);
+        }
+    }
+    let mut entries: Vec<(String, u64, u128)> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir(library.trash_sidecar_dir()) {
+        for entry in dir.flatten() {
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            entries.push((
+                entry.file_name().to_string_lossy().into_owned(),
+                meta.len(),
+                mtime,
+            ));
+        }
+    }
+    entries.sort();
+    for entry in entries {
+        entry.hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+fn cached_trash_list(library: &Library) -> Result<Value> {
+    let key = library.root().to_string_lossy().into_owned();
+    let stamp = trash_cache_stamp(library);
+    if let Ok(cache) = trash_cache().lock()
+        && let Some((cached_stamp, value)) = cache.get(&key)
+        && *cached_stamp == stamp
+    {
+        return Ok(value.clone());
+    }
+    let items = portable_trash::active_sidecars(library)?;
+    let value = json!({ "items": items });
+    if let Ok(mut cache) = trash_cache().lock() {
+        cache.insert(key, (stamp, value.clone()));
+    }
+    Ok(value)
+}
+
+fn empty_dirs_cache_path(library: &Library) -> PathBuf {
+    library.state_dir().join("empty-dirs-cache.json")
+}
+
+fn preview_empty_dirs_cached(library: &Library) -> Result<Value> {
+    let revision = library.read_revision()?;
+    let journal_stamp = std::fs::metadata(library.journal_dir().join("entries.jsonl"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stamp = format!("{revision}:{journal_stamp}");
+    let path = empty_dirs_cache_path(library);
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(value) = serde_json::from_str::<Value>(&text)
+        && value.get("stamp").and_then(Value::as_str) == Some(stamp.as_str())
+        && let Some(report) = value.get("report")
+    {
+        return Ok(report.clone());
+    }
+    let report = sift_media_core::empty_dirs::preview_empty_dirs(library.root())?;
+    let report_value = serde_json::to_value(&report)?;
+    let cache = json!({ "stamp": stamp, "report": report_value });
+    let _ = std::fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string_pretty(&cache)?),
+    );
+    Ok(report_value)
+}
+
+fn invalidate_empty_dirs_cache(library: &Library) {
+    let _ = std::fs::remove_file(empty_dirs_cache_path(library));
+}
+
 fn plan_summary(library: &Library, plan: &PlanFile) -> Result<Value> {
     let revision = library.read_revision()?;
     let count = |action: PlanAction| plan.items.iter().filter(|i| i.action == action).count();
     let stale = plan.status == PlanStatus::Sealed && plan.base_revision != revision;
+    let cleanup_active = plan.exact_cleanup_active();
+    let clean = clean_summary(plan, cleanup_active);
+    let restored = plan
+        .restore
+        .as_ref()
+        .map(|body| {
+            body.items
+                .iter()
+                .filter(|item| item.action == PlanAction::Move)
+                .count()
+        })
+        .unwrap_or(0);
+    let user_excluded = plan
+        .items
+        .iter()
+        .filter(|item| {
+            item.action == PlanAction::Exclude
+                && !(cleanup_active && item.reason == "duplicate.cleanup")
+        })
+        .count();
     Ok(json!({
         "plan_id": plan.plan_id,
         "kind": plan.kind,
@@ -446,13 +410,40 @@ fn plan_summary(library: &Library, plan: &PlanFile) -> Result<Value> {
         "groups": plan.groups.len(),
         "items": plan.items.len(),
         "moves": count(PlanAction::Move),
-        "copies": count(PlanAction::Copy),
+        "restored": restored,
         "skips": count(PlanAction::Skip),
-        "excluded": count(PlanAction::Exclude),
+        "excluded": user_excluded,
         "in_place": count(PlanAction::InPlace),
         "blocked": count(PlanAction::Blocked),
+        "duplicates": clean,
         "warnings": plan.warnings,
     }))
+}
+
+fn clean_summary(plan: &PlanFile, active: bool) -> Value {
+    let Some(clean) = plan.clean.as_ref() else {
+        return Value::Null;
+    };
+    if !active {
+        return json!({
+            "active": false,
+            "groups": 0,
+            "copies": 0,
+            "bytes": 0,
+        });
+    }
+    let groups = clean
+        .items
+        .iter()
+        .map(|item| item.group_id.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    json!({
+        "active": true,
+        "groups": groups,
+        "copies": clean.items.len(),
+        "bytes": clean.bytes,
+    })
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -469,11 +460,7 @@ struct EditPayload {
     #[serde(default)]
     rename_groups: Vec<(String, String)>,
     #[serde(default)]
-    merge_groups: Vec<(Vec<String>, String)>,
-    #[serde(default)]
-    split_groups: Vec<String>,
-    #[serde(default)]
-    day_names: Vec<(String, Option<String>)>,
+    remove_exact_duplicates: Option<bool>,
 }
 
 impl From<EditPayload> for EditRequest {
@@ -484,9 +471,7 @@ impl From<EditPayload> for EditRequest {
             skip_groups: value.skip_groups,
             unskip_groups: value.unskip_groups,
             rename_groups: value.rename_groups,
-            merge_groups: value.merge_groups,
-            split_groups: value.split_groups,
-            day_names: value.day_names,
+            remove_exact_duplicates: value.remove_exact_duplicates,
         }
     }
 }
@@ -567,8 +552,8 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     Library::open(&info.root).and_then(|library| {
-                        let plan = load_stored_plan(&library, plan_id)?;
-                        plan_summary(&library, &plan)
+                        let session = load_stored_plan_shared(&library, plan_id)?;
+                        plan_summary(&library, session.plan.as_ref())
                     })
                 }
                 "plan.groups" => {
@@ -585,29 +570,35 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
-                        let plan = load_stored_plan(&library, plan_id)?;
+                        let session = load_stored_plan_shared(&library, plan_id)?;
+                        let plan = &*session.plan;
                         let total = plan.groups.len();
                         let start = cursor.min(total);
                         let end = start.saturating_add(limit).min(total);
                         let groups: Vec<Value> = plan.groups[start..end]
                             .iter()
                             .map(|group| {
-                                let items: Vec<_> = plan
-                                    .items
+                                let items: Vec<_> = session
+                                    .group_indices(&group.group_id)
                                     .iter()
-                                    .filter(|item| {
-                                        item.group_id.as_deref() == Some(group.group_id.as_str())
-                                    })
+                                    .filter_map(|&idx| plan.items.get(idx))
                                     .collect();
                                 let size_bytes: u64 = items.iter().map(|item| item.size).sum();
                                 let has_attention = items
                                     .iter()
                                     .any(|item| matches!(item.action, PlanAction::Blocked));
+                                let active_count = items
+                                    .iter()
+                                    .filter(|item| {
+                                        !(item.action == PlanAction::Exclude
+                                            && item.reason == "duplicate.cleanup")
+                                    })
+                                    .count();
                                 json!({
                                     "group_id": group.group_id,
                                     "label": group.label,
                                     "destination": group.destination,
-                                    "item_count": group.item_count,
+                                    "item_count": active_count,
                                     "size_bytes": size_bytes,
                                     "editable": group.editable,
                                     "mergeable": group.mergeable,
@@ -639,21 +630,30 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         }
                     };
                     Library::open(&info.root).and_then(|library| {
-                        let plan = load_stored_plan(&library, plan_id)?;
-                        let all: Vec<_> = plan
-                            .items
-                            .iter()
-                            .filter(|item| {
-                                group.is_none_or(|g| item.group_id.as_deref() == Some(g))
-                            })
-                            .collect();
-                        let total = all.len();
-                        let start = cursor.min(total);
-                        let end = start.saturating_add(limit).min(total);
-                        let items: Vec<Value> = all[start..end]
-                            .iter()
-                            .map(|item| serde_json::to_value(item))
-                            .collect::<std::result::Result<_, _>>()?;
+                        let session = load_stored_plan_shared(&library, plan_id)?;
+                        let plan = &*session.plan;
+                        let items: Vec<Value>;
+                        let total: usize;
+                        let end: usize;
+                        if let Some(group_id) = group {
+                            let indices = session.group_indices(group_id);
+                            total = indices.len();
+                            let start = cursor.min(total);
+                            end = start.saturating_add(limit).min(total);
+                            items = indices[start..end]
+                                .iter()
+                                .filter_map(|&idx| plan.items.get(idx))
+                                .map(serde_json::to_value)
+                                .collect::<std::result::Result<_, _>>()?;
+                        } else {
+                            total = plan.items.len();
+                            let start = cursor.min(total);
+                            end = start.saturating_add(limit).min(total);
+                            items = plan.items[start..end]
+                                .iter()
+                                .map(serde_json::to_value)
+                                .collect::<std::result::Result<_, _>>()?;
+                        }
                         Ok(json!({
                             "plan_id": plan.plan_id,
                             "total": total,
@@ -787,17 +787,61 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         plan_summary(&library, &plan)
                     })
                 })(),
-                "duplicate.groups" => {
+                "duplicate.groups" => (|| -> Result<Value> {
                     let plan_id = request
                         .payload
                         .get("plan_id")
                         .and_then(Value::as_str)
                         .unwrap_or("");
+                    let (cursor, limit) = cursor_limit(&request.payload, 20)?;
+                    let copies_cursor = request
+                        .payload
+                        .get("copies_cursor")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    let copies_limit = request
+                        .payload
+                        .get("copies_limit")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(50) as usize;
+                    let only_group = request.payload.get("group_id").and_then(Value::as_str);
                     Library::open(&info.root).and_then(|library| {
-                        let groups = duplicate::list_review_groups(&library, plan_id)?;
-                        Ok(json!({ "plan_id": plan_id, "groups": groups }))
+                        let all = duplicate::list_review_groups(&library, plan_id)?;
+                        let total = all.len();
+                        let selected: Vec<_> = if let Some(gid) = only_group {
+                            all.into_iter().filter(|g| g.group_id == gid).collect()
+                        } else {
+                            let start = cursor.min(total);
+                            let end = start.saturating_add(limit).min(total);
+                            all.into_iter().skip(start).take(end - start).collect()
+                        };
+                        let groups: Vec<Value> = selected
+                            .into_iter()
+                            .map(|group| {
+                                let copy_total = group.copies.len();
+                                let cstart = copies_cursor.min(copy_total);
+                                let cend = cstart.saturating_add(copies_limit).min(copy_total);
+                                json!({
+                                    "group_id": group.group_id,
+                                    "kind": group.kind,
+                                    "review_only": group.review_only,
+                                    "keeper": group.keeper,
+                                    "copies": group.copies[cstart..cend],
+                                    "copy_total": copy_total,
+                                    "copies_next_cursor": (cend < copy_total).then_some(cend),
+                                })
+                            })
+                            .collect();
+                        let end = cursor.saturating_add(groups.len()).min(total);
+                        Ok(json!({
+                            "plan_id": plan_id,
+                            "total": total,
+                            "cursor": cursor,
+                            "next_cursor": (end < total).then_some(end),
+                            "groups": groups,
+                        }))
                     })
-                }
+                })(),
                 "duplicate.decide" => (|| -> Result<Value> {
                     let plan_id = request
                         .payload
@@ -847,10 +891,9 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         plan_summary(&library, &plan)
                     })
                 }
-                "trash.list" => Library::open(&info.root).and_then(|library| {
-                    let items = portable_trash::active_sidecars(&library)?;
-                    Ok(json!({ "items": items }))
-                }),
+                "trash.list" => {
+                    Library::open(&info.root).and_then(|library| cached_trash_list(&library))
+                }
                 "trash.preview" => (|| -> Result<Value> {
                     let ids: Option<Vec<String>> = request
                         .payload
@@ -877,169 +920,6 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         Ok(serde_json::to_value(report)?)
                     })
                 })(),
-                "one_by_one.options" => {
-                    let include_sorted = one_by_one_state()
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.get(&handle).map(|v| v.include_sorted))
-                        .unwrap_or(false);
-                    Library::open(&info.root).and_then(|library| {
-                        let default_count = one_by_one_queue(&library, false, &[]).map(|q| q.len()).unwrap_or(0);
-                        let sorted_count = one_by_one_queue(&library, true, &[]).map(|q| q.len()).unwrap_or(0);
-                        let slots: Vec<Value> = library.meta().one_by_one_slots.iter().map(|slot| {
-                            json!({
-                                "name": slot.name,
-                                "path": slot.path,
-                                "external": slot.scope == sift_media_core::plan::PathScope::External,
-                            })
-                        }).collect();
-                        Ok(json!({
-                            "include_sorted": include_sorted,
-                            "default_queue_count": default_count,
-                            "sorted_queue_count": sorted_count,
-                            "slots": slots,
-                            "max_slots": 10,
-                        }))
-                    })
-                }
-                "one_by_one.set_include_sorted" => {
-                    let enabled = request.payload.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-                    if let Ok(mut states) = one_by_one_state().lock() {
-                        states.entry(handle).or_insert(OneByOneState {
-                            include_sorted: enabled,
-                            session: None,
-                            finished: false,
-                            moved_count: 0,
-                            message: None,
-                        });
-                        if let Some(state) = states.get_mut(&handle) {
-                            state.include_sorted = enabled;
-                        }
-                    }
-                    return Response::ok(
-                        request.request_id.clone(),
-                        json!({ "include_sorted": enabled }),
-                    )
-                    .to_json();
-                }
-                "one_by_one.start" => (|| -> Result<Value> {
-                    let include_sorted = one_by_one_state()
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.get(&handle).map(|v| v.include_sorted))
-                        .unwrap_or(false);
-                    Library::open_for_write(&info.root).and_then(|library| {
-                        let session = OneByOneSession::new(library, include_sorted, Vec::new())?;
-                        let mut states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
-                        let state = states.entry(handle).or_insert(OneByOneState {
-                            include_sorted,
-                            session: None,
-                            finished: false,
-                            moved_count: 0,
-                            message: None,
-                        });
-                        state.session = Some(session);
-                        state.finished = false;
-                        state.message = None;
-                        Ok(one_by_one_session_json(state))
-                    })
-                })(),
-                "one_by_one.session" => (|| -> Result<Value> {
-                    let states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
-                    let state = states.get(&handle).map(one_by_one_session_json).unwrap_or_else(|| json!({
-                        "active": false, "current": null, "position": 0, "total": 0,
-                        "moved_count": 0, "can_undo_last": false, "finished": false, "message": null
-                    }));
-                    Ok(state)
-                })(),
-                "one_by_one.move" | "one_by_one.not_needed" | "one_by_one.skip" | "one_by_one.previous" | "one_by_one.undo_last" | "one_by_one.finish" => (|| -> Result<Value> {
-                    let mut states = one_by_one_state().lock().map_err(|_| coded(ErrorCode::Internal, "one by one state lock"))?;
-                    let state = states.entry(handle).or_insert(OneByOneState {
-                        include_sorted: false,
-                        session: None,
-                        finished: false,
-                        moved_count: 0,
-                        message: None,
-                    });
-                    let result: Result<()> = (|| {
-                        match request.op.as_str() {
-                            "one_by_one.finish" => {
-                                if let Some(session) = state.session.as_mut() {
-                                    state.moved_count = session.live_count();
-                                    session.done()?;
-                                }
-                                state.session = None;
-                                state.finished = true;
-                                state.message = Some("Finished One by one.".into());
-                            }
-                            _ => {
-                                let session = state.session.as_mut().ok_or_else(|| coded(ErrorCode::Conflict, "no active One by one session"))?;
-                                match request.op.as_str() {
-                                    "one_by_one.move" => {
-                                        let slot = request.payload.get("slot").and_then(Value::as_str);
-                                        session.move_to(slot, false)?;
-                                    }
-                                    "one_by_one.not_needed" => { session.move_to(None, true)?; }
-                                    "one_by_one.skip" => { session.next(); }
-                                    "one_by_one.previous" => { session.back(); }
-                                    "one_by_one.undo_last" => { session.undo_last()?; }
-                                    _ => {}
-                                }
-                            }
-                        }
-                        Ok(())
-                    })();
-                    if let Err(err) = result {
-                        state.message = Some(err.to_string());
-                    }
-                    Ok(one_by_one_session_json(state))
-                })(),
-                "one_by_one.add_slot" | "one_by_one.remove_slot" => {
-                    let name = request.payload.get("name").and_then(Value::as_str).unwrap_or("");
-                    Library::open_for_write(&info.root).and_then(|mut library| {
-                        if request.op == "one_by_one.add_slot" {
-                            let path = request.payload.get("path").and_then(Value::as_str).unwrap_or("");
-                            library.add_one_by_one_slot(name, path)?;
-                        } else {
-                            library.remove_one_by_one_slot(name)?;
-                        }
-                        Ok(json!({ "ok": true }))
-                    })
-                }
-                "semantic.index" | "semantic.groups" | "semantic.materialize" => semantic_op(&info, &op, &request.payload),
-                "busy_days.list" => {
-                    Library::open(&info.root).and_then(|library| {
-                        let (files, _) = source_scan::media_sources(&library, false)?;
-                        let months = [
-                            "January", "February", "March", "April", "May", "June",
-                            "July", "August", "September", "October", "November", "December",
-                        ];
-                        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-                        for file in files {
-                            if file.kind == "image" {
-                                if let Some(date) = file.date {
-                                    *counts.entry(date).or_default() += 1;
-                                }
-                            }
-                        }
-                        let mut days = Vec::new();
-                        for (date, photos) in counts {
-                            if photos < 11 {
-                                continue;
-                            }
-                            let (year, month, _day) = sift_media_core::dates::parse_ymd(&date).ok_or_else(|| {
-                                coded(ErrorCode::InvalidInput, format!("invalid date {date}"))
-                            })?;
-                            let month_name = months.get(month.saturating_sub(1) as usize).copied().unwrap_or("Month");
-                            days.push(json!({
-                                "date": date,
-                                "photo_count": photos,
-                                "folder_preview": format!("Sift/Dates/SmartDays/{year}/{month:02}-{month_name}"),
-                            }));
-                        }
-                        Ok(json!({ "days": days }))
-                    })
-                }
                 "trash.restore.plan" => (|| -> Result<Value> {
                     let ids: Vec<String> = request
                         .payload
@@ -1053,6 +933,15 @@ pub fn call(handle: u64, request_json: &str) -> String {
                         plan_summary(&library, &plan)
                     })
                 })(),
+                "library.empty_dirs.preview" => Library::open(&info.root)
+                    .and_then(|library| preview_empty_dirs_cached(&library)),
+                "library.empty_dirs.clean" => {
+                    Library::open_for_write(&info.root).and_then(|library| {
+                        let report = sift_media_core::empty_dirs::clean_empty_dirs(library.root())?;
+                        invalidate_empty_dirs_cache(&library);
+                        Ok(serde_json::to_value(report)?)
+                    })
+                }
                 _ => Err(coded(
                     ErrorCode::InvalidInput,
                     format!("unknown operation: {op}"),
@@ -1112,7 +1001,17 @@ fn undo_apply_job(
         .items
         .iter()
         .filter(|i| i.action == PlanAction::Move)
-        .count();
+        .count()
+        + plan
+            .restore
+            .as_ref()
+            .map(|body| {
+                body.items
+                    .iter()
+                    .filter(|i| i.action == PlanAction::Move)
+                    .count()
+            })
+            .unwrap_or(0);
     let cancel = job.cancel.clone();
     let progress_job = Arc::clone(&job);
     let progress = Progress::events("undo.apply", &info.cache_dir, cancel, move |event| {
@@ -1150,9 +1049,16 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
         }
     };
     let spawned = match request.op.as_str() {
-        "library.scan" => session::spawn_job(handle, stage, move |_job, info| {
+        "library.scan" => session::spawn_job(handle, stage, move |job, info| {
             let library = Library::open_for_write(&info.root)?;
-            let summary = scan_library(&library, &info.cache_dir)?;
+            let progress_job = Arc::clone(&job);
+            let progress = Progress::events(
+                "library.scan",
+                &info.cache_dir,
+                job.cancel.clone(),
+                move |event| progress_job.update_progress(&event),
+            );
+            let summary = scan_library_with_progress(&library, &info.cache_dir, Some(&progress))?;
             serde_json::to_value(summary).map_err(Into::into)
         }),
         "plan.create" => {
@@ -1176,48 +1082,81 @@ pub fn start_job(handle: u64, request_json: &str) -> String {
                     return Response::from_anyhow(request.request_id, stage, &err).to_json();
                 }
             };
-            let day_names: BTreeMap<String, String> = request
-                .payload
-                .get("day_names")
-                .cloned()
-                .map(serde_json::from_value)
-                .transpose()
-                .unwrap_or_default()
-                .unwrap_or_default();
-            let gap_hours = request
-                .payload
-                .get("gap_hours")
-                .and_then(Value::as_u64)
-                .unwrap_or(6) as u32;
-            let min_files = request
-                .payload
-                .get("min_files")
-                .and_then(Value::as_u64)
-                .unwrap_or(10) as usize;
             let date_source = match request.payload.get("date_source").and_then(Value::as_str) {
                 Some("created") => FileDateSource::Created,
                 _ => FileDateSource::Modified,
             };
+            let include_exact_duplicates = request
+                .payload
+                .get("include_exact_duplicates")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             session::spawn_job(handle, stage, move |job, info| {
                 if job.cancel.is_cancelled() {
                     bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
                 }
+                let timing = std::env::var_os("SIFT_TIMING").is_some();
+                let started = std::time::Instant::now();
                 let library = Library::open_for_write(&info.root)?;
-                let plan = create_plan_for_mode_name(
+                if timing {
+                    eprintln!("sift timing open_library {:?}", started.elapsed());
+                }
+                let progress_job = Arc::clone(&job);
+                let progress = Progress::events(
+                    "plan.create",
+                    &info.cache_dir,
+                    job.cancel.clone(),
+                    move |event| progress_job.update_progress(&event),
+                );
+                let index_started = std::time::Instant::now();
+                let indexed =
+                    sift_media_core::library_scan::seed_index_cache(&library, &info.cache_dir);
+                if !indexed && include_exact_duplicates {
+                    scan_library_with_progress(&library, &info.cache_dir, Some(&progress))?;
+                    sift_media_core::library_scan::seed_index_cache(&library, &info.cache_dir);
+                }
+                if timing {
+                    eprintln!(
+                        "sift timing index {:?} reused={}",
+                        index_started.elapsed(),
+                        indexed
+                    );
+                }
+                let plan_started = std::time::Instant::now();
+                if job.cancel.is_cancelled() {
+                    bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
+                }
+                let mut plan = create_plan_for_mode_name_with_progress(
                     &library,
                     &mode_label,
                     Some(granularity),
                     layout,
-                    day_names.clone(),
-                    gap_hours,
-                    min_files,
                     date_source,
+                    Some(&progress),
                 )?;
                 if job.cancel.is_cancelled() {
                     bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
                 }
+                if timing {
+                    eprintln!("sift timing build_plan {:?}", plan_started.elapsed());
+                }
+                let dup_started = std::time::Instant::now();
+                if include_exact_duplicates {
+                    duplicate::attach_exact_duplicates(&library, &info.cache_dir, &mut plan)?;
+                }
+                if timing {
+                    eprintln!("sift timing duplicates {:?}", dup_started.elapsed());
+                }
+                if job.cancel.is_cancelled() {
+                    bail!(coded(ErrorCode::Cancelled, "plan creation stopped"));
+                }
+                let store_started = std::time::Instant::now();
                 store_new_plan(&library, &plan)?;
-                plan_summary(&library, &plan)
+                let summary = plan_summary(&library, &plan);
+                if timing {
+                    eprintln!("sift timing store_summary {:?}", store_started.elapsed());
+                }
+                summary
             })
         }
         "plan.apply" => {

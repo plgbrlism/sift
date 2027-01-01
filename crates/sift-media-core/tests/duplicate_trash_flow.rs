@@ -9,8 +9,7 @@ use sift_media_core::journal::read_operations;
 use sift_media_core::library::Library;
 use sift_media_core::paths::RelPath;
 use sift_media_core::plan::{
-    DedupFileRef, DedupGroup, DedupPlanBody, DedupThresholds, PlanFile, PlanStatus,
-    load_stored_plan, store_new_plan,
+    DedupFileRef, DedupGroup, DedupPlanBody, PlanFile, PlanStatus, load_stored_plan, store_new_plan,
 };
 use sift_media_core::plan_apply::apply_plan;
 use sift_media_core::portable_trash::{self, TrashState};
@@ -89,7 +88,7 @@ fn exact_copy_moves_to_portable_trash_and_undo_restores() {
     assert_eq!(clean_body.items.len(), 1);
     let item = &clean_body.items[0];
     assert_eq!(item.source.as_str(), "Pictures/b.jpg");
-    assert!(item.trash_path.as_str().starts_with("Sift/Trash/tr-"));
+    assert!(item.trash_path.as_str().starts_with(".sift/Trash/tr-"));
     assert!(!root.join("Pictures/b.jpg").exists());
     assert_eq!(
         fs::read(root.join("Pictures/a.jpg")).unwrap(),
@@ -137,12 +136,10 @@ fn review_change_stales_clean_plan_and_keeper_is_protected() {
     let root = tmp("keeper");
     fs::write(root.join("Pictures/a.jpg"), b"same").unwrap();
     fs::write(root.join("Pictures/b.jpg"), b"same").unwrap();
-    fs::write(root.join("Pictures/c.jpg"), b"different").unwrap();
     Library::init(&root, None, "UTC").unwrap();
     let lib = Library::open_for_write(&root).unwrap();
     let a = ref_for(&root, "Pictures/a.jpg");
     let b = ref_for(&root, "Pictures/b.jpg");
-    let c = ref_for(&root, "Pictures/c.jpg");
     let exact = DedupGroup {
         group_id: "g-exact".into(),
         kind: "exact".into(),
@@ -151,107 +148,51 @@ fn review_change_stales_clean_plan_and_keeper_is_protected() {
         copies: vec![b.clone()],
         review_only: false,
     };
-    let similar = DedupGroup {
-        group_id: "g-similar".into(),
-        kind: "similar".into(),
-        hash: b.hash.clone(),
-        keeper: b.clone(),
-        copies: vec![c.clone()],
-        review_only: true,
-    };
     let body = DedupPlanBody {
         policy_version: 1,
-        algorithm_version: 2,
-        kinds: vec!["exact".into(), "similar".into()],
+        algorithm_version: 1,
+        kinds: vec!["exact".into()],
         scan_roots: vec![".".into()],
-        thresholds: DedupThresholds::default(),
-        files_in_groups: 4,
+        files_in_groups: 2,
         copies: 1,
         bytes_reclaimable: b.size,
-        groups: vec![exact, similar],
+        groups: vec![exact],
     };
     let dedup = PlanFile::new_dedup(&lib.meta().library_id, 0, body, vec![]).unwrap();
     store_new_plan(&lib, &dedup).unwrap();
     let views = list_review_groups(&lib, &dedup.plan_id).unwrap();
-    let protected = views[0]
+    let copy = views[0]
         .copies
         .iter()
         .find(|c| c.path.as_str() == "Pictures/b.jpg")
         .unwrap();
-    assert!(protected.protected_keeper);
-    assert_eq!(protected.effective, DecisionState::Keep);
-    let b_path = RelPath::parse("Pictures/b.jpg").unwrap();
+    assert!(!copy.protected_keeper);
+    let keeper_path = RelPath::parse("Pictures/a.jpg").unwrap();
     assert!(
         update_review_decisions(
             &lib,
             &dedup.plan_id,
-            &[(b_path.clone(), DecisionState::Remove)]
+            &[(keeper_path, DecisionState::Remove)]
         )
         .is_err()
     );
-    let c_path = RelPath::parse("Pictures/c.jpg").unwrap();
+    let b_path = RelPath::parse("Pictures/b.jpg").unwrap();
     update_review_decisions(
         &lib,
         &dedup.plan_id,
-        &[(c_path.clone(), DecisionState::Remove)],
+        &[(b_path.clone(), DecisionState::Remove)],
     )
     .unwrap();
     let clean = create_clean_plan(&lib, &dedup.plan_id).unwrap();
     let items = &clean.clean.as_ref().unwrap().items;
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].source.as_str(), "Pictures/c.jpg");
-    assert!(items.iter().all(|i| i.source.as_str() != "Pictures/b.jpg"));
-    assert_eq!(fs::read(root.join("Pictures/b.jpg")).unwrap(), b"same");
-    assert_eq!(fs::read(root.join("Pictures/a.jpg")).unwrap(), b"same");
+    assert_eq!(items[0].source.as_str(), "Pictures/b.jpg");
     // Review change after clean plan invalidates it before any move.
-    update_review_decisions(&lib, &dedup.plan_id, &[(c_path, DecisionState::Keep)]).unwrap();
+    update_review_decisions(&lib, &dedup.plan_id, &[(b_path, DecisionState::Keep)]).unwrap();
     let err = apply_plan(&lib, &clean.plan_id).unwrap_err();
     assert!(format!("{err:#}").contains("stale") || format!("{err:#}").contains("review"));
-    assert_eq!(fs::read(root.join("Pictures/c.jpg")).unwrap(), b"different");
+    assert_eq!(fs::read(root.join("Pictures/b.jpg")).unwrap(), b"same");
     assert!(portable_trash::list_sidecars(&lib).unwrap().is_empty());
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn near_duplicate_undecided_stays_and_explicit_remove_moves() {
-    let root = tmp("near");
-    let pattern = |w: u32, h: u32| {
-        image::RgbaImage::from_fn(w, h, |x, y| {
-            let nx = x * 255 / (w - 1);
-            let ny = y * 255 / (h - 1);
-            let checker = ((x * 8 / w) + (y * 8 / h)) % 2 == 0;
-            let base = if checker { 170 } else { 70 };
-            image::Rgba([
-                (base + nx / 5) as u8,
-                (base + ny / 7) as u8,
-                (255 - ny / 3) as u8,
-                255,
-            ])
-        })
-    };
-    pattern(64, 64).save(root.join("Pictures/a.png")).unwrap();
-    pattern(48, 48).save(root.join("Pictures/b.png")).unwrap();
-    Library::init(&root, None, "UTC").unwrap();
-    let cache = root.join("cache");
-    let lib = Library::open_for_write(&root).unwrap();
-    let dedup = create_dedup_plan(&lib, &cache, &["similar".to_string()]).unwrap();
-    let groups = dedup.dedup.as_ref().unwrap().groups.clone();
-    assert!(!groups.is_empty());
-    let clean = create_clean_plan(&lib, &dedup.plan_id).unwrap();
-    assert!(clean.clean.as_ref().unwrap().items.is_empty());
-    let copy = groups[0].copies[0].path.clone();
-    update_review_decisions(
-        &lib,
-        &dedup.plan_id,
-        &[(copy.clone(), DecisionState::Remove)],
-    )
-    .unwrap();
-    let clean = create_clean_plan(&lib, &dedup.plan_id).unwrap();
-    assert_eq!(clean.clean.as_ref().unwrap().items.len(), 1);
-    assert_eq!(clean.clean.as_ref().unwrap().items[0].source, copy);
-    let report = apply_plan(&lib, &clean.plan_id).unwrap();
-    assert_eq!(report.failed, 0);
-    assert_eq!(report.moved, 1);
     let _ = fs::remove_dir_all(root);
 }
 
@@ -260,7 +201,7 @@ fn empty_trash_requires_confirmation_and_ignores_unrecorded_files() {
     let (root, lib, cache) = setup_exact("empty");
     let (_dedup, _clean, op_id) = clean_one(&lib, &cache);
     let item = portable_trash::list_sidecars(&lib).unwrap()[0].clone();
-    let unrecorded = root.join("Sift/Trash/unrecorded.txt");
+    let unrecorded = root.join(".sift/Trash/unrecorded.txt");
     fs::write(&unrecorded, b"keep-me").unwrap();
     let preview = preview_empty_trash(&lib, None).unwrap();
     assert_eq!(preview.items, 1);
@@ -415,7 +356,7 @@ fn same_basename_copies_get_distinct_trash_paths() {
     assert_eq!(items[1].trash_path.file_name(), "a.jpg");
     assert_ne!(items[0].trash_id, items[1].trash_id);
     let report = apply_plan(&lib, &clean.plan_id).unwrap();
-    assert_eq!(report.moved, 2);
+    assert_eq!(report.moved, 2, "{:?}", report.errors);
     assert_eq!(portable_trash::list_sidecars(&lib).unwrap().len(), 2);
     assert_eq!(
         fs::read(root.join("Pictures/0/a.jpg")).unwrap(),
@@ -524,7 +465,7 @@ fn no_legacy_os_trash_record_is_imported_or_emptied() {
     let legacy_dir = root.join("legacy-os-state");
     fs::create_dir_all(&legacy_dir).unwrap();
     fs::write(legacy_dir.join("trash-record.json"), b"legacy").unwrap();
-    let unrecorded = root.join("Sift/Trash/legacy-os-file.jpg");
+    let unrecorded = root.join(".sift/Trash/legacy-os-file.jpg");
     fs::create_dir_all(unrecorded.parent().unwrap()).unwrap();
     fs::write(&unrecorded, b"legacy-media").unwrap();
     assert!(preview_empty_trash(&lib, None).unwrap().items == 0);

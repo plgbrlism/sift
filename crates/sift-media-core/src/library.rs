@@ -41,6 +41,7 @@ pub struct LibraryMeta {
     pub managed_tree: String,
     pub state_dir: String,
     pub defaults: LibraryDefaults,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub one_by_one_slots: Vec<OneByOneSlot>,
 }
 
@@ -71,6 +72,40 @@ pub struct Library {
     _lock: Option<LibraryLock>,
 }
 
+fn migrate_legacy_state(root: &Path) -> Result<()> {
+    let state = root.join(".sift");
+    if state.join("library.json").is_file() {
+        return Ok(());
+    }
+    let legacy = root.join("Sift").join(".sift");
+    if !legacy.join("library.json").is_file() {
+        return Ok(());
+    }
+    fs::rename(&legacy, &state).with_context(|| {
+        format!(
+            "migrate library state {} -> {}",
+            legacy.display(),
+            state.display()
+        )
+    })?;
+    let meta_path = state.join("library.json");
+    let text = fs::read_to_string(&meta_path)?;
+    let mut value: serde_json::Value = serde_json::from_str(&text)?;
+    value["managed_tree"] = serde_json::Value::String(".sift".into());
+    value["state_dir"] = serde_json::Value::String(".sift".into());
+    fsutil::atomic_write(
+        &meta_path,
+        format!("{}\n", serde_json::to_string_pretty(&value)?).as_bytes(),
+    )?;
+    let old_sidecars = state.join("trash");
+    let new_sidecars = state.join("trash-sidecars");
+    if old_sidecars.is_dir() && !new_sidecars.exists() {
+        let _ = fs::rename(&old_sidecars, &new_sidecars);
+    }
+    let _ = fs::remove_dir(root.join("Sift"));
+    Ok(())
+}
+
 impl Library {
     pub fn init(root: &Path, name: Option<&str>, time_zone: &str) -> Result<LibraryMeta> {
         validate_time_zone(time_zone)?;
@@ -86,8 +121,8 @@ impl Library {
         let root = root
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(root));
-        let managed = root.join("Sift");
-        let state = managed.join(".sift");
+        let managed = root.join(".sift");
+        let state = managed.clone();
         if managed.exists() {
             if state.join("library.json").is_file() {
                 return Err(coded(
@@ -125,8 +160,8 @@ impl Library {
             time_zone: time_zone.to_string(),
             created_at: now.clone(),
             updated_at: now,
-            managed_tree: "Sift".to_string(),
-            state_dir: "Sift/.sift".to_string(),
+            managed_tree: ".sift".to_string(),
+            state_dir: ".sift".to_string(),
             defaults: LibraryDefaults {
                 date_scheme: "week".to_string(),
                 layout: "flat".to_string(),
@@ -150,16 +185,17 @@ impl Library {
         let root = root
             .canonicalize()
             .unwrap_or_else(|_| fsutil::resolve_existing(root));
-        for rel in ["Sift", "Sift/.sift"] {
+        migrate_legacy_state(&root)?;
+        for rel in [".sift", ".sift/library.json"] {
             crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
         }
-        let state = root.join("Sift").join(".sift");
+        let state = root.join(".sift");
         let meta_path = state.join("library.json");
         if !meta_path.is_file() {
             bail!(coded(
                 ErrorCode::NotFound,
                 format!(
-                    "not a 1.0 library: {} has no Sift/.sift/library.json; run `sift library init {}` on an unowned folder",
+                    "not a 1.0 library: {} has no .sift/library.json; run `sift library init {}` on an unowned folder",
                     root.display(),
                     root.display()
                 )
@@ -196,22 +232,21 @@ impl Library {
                 format!("unsupported library state schema {}", meta.schema_version)
             ));
         }
-        if meta.managed_tree != "Sift" || meta.state_dir != "Sift/.sift" {
+        if meta.managed_tree != ".sift" || meta.state_dir != ".sift" {
             bail!(coded(
                 ErrorCode::InvalidInput,
                 "library state path fields are invalid"
             ));
         }
         for rel in [
-            "Sift",
-            "Sift/.sift",
-            "Sift/.sift/library.json",
-            "Sift/.sift/revision",
-            "Sift/.sift/plans",
-            "Sift/.sift/journal",
-            "Sift/.sift/review",
-            "Sift/.sift/trash",
-            "Sift/Trash",
+            ".sift",
+            ".sift/library.json",
+            ".sift/revision",
+            ".sift/plans",
+            ".sift/journal",
+            ".sift/review",
+            ".sift/trash-sidecars",
+            ".sift/Trash",
         ] {
             crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
         }
@@ -256,7 +291,7 @@ impl Library {
     }
 
     pub fn trash_sidecar_dir(&self) -> PathBuf {
-        self.state.join("trash")
+        self.state.join("trash-sidecars")
     }
 
     pub fn review_path(&self, dedup_digest: &str) -> Result<PathBuf> {
@@ -307,66 +342,6 @@ impl Library {
         fsutil::atomic_write(&self.state.join("library.json"), json.as_bytes())
     }
 
-    pub fn add_one_by_one_slot(&mut self, name: &str, path: &str) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() || name.len() > 60 || name.contains('/') || name.contains('\\') {
-            bail!(coded(
-                ErrorCode::InvalidInput,
-                "invalid One by one target name"
-            ));
-        }
-        if self.meta.one_by_one_slots.iter().any(|s| s.name == name) {
-            bail!(coded(
-                ErrorCode::InvalidInput,
-                format!("target already exists: {name}")
-            ));
-        }
-        if self.meta.one_by_one_slots.len() >= 10 {
-            bail!(coded(
-                ErrorCode::InvalidInput,
-                "One by one allows at most 10 targets"
-            ));
-        }
-        let raw = path.trim();
-        if raw.is_empty() {
-            bail!(coded(ErrorCode::InvalidInput, "target path is required"));
-        }
-        let path_buf = PathBuf::from(raw);
-        let scope = if path_buf.is_absolute() {
-            if !path_buf.is_dir() {
-                bail!(coded(
-                    ErrorCode::NotFound,
-                    "external target folder is missing"
-                ));
-            }
-            crate::plan::PathScope::External
-        } else {
-            let rel = crate::paths::RelPath::parse(raw)?;
-            if crate::paths::is_protected(&rel) {
-                bail!(coded(ErrorCode::InvalidInput, "target folder is protected"));
-            }
-            crate::plan::PathScope::Library
-        };
-        self.meta.one_by_one_slots.push(OneByOneSlot {
-            name: name.to_string(),
-            path: raw.to_string(),
-            scope,
-        });
-        self.save_meta()
-    }
-
-    pub fn remove_one_by_one_slot(&mut self, name: &str) -> Result<()> {
-        let before = self.meta.one_by_one_slots.len();
-        self.meta.one_by_one_slots.retain(|s| s.name != name);
-        if self.meta.one_by_one_slots.len() == before {
-            bail!(coded(
-                ErrorCode::NotFound,
-                format!("target not found: {name}")
-            ));
-        }
-        self.save_meta()
-    }
-
     pub fn to_absolute(&self, rel: &RelPath) -> PathBuf {
         rel.to_path(&self.root)
     }
@@ -405,16 +380,22 @@ pub fn inspect_library(root: &Path) -> Result<LibraryInspection> {
     let root = root
         .canonicalize()
         .unwrap_or_else(|_| fsutil::resolve_existing(root));
-    for rel in ["Sift", "Sift/.sift", "Sift/.sift/library.json"] {
-        crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
+    let state = if root.join(".sift").join("library.json").is_file() {
+        root.join(".sift")
+    } else {
+        root.join("Sift").join(".sift")
+    };
+    for rel in [".sift", ".sift/library.json"] {
+        if root.join(".sift").is_dir() {
+            crate::paths::ensure_no_symlink(&root, &RelPath::parse(rel)?)?;
+        }
     }
-    let state = root.join("Sift").join(".sift");
     let meta_path = state.join("library.json");
     if !meta_path.is_file() {
         bail!(coded(
             ErrorCode::NotFound,
             format!(
-                "not a 1.0 library: {} has no Sift/.sift/library.json; run `sift library init {}` on an unowned folder",
+                "not a 1.0 library: {} has no .sift/library.json; run `sift library init {}` on an unowned folder",
                 root.display(),
                 root.display()
             )

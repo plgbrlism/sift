@@ -106,28 +106,50 @@ impl DatePolicy {
     pub fn resolve(&self, path: &std::path::Path, kind: Kind) -> Capture {
         match kind {
             Kind::Image => {
-                if let Some(capture) = self.exif_capture(path) {
+                let exif = File::open(path).ok().and_then(|file| {
+                    let mut reader = BufReader::new(file);
+                    Reader::new().read_from_container(&mut reader).ok()
+                });
+                if let Some(capture) = exif.as_ref().and_then(|e| self.capture_from_exif(e)) {
                     return capture;
                 }
             }
             Kind::Video => {
-                if let Some(secs) = crate::video::mp4_creation_secs(path)
-                    && let Ok(ts) = Timestamp::from_second(i64::try_from(secs).unwrap_or(i64::MAX))
+                if let Some(secs) = crate::probe::mp4_creation_secs(path)
+                    && let Some(capture) = self.capture_from_video_secs(secs)
                 {
-                    let local = ts.to_zoned_datetime(self.zone.clone());
-                    let date = local.date().to_string();
-                    if date >= self.metadata_min && date <= self.tomorrow {
-                        let dt = local.datetime().to_string();
-                        let dt = dt.get(..19).unwrap_or(&dt).to_string();
-                        return Capture {
-                            date: Some(date),
-                            datetime: Some(dt),
-                            source: Some("video".into()),
-                        };
-                    }
+                    return capture;
                 }
             }
         }
+        self.finish_capture(path)
+    }
+
+    pub fn resolve_from_parts(
+        &self,
+        path: &std::path::Path,
+        kind: Kind,
+        exif: Option<&exif::Exif>,
+        mp4_secs: Option<u64>,
+    ) -> Capture {
+        match kind {
+            Kind::Image => {
+                if let Some(capture) = exif.and_then(|e| self.capture_from_exif(e)) {
+                    return capture;
+                }
+            }
+            Kind::Video => {
+                if let Some(secs) = mp4_secs
+                    && let Some(capture) = self.capture_from_video_secs(secs)
+                {
+                    return capture;
+                }
+            }
+        }
+        self.finish_capture(path)
+    }
+
+    fn finish_capture(&self, path: &std::path::Path) -> Capture {
         if let Some(capture) = self.filename_capture(path) {
             return capture;
         }
@@ -138,10 +160,23 @@ impl DatePolicy {
         }
     }
 
-    fn exif_capture(&self, path: &std::path::Path) -> Option<Capture> {
-        let file = File::open(path).ok()?;
-        let mut reader = BufReader::new(file);
-        let exif = Reader::new().read_from_container(&mut reader).ok()?;
+    pub fn capture_from_video_secs(&self, secs: u64) -> Option<Capture> {
+        let ts = Timestamp::from_second(i64::try_from(secs).unwrap_or(i64::MAX)).ok()?;
+        let local = ts.to_zoned_datetime(self.zone.clone());
+        let date = local.date().to_string();
+        if date < self.metadata_min || date > self.tomorrow {
+            return None;
+        }
+        let dt = local.datetime().to_string();
+        let dt = dt.get(..19).unwrap_or(&dt).to_string();
+        Some(Capture {
+            date: Some(date),
+            datetime: Some(dt),
+            source: Some("video".into()),
+        })
+    }
+
+    pub fn capture_from_exif(&self, exif: &exif::Exif) -> Option<Capture> {
         for tag in [Tag::DateTimeOriginal, Tag::DateTimeDigitized, Tag::DateTime] {
             let Some(field) = exif.get_field(tag, In::PRIMARY) else {
                 continue;

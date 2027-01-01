@@ -135,7 +135,7 @@ fn date_plan_apply_history_and_undo_share_state() {
     assert_eq!(job["result"]["state"], "applied");
     assert_eq!(job["result"]["moved"], 3);
     let operation_id = job["result"]["operation_id"].as_str().unwrap().to_string();
-    assert!(root.join("Sift/Dates/2024-01/IMG_20240101.jpg").is_file());
+    assert!(root.join("2024/01-January/IMG_20240101.jpg").is_file());
 
     let history = parse(protocol::call(
         handle,
@@ -191,4 +191,71 @@ fn date_plan_apply_history_and_undo_share_state() {
     assert_eq!(closed["result"]["closed"], true);
     fs::remove_dir_all(root).ok();
     fs::remove_dir_all(cache).ok();
+}
+
+#[test]
+fn combined_exact_duplicate_plan_is_additive() {
+    let root = temp_dir("dup-root");
+    let cache = temp_dir("dup-cache");
+    let opened = parse(protocol::open(
+        &json!({
+            "version":1,
+            "op":"library.init",
+            "payload":{
+                "root":root.display().to_string(),
+                "cache_dir":cache.display().to_string(),
+                "name":"Phone",
+                "time_zone":"UTC"
+            }
+        })
+        .to_string(),
+    ));
+    assert!(opened["ok"].as_bool().unwrap(), "{opened}");
+    let handle = opened["result"]["handle"].as_u64().unwrap();
+    fs::create_dir_all(root.join("Pictures")).unwrap();
+    fs::write(root.join("Pictures/a.jpg"), b"same").unwrap();
+    fs::write(root.join("Pictures/b.jpg"), b"same").unwrap();
+
+    let created = parse(protocol::start_job(
+        handle,
+        &json!({"version":1,"op":"plan.create","payload":{
+            "mode":"date.calendar","granularity":"year","layout":"flat",
+            "include_exact_duplicates":true
+        }})
+        .to_string(),
+    ));
+    assert!(created["ok"].as_bool().unwrap(), "{created}");
+    let job = wait_job(handle, created["result"]["job_id"].as_str().unwrap());
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(job["result"]["duplicates"]["active"], true);
+    assert_eq!(job["result"]["duplicates"]["copies"], 1);
+    let plan_id = job["result"]["plan_id"].as_str().unwrap().to_string();
+
+    let applied = parse(protocol::start_job(
+        handle,
+        &json!({"version":1,"op":"plan.apply","payload":{"plan_id":plan_id}}).to_string(),
+    ));
+    let job = wait_job(handle, applied["result"]["job_id"].as_str().unwrap());
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(job["result"]["duplicates"], 1);
+    assert!(!root.join("Pictures/b.jpg").exists());
+    let op = job["result"]["operation_id"].as_str().unwrap().to_string();
+
+    let undo = parse(protocol::call(
+        handle,
+        &json!({"version":1,"op":"undo.prepare","payload":{"operation_id":op}}).to_string(),
+    ));
+    assert!(undo["ok"].as_bool().unwrap(), "{undo}");
+    let undo_plan = undo["result"]["plan"]["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let applied = parse(protocol::start_job(
+        handle,
+        &json!({"version":1,"op":"plan.apply","payload":{"plan_id":undo_plan}}).to_string(),
+    ));
+    let job = wait_job(handle, applied["result"]["job_id"].as_str().unwrap());
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert!(root.join("Pictures/a.jpg").is_file());
+    assert!(root.join("Pictures/b.jpg").is_file());
 }

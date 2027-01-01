@@ -70,7 +70,6 @@ class ThemeUiTest {
                 SettingsScreen(
                     library = "Phone photos",
                     path = "/storage/emulated/0/Pictures",
-                    onTrash = {},
                     themePreferences = preferences,
                     onThemePreferences = { preferences = it },
                 )
@@ -83,7 +82,7 @@ class ThemeUiTest {
         rule.waitForIdle()
 
         assertEquals(ThemeMode.Dark, preferences.mode)
-        assertEquals(SiftPalette.Fidelity, preferences.palette)
+        assertEquals(SiftPalette.TonalSpot, preferences.palette)
     }
 
     private data class ThemeColors(
