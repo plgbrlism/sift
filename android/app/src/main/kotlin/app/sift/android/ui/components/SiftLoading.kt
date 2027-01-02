@@ -49,17 +49,19 @@ fun MorphCookie(
     size: Dp,
     modifier: Modifier = Modifier,
     ringSweep: Float = 1f,
+    fillScale: Float = 1f,
 ) {
     val color = MaterialTheme.colorScheme.primary
     Canvas(modifier = modifier.size(size)) {
-        val stroke = (this.size.minDimension * 0.055f).coerceAtLeast(2.5f)
+        val unit = this.size.minDimension * fillScale
+        val stroke = (unit * 0.055f).coerceAtLeast(2.5f)
         val cubics = morph.asCubics(morphProgress)
         if (cubics.isEmpty()) return@Canvas
-        val scale = this.size.minDimension * 0.24f
+        val scale = unit * 0.24f
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val first = cubics.first()
-        val trailRadius = this.size.minDimension * 0.29f
+        val trailRadius = unit * 0.29f
         val trailSweep = 165f * ringSweep.coerceIn(0f, 1f)
         if (trailSweep > 0f) {
             drawArc(
@@ -128,18 +130,20 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = morphProgress,
             rotation = rotation,
-            size = 68.dp,
+            size = 44.dp,
             modifier = modifier,
             ringSweep = 1f,
+            fillScale = 68f / 44f,
         )
     } else {
         MorphCookie(
             morph = morph,
             morphProgress = progress.coerceIn(0f, 1f),
             rotation = progress * 180f,
-            size = 68.dp,
+            size = 44.dp,
             modifier = modifier,
             ringSweep = progress.coerceIn(0f, 1f),
+            fillScale = 68f / 44f,
         )
     }
 }
