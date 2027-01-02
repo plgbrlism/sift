@@ -54,8 +54,8 @@ fun MorphCookie(
     Canvas(modifier = modifier.size(size)) {
         val stroke = (this.size.minDimension * 0.07f).coerceAtLeast(3f)
         val cookieRadius = this.size.minDimension * 0.32f
-        val trailRadius = cookieRadius + stroke * 0.35f
-        val trailSweep = 105f * ringSweep.coerceIn(0f, 1f)
+        val trailRadius = cookieRadius * 0.98f
+        val trailSweep = 98f * ringSweep.coerceIn(0f, 1f)
         if (trailSweep > 0f) {
             drawArc(
                 color = color,
@@ -132,7 +132,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = morphProgress,
             rotation = rotation,
-            size = 42.dp,
+            size = 50.dp,
             modifier = modifier,
             ringSweep = 1f,
         )
@@ -141,7 +141,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = progress.coerceIn(0f, 1f),
             rotation = progress * 180f,
-            size = 42.dp,
+            size = 50.dp,
             modifier = modifier,
             ringSweep = progress.coerceIn(0f, 1f),
         )

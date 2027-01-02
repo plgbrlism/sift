@@ -165,6 +165,20 @@ fun DuplicateReviewScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    item(key = "workflow-hint") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Choose copies to remove. Then review the clean plan before anything moves to Trash.",
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     items(groups, key = { it.id }) { group ->
                         DuplicateGroupCard(
                             group = group,
@@ -347,7 +361,7 @@ private fun DuplicateThumbnail(
     ) {
         val selected = copy.effective
         val accent = when (selected) {
-            ReviewState.Remove -> MaterialTheme.colorScheme.error
+            ReviewState.Remove -> MaterialTheme.colorScheme.outline
             ReviewState.Keep -> MaterialTheme.colorScheme.primary
             ReviewState.Undecided -> null
         }
@@ -368,7 +382,7 @@ private fun DuplicateThumbnail(
             )
             if (selected == ReviewState.Remove) {
                 Box(
-                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(color = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError, shape = CircleShape) {
@@ -451,12 +465,12 @@ private fun CopyRow(
     val effective = copy.effective
     Surface(
         color = when (effective) {
-            ReviewState.Remove -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            ReviewState.Remove -> MaterialTheme.colorScheme.surfaceContainerHighest
             ReviewState.Keep -> MaterialTheme.colorScheme.secondaryContainer
             ReviewState.Undecided -> MaterialTheme.colorScheme.surface
         },
         border = when (effective) {
-            ReviewState.Remove -> BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+            ReviewState.Remove -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ReviewState.Keep -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
             ReviewState.Undecided -> null
         },

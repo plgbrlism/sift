@@ -233,11 +233,12 @@ private fun PullRefreshBox(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 6.dp)
+                    .padding(top = 20.dp)
                     .graphicsLayer {
                         alpha = reveal
                         scaleX = 0.75f + 0.25f * reveal
                         scaleY = 0.75f + 0.25f * reveal
+                        translationY = (1f - reveal) * -24f
                     },
             ) {
                 SmallMorphCookie(active = scanning, progress = reveal)
