@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -206,11 +205,7 @@ private fun PullRefreshBox(
     val scrollState = rememberScrollState()
     var pull by remember { mutableFloatStateOf(0f) }
     var gestureRefresh by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val threshold = with(density) { 96.dp.toPx() }
-    val maxDrop = with(density) {
-        (LocalConfiguration.current.screenHeightDp.dp * 0.10f).toPx()
-    }
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
     val currentScanning by rememberUpdatedState(scanning)
     val currentOnRescan by rememberUpdatedState(onRescan)
     LaunchedEffect(scanning) {
@@ -245,19 +240,23 @@ private fun PullRefreshBox(
         content(scrollState)
         if (pull > 0f || (scanning && gestureRefresh)) {
             val reveal = if (scanning) 1f else (pull / 1f).coerceIn(0f, 1f)
-            Box(
+            Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 12.dp)
                     .graphicsLayer {
                         alpha = reveal
                         scaleX = 0.75f + 0.25f * reveal
                         scaleY = 0.75f + 0.25f * reveal
-                        translationY = if (scanning) maxDrop else reveal * maxDrop
                     },
+                shape = androidx.compose.foundation.shape.CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp,
             ) {
-                SmallMorphCookie(active = scanning, progress = reveal)
+                Box(Modifier.padding(5.dp)) {
+                    SmallMorphCookie(active = scanning, progress = reveal)
+                }
             }
         }
     }
