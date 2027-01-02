@@ -59,7 +59,7 @@ fun MorphCookie(
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val first = cubics.first()
-        val trailRadius = this.size.minDimension * 0.34f
+        val trailRadius = this.size.minDimension * 0.29f
         val trailSweep = 165f * ringSweep.coerceIn(0f, 1f)
         if (trailSweep > 0f) {
             drawArc(

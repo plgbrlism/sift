@@ -209,7 +209,7 @@ private fun PullRefreshBox(
     val density = LocalDensity.current
     val threshold = with(density) { 96.dp.toPx() }
     val maxDrop = with(density) {
-        (LocalConfiguration.current.screenHeightDp.dp * 0.22f).toPx()
+        (LocalConfiguration.current.screenHeightDp.dp * 0.10f).toPx()
     }
     val currentScanning by rememberUpdatedState(scanning)
     val currentOnRescan by rememberUpdatedState(onRescan)
