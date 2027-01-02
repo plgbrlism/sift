@@ -52,31 +52,33 @@ fun MorphCookie(
 ) {
     val color = MaterialTheme.colorScheme.primary
     Canvas(modifier = modifier.size(size)) {
-        val stroke = (this.size.minDimension * 0.07f).coerceAtLeast(3f)
-        val cookieRadius = this.size.minDimension * 0.32f
-        val trailRadius = cookieRadius * 0.98f
-        val trailSweep = 98f * ringSweep.coerceIn(0f, 1f)
-        if (trailSweep > 0f) {
-            drawArc(
-                color = color,
-                startAngle = rotation - trailSweep,
-                sweepAngle = trailSweep,
-                useCenter = false,
-                topLeft = Offset(
-                    this.size.width / 2f - trailRadius,
-                    this.size.height / 2f - trailRadius,
-                ),
-                size = androidx.compose.ui.geometry.Size(trailRadius * 2f, trailRadius * 2f),
-                style = Stroke(stroke, cap = StrokeCap.Round),
-            )
-        }
+        val stroke = (this.size.minDimension * 0.075f).coerceAtLeast(3f)
         val cubics = morph.asCubics(morphProgress)
         if (cubics.isEmpty()) return@Canvas
         val scale = this.size.minDimension * 0.32f
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
-        val path = android.graphics.Path()
         val first = cubics.first()
+        val anchorAngle = Math.toDegrees(
+            kotlin.math.atan2(first.anchor0Y.toDouble(), first.anchor0X.toDouble())
+        ).toFloat() + rotation
+        val trailRadius = kotlin.math.hypot(
+            first.anchor0X.toDouble(),
+            first.anchor0Y.toDouble(),
+        ).toFloat() * scale
+        val trailSweep = 98f * ringSweep.coerceIn(0f, 1f)
+        if (trailSweep > 0f && trailRadius > 0f) {
+            drawArc(
+                color = color,
+                startAngle = anchorAngle - trailSweep,
+                sweepAngle = trailSweep,
+                useCenter = false,
+                topLeft = Offset(cx - trailRadius, cy - trailRadius),
+                size = androidx.compose.ui.geometry.Size(trailRadius * 2f, trailRadius * 2f),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        val path = android.graphics.Path()
         path.moveTo(cx + first.anchor0X * scale, cy + first.anchor0Y * scale)
         cubics.forEach { cubic ->
             path.cubicTo(

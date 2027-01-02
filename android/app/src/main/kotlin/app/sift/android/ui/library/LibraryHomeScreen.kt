@@ -118,27 +118,14 @@ fun LibraryHomeScreen(
             )
 
             if (recentLibraries.isNotEmpty()) {
-                Row(
+                PillGroup(
+                    options = recentLibraries,
+                    selected = recentLibraries.firstOrNull { it.selected },
+                    onSelect = { onSelectLibrary(it.path) },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PillGroup(
-                        options = recentLibraries,
-                        selected = recentLibraries.firstOrNull { it.selected },
-                        onSelect = { onSelectLibrary(it.path) },
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) { item, _ ->
-                        Icon(Icons.Rounded.Folder, contentDescription = null)
-                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    FilterChip(
-                        shapes = FilterChipDefaults.shapes(),
-                        selected = false,
-                        onClick = onChooseLibrary,
-                        leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                        label = { Text("Choose folder") },
-                    )
+                ) { item, _ ->
+                    Icon(Icons.Rounded.Folder, contentDescription = null)
+                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
