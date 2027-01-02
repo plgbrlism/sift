@@ -254,7 +254,7 @@ private fun PullRefreshBox(
                 tonalElevation = 2.dp,
                 shadowElevation = 4.dp,
             ) {
-                Box(Modifier.padding(5.dp)) {
+                Box(Modifier.padding(1.dp)) {
                     SmallMorphCookie(active = scanning, progress = reveal)
                 }
             }
