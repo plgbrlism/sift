@@ -6,12 +6,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -41,7 +55,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.sift.android.data.JobProgress
 import app.sift.android.ui.components.BlankScreenHeader
+import app.sift.android.ui.components.SmallMorphCookie
+import app.sift.android.ui.components.PillGroup
 import app.sift.android.ui.components.pressScale
 import app.sift.android.ui.model.LibraryChoiceUi
 import app.sift.android.ui.model.LibraryStatus
@@ -51,6 +68,7 @@ data class SorterViewState(
     val dateRule: String = "week",
     val includeAllFiles: Boolean = false,
     val scanning: Boolean = false,
+    val scanProgress: JobProgress? = null,
 )
 
 private data class DateRuleInfo(
@@ -79,19 +97,21 @@ fun LibraryHomeScreen(
     onToggleIncludeAll: (Boolean) -> Unit,
     onSort: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        BlankScreenHeader()
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    PullRefreshBox(scanning = sorter.scanning, onRescan = onRescan) {
+        Column(Modifier.fillMaxSize()) {
+            BlankScreenHeader()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             LibraryCard(
                 library = library,
                 scanning = sorter.scanning,
+                scanProgress = sorter.scanProgress,
                 onChooseLibrary = onChooseLibrary,
                 onStopScan = onStopScan,
                 onRescan = onRescan,
@@ -99,17 +119,18 @@ fun LibraryHomeScreen(
 
             if (recentLibraries.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    recentLibraries.forEach { item ->
-                        FilterChip(
-                            shapes = FilterChipDefaults.shapes(),
-                            selected = item.selected,
-                            onClick = { onSelectLibrary(item.path) },
-                            leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                            label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
+                    PillGroup(
+                        options = recentLibraries,
+                        selected = recentLibraries.firstOrNull { it.selected },
+                        onSelect = { onSelectLibrary(it.path) },
+                        modifier = Modifier.weight(1f, fill = false),
+                    ) { item, _ ->
+                        Icon(Icons.Rounded.Folder, contentDescription = null)
+                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilterChip(
                         shapes = FilterChipDefaults.shapes(),
@@ -132,18 +153,13 @@ fun LibraryHomeScreen(
                     title = "Sort by date",
                     detail = selected.detail,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    dateRules.forEach { rule ->
-                        FilterChip(
-                            shapes = FilterChipDefaults.shapes(),
-                            selected = sorter.dateRule == rule.key,
-                            onClick = { onSelectDateRule(rule.key) },
-                            label = { Text(rule.label) },
-                        )
-                    }
+                PillGroup(
+                    options = dateRules,
+                    selected = selected,
+                    onSelect = { onSelectDateRule(it.key) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { rule, _ ->
+                    Text(rule.label)
                 }
                 Text(
                     "Goes to ${selected.destination}",
@@ -171,6 +187,64 @@ fun LibraryHomeScreen(
             ) {
                 Text(if (sorter.scanning) "Scanning…" else "Sort")
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullRefreshBox(
+    scanning: Boolean,
+    onRescan: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    var pull by remember { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val currentScanning by rememberUpdatedState(scanning)
+    val currentOnRescan by rememberUpdatedState(onRescan)
+    LaunchedEffect(scanning) {
+        if (scanning) pull = 0f
+    }
+    val connection = remember(threshold) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (currentScanning) return Offset.Zero
+                if (available.y > 0f) {
+                    pull = (pull + available.y).coerceAtMost(threshold * 1.4f)
+                    return Offset(0f, available.y)
+                }
+                if (available.y < 0f && pull > 0f) {
+                    pull = (pull + available.y).coerceAtLeast(0f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val trigger = !currentScanning && pull >= threshold
+                pull = 0f
+                if (trigger) currentOnRescan()
+                return Velocity.Zero
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().nestedScroll(connection)) {
+        content()
+        if (scanning || pull > 0f) {
+            val reveal = if (scanning) 1f else (pull / threshold).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+                    .graphicsLayer {
+                        alpha = reveal
+                        scaleX = 0.75f + 0.25f * reveal
+                        scaleY = 0.75f + 0.25f * reveal
+                    },
+            ) {
+                SmallMorphCookie(active = scanning, progress = reveal)
+            }
         }
     }
 }
@@ -179,6 +253,7 @@ fun LibraryHomeScreen(
 private fun LibraryCard(
     library: LibrarySummary,
     scanning: Boolean,
+    scanProgress: JobProgress?,
     onChooseLibrary: () -> Unit,
     onStopScan: () -> Unit,
     onRescan: () -> Unit,
@@ -234,14 +309,27 @@ private fun LibraryCard(
                 )
             }
             if (scanning) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                val progress = scanProgress
+                if (progress != null && progress.total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progress.done.toFloat() / progress.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        "Scanning files",
+                        if (progress != null && progress.total > 0) {
+                            val label = progress.message.ifBlank { progress.phase }.ifBlank { "Scanning files" }
+                            "$label · ${progress.done} of ${progress.total}"
+                        } else {
+                            "Scanning files"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedButton(

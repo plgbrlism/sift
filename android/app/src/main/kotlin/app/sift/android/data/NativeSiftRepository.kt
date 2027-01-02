@@ -1,5 +1,6 @@
 package app.sift.android.data
 
+import app.sift.android.ui.model.ArchivedDeletePreviewUi
 import app.sift.android.ui.model.DatePreset
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
@@ -63,6 +64,7 @@ class NativeSiftRepository private constructor(
     private var groupsCache: List<PlanGroupUi> = emptyList()
     private val itemsCache = mutableMapOf<String, List<PlanItemUi>>()
     private val archived: MutableSet<String> by lazy { loadArchived() }
+    private val deletedOperations: MutableSet<String> by lazy { loadDeletedOperations() }
     private val undoOperations = mutableMapOf<String, String>()
     @Volatile
     private var currentJobId: String? = null
@@ -441,7 +443,9 @@ class NativeSiftRepository private constructor(
             val operations = result.getJSONArray("operations")
             for (i in 0 until operations.length()) {
                 val op = operations.getJSONObject(i)
-                val mapped = op.toHistoryOperation(libraryName).copy(archived = op.getString("op_id") in archived)
+                val opId = op.getString("op_id")
+                if (opId in deletedOperations) continue
+                val mapped = op.toHistoryOperation(libraryName).copy(archived = opId in archived)
                 val keep = when (filter) {
                     HistoryFilter.All -> !mapped.archived
                     HistoryFilter.NeedsAttention -> !mapped.archived && mapped.needsAttention
@@ -456,6 +460,7 @@ class NativeSiftRepository private constructor(
     }
 
     override fun operation(id: String): OperationDetailUi? {
+        if (id in deletedOperations) return null
         return try {
             val result = SiftBridgeClient.call(
                 handle,
@@ -500,6 +505,73 @@ class NativeSiftRepository private constructor(
     override fun unarchiveOperation(id: String) {
         archived.remove(id)
         saveArchived()
+    }
+
+    override fun archivedDeletePreview(id: String): ArchivedDeletePreviewUi {
+        val detail = operation(id) ?: error("History operation not found")
+        val planId = operationPlanId(detail.operation)
+        val linked = linkedTrashItems(detail.operation, planId)
+        return ArchivedDeletePreviewUi(
+            operationId = id,
+            title = detail.operation.type,
+            trashCount = linked.size,
+            trashBytes = linked.sumOf { it.sizeBytes },
+        )
+    }
+
+    override fun deleteArchivedOperation(id: String): ArchivedDeletePreviewUi {
+        val preview = archivedDeletePreview(id)
+        if (preview.trashCount > 0) {
+            val detail = operation(id) ?: error("History operation not found")
+            val planId = operationPlanId(detail.operation)
+            val ids = linkedTrashItems(detail.operation, planId).map { it.id }.toSet()
+            if (ids.size != preview.trashCount) error("Linked trash changed, try again")
+            val deleted = emptyTrash(ids)
+            if (deleted != ids.size) error("Some trash items could not be deleted, try again")
+        }
+        archived.remove(id)
+        saveArchived()
+        deletedOperations.add(id)
+        saveDeletedOperations()
+        return preview
+    }
+
+    private fun operationPlanId(operation: HistoryOperationUi): String {
+        return try {
+            val result = SiftBridgeClient.call(
+                handle,
+                "history.detail",
+                JSONObject().put("operation_id", operation.id).put("limit", 1),
+            ).getJSONObject("result")
+            result.getJSONObject("operation").optString("plan_id")
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun linkedTrashItems(operation: HistoryOperationUi, planId: String): List<TrashItemUi> {
+        return trashPage(0, 100_000).items.filter { item ->
+            (planId.isNotEmpty() && item.cleanPlanId == planId) || item.operationId == operation.id
+        }
+    }
+
+    private fun deletedOperationsFile(): File = File(root, ".sift/deleted-operations.json")
+
+    private fun loadDeletedOperations(): MutableSet<String> {
+        val file = deletedOperationsFile()
+        if (!file.isFile) return mutableSetOf()
+        return runCatching {
+            val array = JSONArray(file.readText())
+            buildSet { for (i in 0 until array.length()) add(array.getString(i)) }.toMutableSet()
+        }.getOrDefault(mutableSetOf())
+    }
+
+    private fun saveDeletedOperations() {
+        runCatching {
+            val file = deletedOperationsFile()
+            file.parentFile?.mkdirs()
+            file.writeText(JSONArray(deletedOperations.sorted()).toString())
+        }
     }
 
     private fun archivedFile(): File = File(root, ".sift/archived-operations.json")
@@ -830,7 +902,13 @@ class NativeSiftRepository private constructor(
         }
     }
 
-    private fun setDecision(paths: List<String>, state: ReviewState) {
+    private fun mergeDecisionGroups(result: JSONObject) {
+        val updated = parseDuplicateGroups(result.optJSONArray("groups") ?: JSONArray()).associateBy { it.id }
+        if (updated.isEmpty()) return
+        duplicateGroupsCache = duplicateGroupsCache.map { group -> updated[group.id] ?: group }
+    }
+
+    private fun setDecision(groupId: String, paths: List<String>, state: ReviewState) {
         val planId = duplicatePlanId ?: return
         val updates = JSONArray()
         for (path in paths) {
@@ -841,21 +919,67 @@ class NativeSiftRepository private constructor(
             "duplicate.decide",
             JSONObject().put("plan_id", planId).put("updates", updates),
         ).getJSONObject("result")
-        duplicateGroupsCache = parseDuplicateGroups(result.optJSONArray("groups") ?: JSONArray())
+        mergeDecisionGroups(result)
+    }
+
+    private fun updateCachedCopies(groupId: String, update: (DuplicateCopyUi) -> DuplicateCopyUi) {
+        val idx = duplicateGroupsCache.indexOfFirst { it.id == groupId }
+        if (idx < 0) return
+        val old = duplicateGroupsCache[idx]
+        val copies = old.copies.map(update)
+        val merged = old.copy(
+            copies = copies,
+            keepCount = copies.count { it.effective == ReviewState.Keep },
+            removeCount = copies.count { it.effective == ReviewState.Remove },
+        )
+        duplicateGroupsCache = duplicateGroupsCache.toMutableList().also { it[idx] = merged }
+    }
+
+    fun optimisticDecide(groupId: String, copyId: String, state: ReviewState) {
+        updateCachedCopies(groupId) { copy ->
+            if (copy.path == copyId) copy.copy(state = state, effective = state) else copy
+        }
+    }
+
+    fun optimisticKeepAll(groupId: String) {
+        updateCachedCopies(groupId) { copy ->
+            copy.copy(state = ReviewState.Keep, effective = ReviewState.Keep)
+        }
+    }
+
+    fun optimisticRemoveAll(groupId: String) {
+        updateCachedCopies(groupId) { copy ->
+            copy.copy(state = ReviewState.Remove, effective = ReviewState.Remove)
+        }
     }
 
     override fun decideDuplicate(groupId: String, copyId: String, state: ReviewState) {
-        setDecision(listOf(copyId), state)
+        setDecision(groupId, listOf(copyId), state)
+    }
+
+    private fun allCopyPaths(groupId: String): List<String> {
+        val planId = duplicatePlanId ?: return emptyList()
+        val paths = mutableListOf<String>()
+        var cursor = 0
+        while (true) {
+            val page = fetchDuplicateGroups(planId, 0, 20, groupId = groupId, copiesCursor = cursor)
+            val group = page.groups.firstOrNull() ?: break
+            paths.addAll(group.copies.map { it.path })
+            val next = duplicateCopiesNextCursor[groupId] ?: break
+            if (next <= cursor) break
+            cursor = next
+        }
+        return paths
     }
 
     override fun keepAllDuplicates(groupId: String) {
-        val group = duplicateGroupsCache.firstOrNull { it.id == groupId } ?: return
-        setDecision(group.copies.map { it.path }, ReviewState.Keep)
+        val paths = allCopyPaths(groupId)
+        if (paths.isNotEmpty()) setDecision(groupId, paths, ReviewState.Keep)
     }
 
     override fun removeAllExactDuplicates(groupId: String) {
-        val group = duplicateGroupsCache.firstOrNull { it.id == groupId } ?: return
-        setDecision(group.copies.map { it.path }, ReviewState.Remove)
+        val paths = allCopyPaths(groupId)
+        if (paths.isNotEmpty()) setDecision(groupId, paths, ReviewState.Remove)
     }
 
     override fun createCleanPlan(): PlanSummaryUi {

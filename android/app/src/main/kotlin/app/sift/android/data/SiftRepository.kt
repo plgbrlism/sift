@@ -1,5 +1,6 @@
 package app.sift.android.data
 
+import app.sift.android.ui.model.ArchivedDeletePreviewUi
 import app.sift.android.ui.model.DatePreset
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
@@ -42,6 +43,8 @@ interface SiftRepository {
     fun operation(id: String): OperationDetailUi?
     fun archiveOperation(id: String)
     fun unarchiveOperation(id: String)
+    fun archivedDeletePreview(id: String): ArchivedDeletePreviewUi
+    fun deleteArchivedOperation(id: String): ArchivedDeletePreviewUi
     fun undoPlan(key: String): UndoPlanUi
     fun applyUndoPlan(plan: UndoPlanUi): String
 

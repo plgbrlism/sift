@@ -324,6 +324,11 @@ fun MediaPreviewDialog(
                     if (video) {
                         Text("Video", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
+                    OpenWithButton(
+                        path = item.sourcePath,
+                        libraryRoot = libraryRoot,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (actionable) {
                         if (item.action == PlanAction.Exclude) {
                             Button(

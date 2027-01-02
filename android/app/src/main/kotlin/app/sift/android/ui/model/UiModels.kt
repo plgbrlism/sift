@@ -180,6 +180,15 @@ data class TrashItemUi(
     val originalPath: String,
     val sizeBytes: Long,
     val dateLabel: String,
+    val cleanPlanId: String = "",
+    val operationId: String = "",
+)
+
+data class ArchivedDeletePreviewUi(
+    val operationId: String,
+    val title: String,
+    val trashCount: Int,
+    val trashBytes: Long,
 )
 
 data class TrashPageUi(

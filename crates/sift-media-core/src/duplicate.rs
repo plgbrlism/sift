@@ -510,7 +510,6 @@ pub fn update_review_decisions(
     updates: &[(RelPath, DecisionState)],
 ) -> Result<Vec<ReviewGroupView>> {
     let (plan, body) = load_dedup(library, dedup_plan_id)?;
-    verify_dedup_sources(library, &body)?;
     let (mut states, _file) = load_review(library, &plan, &body)?;
     let keepers = keeper_paths(&body);
     let copies = copy_paths(&body);

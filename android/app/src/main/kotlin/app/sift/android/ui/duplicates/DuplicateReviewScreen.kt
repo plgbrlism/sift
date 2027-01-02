@@ -2,9 +2,14 @@
 
 package app.sift.android.ui.duplicates
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +58,7 @@ import app.sift.android.ui.components.ScreenHeader
 import app.sift.android.ui.components.SiftLoading
 import app.sift.android.ui.components.StickyActionBar
 import app.sift.android.ui.components.MediaThumbnail
+import app.sift.android.ui.components.OpenWithButton
 import app.sift.android.ui.components.pressScale
 import app.sift.android.ui.components.exactBytes
 import app.sift.android.ui.model.DuplicateCopyUi
@@ -132,16 +138,16 @@ fun DuplicateReviewScreen(
             StickyActionBar {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        if (plan.removeCount == 0) "Nothing to remove" else "${plan.removeCount} copies will move to Trash.",
+                        if (plan.removeCount == 0) "Select copies to remove." else "${plan.removeCount} copies selected for Trash.",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (plan.removeCount == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                     )
                     Button(
                         shapes = ButtonDefaults.shapes(),
                         onClick = onReviewCleanPlan,
                         enabled = plan.removeCount > 0,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Review and remove") }
+                    ) { Text(if (plan.removeCount == 0) "Review selected copies" else "Review ${plan.removeCount} copies") }
                 }
             }
         },
@@ -208,6 +214,7 @@ private fun DuplicateGroupCard(
                     )
                     Text(selected.path, style = MaterialTheme.typography.bodySmall)
                     Text(detailLine(selected), style = MaterialTheme.typography.bodySmall)
+                    OpenWithButton(path = selected.path, libraryRoot = libraryRoot)
                 }
             },
             confirmButton = {
@@ -242,11 +249,24 @@ private fun DuplicateGroupCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "${group.copyCount} ${if (group.copyCount == 1) "copy" else "copies"}",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "${group.copyCount} ${if (group.copyCount == 1) "copy" else "copies"}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (group.removeCount > 0) {
+                    Text(
+                        "${group.removeCount} selected for Trash",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
@@ -299,7 +319,7 @@ private fun DuplicateGroupCard(
                     shapes = ButtonDefaults.shapes(),
                     onClick = onRemoveAllExact,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Remove all exact copies") }
+                ) { Text("Select all copies for removal") }
             }
         }
     }
@@ -325,10 +345,20 @@ private fun DuplicateThumbnail(
             ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val selected = copy.effective
+        val accent = when (selected) {
+            ReviewState.Remove -> MaterialTheme.colorScheme.error
+            ReviewState.Keep -> MaterialTheme.colorScheme.primary
+            ReviewState.Undecided -> null
+        }
         Box(
             modifier = Modifier
                 .size(104.dp)
-                .clip(RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(16.dp))
+                .then(
+                    if (accent != null) Modifier.border(3.dp, accent, RoundedCornerShape(16.dp))
+                    else Modifier
+                ),
         ) {
             MediaThumbnail(
                 path = copy.path,
@@ -336,6 +366,25 @@ private fun DuplicateThumbnail(
                 modifier = Modifier.fillMaxSize(),
                 contentDescription = copy.name,
             )
+            if (selected == ReviewState.Remove) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError, shape = CircleShape) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Selected for removal", modifier = Modifier.padding(6.dp).size(24.dp))
+                    }
+                }
+            } else if (selected == ReviewState.Keep) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Kept", modifier = Modifier.padding(4.dp).size(20.dp))
+                }
+            }
             if (copy.name.substringAfterLast('.', "").lowercase() in setOf("mp4", "mov", "mkv", "webm", "m4v", "avi", "3gp")) {
                 Surface(
                     color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f),
@@ -349,8 +398,15 @@ private fun DuplicateThumbnail(
                 }
             }
             Surface(
-                color = if (isKeeper) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                contentColor = if (isKeeper) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                color = when {
+                    isKeeper -> MaterialTheme.colorScheme.primary
+                    copy.effective == ReviewState.Remove -> MaterialTheme.colorScheme.error
+                    copy.effective == ReviewState.Keep -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                },
+                contentColor = if (isKeeper || copy.effective != ReviewState.Undecided) {
+                    if (copy.effective == ReviewState.Remove) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                } else MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
             ) {
@@ -392,8 +448,18 @@ private fun CopyRow(
     copy: DuplicateCopyUi,
     onDecide: (ReviewState) -> Unit,
 ) {
+    val effective = copy.effective
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = when (effective) {
+            ReviewState.Remove -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            ReviewState.Keep -> MaterialTheme.colorScheme.secondaryContainer
+            ReviewState.Undecided -> MaterialTheme.colorScheme.surface
+        },
+        border = when (effective) {
+            ReviewState.Remove -> BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+            ReviewState.Keep -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+            ReviewState.Undecided -> null
+        },
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -425,16 +491,36 @@ private fun CopyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = { onDecide(ReviewState.Keep) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Keep copy") }
-                OutlinedButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = { onDecide(ReviewState.Remove) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Remove copy") }
+                if (copy.state == ReviewState.Keep) {
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { onDecide(ReviewState.Keep) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Keep copy") }
+                } else {
+                    OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { onDecide(ReviewState.Keep) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Keep copy") }
+                }
+                if (copy.state == ReviewState.Remove) {
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { onDecide(ReviewState.Remove) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Remove copy") }
+                } else {
+                    OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { onDecide(ReviewState.Remove) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Remove copy") }
+                }
             }
         }
     }

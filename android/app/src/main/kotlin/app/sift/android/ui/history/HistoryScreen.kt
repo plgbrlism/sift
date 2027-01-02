@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.sift.android.ui.components.PillGroup
 import app.sift.android.ui.components.PlanItemRow
 import app.sift.android.ui.components.ScreenHeader
 import app.sift.android.ui.model.HistoryFilter
@@ -66,6 +68,7 @@ fun HistoryScreen(
     onUndo: (String) -> Unit,
     onArchive: (String) -> Unit,
     onUnarchive: (String) -> Unit = {},
+    onDeleteArchived: (String) -> Unit = {},
     onLoadMore: (() -> Unit)? = null,
     hasMore: Boolean = false,
     loadingMore: Boolean = false,
@@ -73,20 +76,13 @@ fun HistoryScreen(
 ) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "History", subtitle = "Recent sorts and cleanups", onBack = onBack)
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HistoryFilter.entries.forEach { item ->
-                FilterChip(
-                    shapes = FilterChipDefaults.shapes(),
-                    selected = filter == item,
-                    onClick = { onFilter(item) },
-                    label = { Text(item.label) },
-                )
-            }
+        PillGroup(
+            options = HistoryFilter.entries,
+            selected = filter,
+            onSelect = onFilter,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) { item, _ ->
+            Text(item.label)
         }
         if (operations.isEmpty()) {
             Column(Modifier.padding(24.dp)) {
@@ -112,6 +108,7 @@ fun HistoryScreen(
                         onUndo = { onUndo(operation.id) },
                         onArchive = { onArchive(operation.id) },
                         onUnarchive = { onUnarchive(operation.id) },
+                        onDeleteArchived = { onDeleteArchived(operation.id) },
                     )
                 }
                 if (hasMore && onLoadMore != null) {
@@ -136,6 +133,7 @@ private fun HistoryCard(
     onUndo: () -> Unit,
     onArchive: () -> Unit,
     onUnarchive: () -> Unit,
+    onDeleteArchived: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -173,27 +171,48 @@ private fun HistoryCard(
                     TextButton(shapes = ButtonDefaults.shapes(), onClick = onUndo) { Text("Undo this...") }
                 }
                 Spacer(Modifier.weight(1f))
-                Box {
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
-                    }
-                    DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
-                            DropdownMenuItem(
-                                text = { Text(if (operation.archived) "Unarchive" else "Archive") },
-                                leadingIcon = {
-                                    Icon(
-                                        if (operation.archived) Icons.Default.Unarchive else Icons.Default.Archive,
-                                        contentDescription = null,
-                                    )
-                                },
-                                shape = MenuDefaults.leadingItemShape,
-                                onClick = {
-                                    menu = false
-                                    if (operation.archived) onUnarchive() else onArchive()
-                                },
-                            )
+                if (!operation.archived) {
+                    Box {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${operation.type}")
                         }
+                        DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
+                                DropdownMenuItem(
+                                    text = { Text("Archive") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Archive, contentDescription = null)
+                                    },
+                                    shape = MenuDefaults.leadingItemShape,
+                                    onClick = {
+                                        menu = false
+                                        onArchive()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (operation.archived) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onUnarchive) {
+                        Icon(Icons.Default.Unarchive, contentDescription = null)
+                        Text("Unarchive", modifier = Modifier.padding(start = 6.dp))
+                    }
+                    TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = onDeleteArchived,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Text("Delete permanently", modifier = Modifier.padding(start = 6.dp))
                     }
                 }
             }

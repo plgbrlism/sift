@@ -11,6 +11,8 @@ Offline Android app for sorting photos and videos into date folders.
 - Send removed duplicates and other removals to Trash, then restore them.
 - Undo applied sorts from the journal.
 - Remove empty folders after confirming the list.
+- Pull down on Sort to rescan. The folder card shows scan progress.
+- Open a previewed file in another installed app.
 - No network permission, no model, no downloader.
 
 ## Folder format
@@ -42,6 +44,7 @@ File modification time is not used for photo dates. All files mode still sorts n
 - Apply writes a journal before each move.
 - Trash keeps the original path and hash for restore.
 - Exact duplicates verify content hashes before trash or restore. Sort moves check path, size, and modification time without rehashing every file.
+- Archived history permanent delete needs confirmation and removes linked Trash items through journaled trash cleanup; unrelated Trash stays.
 - Empty-folder cleanup removes only listed empty folders.
 - Undo stays available while `.sift/` in the source folder remains.
 

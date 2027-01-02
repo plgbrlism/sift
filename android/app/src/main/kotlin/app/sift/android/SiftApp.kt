@@ -48,6 +48,7 @@ import app.sift.android.data.BridgeException
 import app.sift.android.data.friendlyMessage
 import app.sift.android.ui.about.AboutScreen
 import app.sift.android.data.ApplyUiState
+import app.sift.android.data.JobProgress
 import app.sift.android.data.NativeSiftRepository
 import app.sift.android.data.SiftJobBus
 import app.sift.android.data.SiftJobService
@@ -63,6 +64,7 @@ import app.sift.android.ui.library.SorterViewState
 import app.sift.android.ui.misc.MiscScreen
 import app.sift.android.ui.duplicates.DuplicateCleanResultScreen
 import app.sift.android.ui.duplicates.DuplicateReviewScreen
+import app.sift.android.ui.model.ArchivedDeletePreviewUi
 import app.sift.android.ui.model.HistoryFilter
 import app.sift.android.ui.model.HistoryOperationUi
 import app.sift.android.ui.model.HistoryPageUi
@@ -93,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -158,6 +161,10 @@ fun SiftRoot() {
         includeAllFiles = prefs.getBoolean("include_all_files_$key", false)
     }
     var cleanFlow by remember { mutableStateOf(false) }
+    var duplicateReturn by remember { mutableStateOf<AppScreen>(AppScreen.Main(RootTab.Misc)) }
+    var archiveDeletePreview by remember { mutableStateOf<ArchivedDeletePreviewUi?>(null) }
+    val scanProgressFlow = remember { MutableStateFlow<JobProgress?>(null) }
+    val scanProgress by scanProgressFlow.collectAsState()
     var themePreferences by remember { mutableStateOf(readThemePreferences(prefs)) }
 
     fun rememberRoot(root: String) {
@@ -172,6 +179,7 @@ fun SiftRoot() {
         scope.launch {
             loadingMessage = "Opening library"
             scanning = true
+            scanProgressFlow.value = null
             try {
                 val repo = withContext(Dispatchers.IO) {
                     NativeSiftRepository.chooseLibrary(
@@ -204,7 +212,9 @@ fun SiftRoot() {
                     refreshTick++
                     return@launch
                 }
-                val summary = withContext(Dispatchers.IO) { repo.reconcileAndScan() }
+                val summary = withContext(Dispatchers.IO) {
+                    repo.reconcileAndScan { scanProgressFlow.value = it }
+                }
                 if (token != openToken) return@launch
                 library = summary
                 saveScanSummary(prefs, root, repo.scannedFileCount)
@@ -222,9 +232,12 @@ fun SiftRoot() {
         val repo = repository ?: return
         if (scanning) return
         scanning = true
+        scanProgressFlow.value = null
         scope.launch {
             try {
-                val summary = withContext(Dispatchers.IO) { repo.reconcileAndScan() }
+                val summary = withContext(Dispatchers.IO) {
+                    repo.reconcileAndScan { scanProgressFlow.value = it }
+                }
                 library = summary
                 saveScanSummary(prefs, repo.rootPath, repo.scannedFileCount)
             } catch (error: Throwable) {
@@ -232,6 +245,7 @@ fun SiftRoot() {
                 onboardingError = error.friendlyMessage()
             } finally {
                 scanning = false
+                scanProgressFlow.value = null
                 refreshTick++
             }
         }
@@ -445,7 +459,14 @@ fun SiftRoot() {
                 if (summary == null || repo == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
-                    BackHandler { screen = AppScreen.Main(RootTab.Sort) }
+                    BackHandler {
+                        if (cleanFlow) {
+                            cleanFlow = false
+                            screen = AppScreen.Duplicates
+                        } else {
+                            screen = AppScreen.Main(RootTab.Sort)
+                        }
+                    }
                     BoxWithConstraints {
                         PlanReviewScreen(
                             summary = summary,
@@ -466,7 +487,14 @@ fun SiftRoot() {
                                 }
                             },
                             onRefresh = { startSorterPlan() },
-                            onBack = { screen = AppScreen.Main(RootTab.Sort) },
+                            onBack = {
+                                if (cleanFlow) {
+                                    cleanFlow = false
+                                    screen = AppScreen.Duplicates
+                                } else {
+                                    screen = AppScreen.Main(RootTab.Sort)
+                                }
+                            },
                             onApply = { startApply(summary.id); screen = AppScreen.Apply },
                             libraryRoot = library?.path.orEmpty(),
                         )
@@ -593,17 +621,17 @@ fun SiftRoot() {
             }
             screen is AppScreen.CleanResult -> {
                 val result = (screen as AppScreen.CleanResult).result
-                BackHandler { screen = AppScreen.Main(RootTab.Sort) }
+                BackHandler { screen = duplicateReturn }
                 DuplicateCleanResultScreen(
                     result = result,
                     onUndoClean = { screen = AppScreen.Main(RootTab.History) },
                     onOpenTrash = { screen = AppScreen.Trash },
-                    onDone = { screen = AppScreen.Main(RootTab.Sort) },
+                    onDone = { screen = duplicateReturn },
                 )
             }
             screen == AppScreen.Duplicates -> {
                 val repo = repository
-                BackHandler { screen = AppScreen.Main(RootTab.Misc) }
+                BackHandler { screen = duplicateReturn }
                 val planResult by produceState<DuplicatePlanUi?>(repo?.duplicatePlan(), refreshTick) {
                     value = if (repo != null) withContext(Dispatchers.IO) { repo.duplicatePlan() } else null
                 }
@@ -614,7 +642,7 @@ fun SiftRoot() {
                     plan = planResult,
                     groups = groupResult,
                     libraryRoot = library?.path.orEmpty(),
-                    onBack = { screen = AppScreen.Main(RootTab.Misc) },
+                    onBack = { screen = duplicateReturn },
                     finding = "duplicates.find" in busyActions,
                     hasMoreGroups = repo?.hasMoreDuplicateGroups() == true,
                     onLoadMoreGroups = {
@@ -640,23 +668,35 @@ fun SiftRoot() {
                     },
                     onDecide = { groupId, copyId, state ->
                         val current = repository
-                        if (current != null) runAction("duplicates.decide") {
-                            withContext(Dispatchers.IO) { current.decideDuplicate(groupId, copyId, state) }
+                        if (current != null && "duplicates.decide" !in busyActions) {
+                            current.optimisticDecide(groupId, copyId, state)
                             refreshTick++
+                            runAction("duplicates.decide") {
+                                withContext(Dispatchers.IO) { current.decideDuplicate(groupId, copyId, state) }
+                                refreshTick++
+                            }
                         }
                     },
                     onKeepAll = { groupId ->
                         val current = repository
-                        if (current != null) runAction("duplicates.decide") {
-                            withContext(Dispatchers.IO) { current.keepAllDuplicates(groupId) }
+                        if (current != null && "duplicates.decide" !in busyActions) {
+                            current.optimisticKeepAll(groupId)
                             refreshTick++
+                            runAction("duplicates.decide") {
+                                withContext(Dispatchers.IO) { current.keepAllDuplicates(groupId) }
+                                refreshTick++
+                            }
                         }
                     },
                     onRemoveAllExact = { groupId ->
                         val current = repository
-                        if (current != null) runAction("duplicates.decide") {
-                            withContext(Dispatchers.IO) { current.removeAllExactDuplicates(groupId) }
+                        if (current != null && "duplicates.decide" !in busyActions) {
+                            current.optimisticRemoveAll(groupId)
                             refreshTick++
+                            runAction("duplicates.decide") {
+                                withContext(Dispatchers.IO) { current.removeAllExactDuplicates(groupId) }
+                                refreshTick++
+                            }
                         }
                     },
                     onReviewCleanPlan = {
@@ -738,6 +778,7 @@ fun SiftRoot() {
                         dateRule = dateRule,
                         includeAllFiles = includeAllFiles,
                         scanning = scanning,
+                        scanProgress = scanProgress,
                     ),
                     onChooseLibrary = { browsingLibrary = true },
                     onSelectLibrary = { switchLibrary(it) },
@@ -760,7 +801,10 @@ fun SiftRoot() {
                             startSorterPlan()
                         }
                     },
-                    onDuplicateScreen = { screen = AppScreen.Duplicates },
+                    onDuplicateScreen = {
+                        duplicateReturn = screen
+                        screen = AppScreen.Duplicates
+                    },
                     onTrash = { screen = AppScreen.Trash },
                     onCleanEmptyFolders = {
                         val current = repository
@@ -779,10 +823,53 @@ fun SiftRoot() {
                     onHistoryFilter = { historyFilter = it },
                     onHistoryDetail = { screen = AppScreen.HistoryDetail(it) },
                     onPrepareUndo = { prepareUndo(it) },
+                    onDeleteArchived = { operationId ->
+                        val current = repository
+                        if (current != null) runAction("history.delete.preview") {
+                            archiveDeletePreview = withContext(Dispatchers.IO) {
+                                current.archivedDeletePreview(operationId)
+                            }
+                        }
+                    },
                     refreshTick = refreshTick,
                     onRefresh = { refreshTick++ },
                 )
             }
+        }
+
+        archiveDeletePreview?.let { preview ->
+            AlertDialog(
+                onDismissRequest = { archiveDeletePreview = null },
+                title = { Text("Delete permanently?") },
+                text = {
+                    Text(
+                        if (preview.trashCount > 0) {
+                            "Delete the ${preview.title} history entry and ${preview.trashCount} related Trash ${if (preview.trashCount == 1) "item" else "items"} (${formatDeleteBytes(preview.trashBytes)})? This cannot be undone."
+                        } else {
+                            "Delete the ${preview.title} history entry? No Trash files are linked. This cannot be undone."
+                        }
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = {
+                            val current = repository
+                            if (current != null) runAction("history.delete") {
+                                withContext(Dispatchers.IO) { current.deleteArchivedOperation(preview.operationId) }
+                                archiveDeletePreview = null
+                                refreshTick++
+                            }
+                        },
+                    ) { Text("Delete permanently") }
+                },
+                dismissButton = {
+                    OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { archiveDeletePreview = null },
+                    ) { Text("Cancel") }
+                },
+            )
         }
 
         onboardingError?.let { message ->
@@ -794,6 +881,18 @@ fun SiftRoot() {
             )
         }
     }
+}
+
+private fun formatDeleteBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes bytes"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = -1
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    return String.format(Locale.US, "%.1f %s", value, units[unit])
 }
 
 private fun saveScanSummary(
@@ -833,6 +932,7 @@ private fun MainScaffold(
     onHistoryFilter: (HistoryFilter) -> Unit,
     onHistoryDetail: (String) -> Unit,
     onPrepareUndo: (String) -> Unit,
+    onDeleteArchived: (String) -> Unit,
     refreshTick: Int,
     onRefresh: () -> Unit,
 ) {
@@ -893,6 +993,7 @@ private fun MainScaffold(
                             repository.unarchiveOperation(it)
                             onRefresh()
                         },
+                        onDeleteArchived = onDeleteArchived,
                         onLoadMore = {
                             val page = historyPage
                             val cursor = page?.nextCursor

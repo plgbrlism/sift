@@ -805,7 +805,13 @@ private fun PlanBottomBar(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        if (summary.moveCount == 0) "Nothing to move" else "Apply",
+                        when {
+                            summary.moveCount == 0 -> "Nothing to move"
+                            summary.duplicates.active && summary.duplicates.copies > 0 &&
+                                summary.kind == app.sift.android.ui.model.PlanKindUi.Clean ->
+                                "Move ${summary.duplicates.copies} copies to Trash"
+                            else -> "Apply"
+                        },
                     )
                 }
             }

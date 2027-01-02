@@ -26,6 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -33,8 +37,115 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
+
+@Composable
+fun MorphCookie(
+    morph: Morph,
+    morphProgress: Float,
+    rotation: Float,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    ringSweep: Float = 1f,
+) {
+    val color = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = (this.size.minDimension * 0.045f).coerceAtLeast(2f)
+        val radius = this.size.minDimension / 2f - stroke / 2f
+        drawCircle(
+            color = track.copy(alpha = 0.55f),
+            radius = radius,
+            style = Stroke(stroke),
+        )
+        if (ringSweep > 0f) {
+            drawArc(
+                color = color.copy(alpha = 0.45f),
+                startAngle = rotation - 90f,
+                sweepAngle = 360f * ringSweep.coerceIn(0f, 1f),
+                useCenter = false,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        val cubics = morph.asCubics(morphProgress)
+        if (cubics.isEmpty()) return@Canvas
+        val scale = this.size.minDimension * 0.32f
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val path = android.graphics.Path()
+        val first = cubics.first()
+        path.moveTo(cx + first.anchor0X * scale, cy + first.anchor0Y * scale)
+        cubics.forEach { cubic ->
+            path.cubicTo(
+                cx + cubic.control0X * scale,
+                cy + cubic.control0Y * scale,
+                cx + cubic.control1X * scale,
+                cy + cubic.control1Y * scale,
+                cx + cubic.anchor1X * scale,
+                cy + cubic.anchor1Y * scale,
+            )
+        }
+        path.close()
+        withTransform({ rotate(rotation, pivot = Offset(cx, cy)) }) {
+            drawContext.canvas.nativeCanvas.drawPath(
+                path,
+                Paint().apply {
+                    isAntiAlias = true
+                    this.color = color.toArgb()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+fun SmallMorphCookie(
+    active: Boolean,
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val morph = remember { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.Circle) }
+    if (active) {
+        val transition = rememberInfiniteTransition(label = "smallCookie")
+        val morphProgress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "smallMorph",
+        )
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "smallSpin",
+        )
+        MorphCookie(
+            morph = morph,
+            morphProgress = morphProgress,
+            rotation = rotation,
+            size = 42.dp,
+            modifier = modifier,
+            ringSweep = 0.65f,
+        )
+    } else {
+        MorphCookie(
+            morph = morph,
+            morphProgress = progress.coerceIn(0f, 1f),
+            rotation = progress * 180f,
+            size = 42.dp,
+            modifier = modifier,
+            ringSweep = progress.coerceIn(0f, 1f),
+        )
+    }
+}
 
 @Composable
 fun SiftLoading(
@@ -62,44 +173,17 @@ fun SiftLoading(
         label = "shapeSpin",
     )
     val morph = remember { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.Circle) }
-    val color = MaterialTheme.colorScheme.primary.toArgb()
     Column(
         modifier = modifier.semantics { contentDescription = message },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp),
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(if (compact) 56.dp else 108.dp)
-                .graphicsLayer { rotationZ = rotation },
-        ) {
-            val cubics = morph.asCubics(morphProgress)
-            if (cubics.isEmpty()) return@Canvas
-            val scale = size.minDimension / 2f
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val path = android.graphics.Path()
-            val first = cubics.first()
-            path.moveTo(cx + first.anchor0X * scale, cy + first.anchor0Y * scale)
-            cubics.forEach { cubic ->
-                path.cubicTo(
-                    cx + cubic.control0X * scale,
-                    cy + cubic.control0Y * scale,
-                    cx + cubic.control1X * scale,
-                    cy + cubic.control1Y * scale,
-                    cx + cubic.anchor1X * scale,
-                    cy + cubic.anchor1Y * scale,
-                )
-            }
-            path.close()
-            drawContext.canvas.nativeCanvas.drawPath(
-                path,
-                Paint().apply {
-                    isAntiAlias = true
-                    this.color = color
-                },
-            )
-        }
+        MorphCookie(
+            morph = morph,
+            morphProgress = morphProgress,
+            rotation = rotation,
+            size = if (compact) 56.dp else 108.dp,
+        )
         if (message.isNotBlank()) {
             Text(
                 message,

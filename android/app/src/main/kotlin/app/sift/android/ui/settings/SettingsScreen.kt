@@ -4,6 +4,7 @@ package app.sift.android.ui.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
@@ -52,6 +56,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.sift.android.ui.components.PillGroup
 import app.sift.android.ui.components.ScreenHeader
 import app.sift.android.ui.components.pressScale
 import app.sift.android.ui.model.ThemeMode
@@ -95,20 +100,12 @@ fun SettingsScreen(
             SectionTitle("Appearance")
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            shapes = FilterChipDefaults.shapes(),
-                            selected = themePreferences.mode == mode,
-                            onClick = { onThemePreferences(themePreferences.copy(mode = mode)) },
-                            label = { Text(mode.label) },
-                        )
-                    }
+                PillGroup(
+                    options = ThemeMode.entries,
+                    selected = themePreferences.mode,
+                    onSelect = { mode -> onThemePreferences(themePreferences.copy(mode = mode)) },
+                ) { mode, _ ->
+                    Text(mode.label)
                 }
             }
 
@@ -309,26 +306,30 @@ private fun PaletteOption(
     onClick: () -> Unit,
 ) {
     val colors = previewPaletteColors(palette, MaterialTheme.colorScheme.primary, isDark)
-    Surface(
-        modifier = Modifier.selectable(
-            selected = selected,
-            onClick = onClick,
-            role = Role.RadioButton,
-        ),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        shape = MaterialTheme.shapes.large,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+    Column(
+        modifier = Modifier
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.RadioButton,
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .then(
+                    if (selected) {
+                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(6.dp),
         ) {
-            Canvas(Modifier.size(44.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
                 val diameter = size.minDimension
                 colors.forEachIndexed { index, color ->
                     drawArc(
@@ -341,12 +342,14 @@ private fun PaletteOption(
                     )
                 }
             }
-            Text(
-                palette.label,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-            )
         }
+        Text(
+            palette.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
     }
 }
 

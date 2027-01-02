@@ -32,6 +32,7 @@ class HistoryScreenUiTest {
         var archived by mutableStateOf(false)
         var filter by mutableStateOf(HistoryFilter.All)
         var unarchived = 0
+        var deleted = 0
         var loadMore = 0
         val base = HistoryOperationUi(
             id = "op-1",
@@ -63,6 +64,7 @@ class HistoryScreenUiTest {
                         archived = false
                         filter = HistoryFilter.All
                     },
+                    onDeleteArchived = { deleted++ },
                     onLoadMore = { loadMore++ },
                     hasMore = filter == HistoryFilter.All,
                     onBack = null,
@@ -79,11 +81,11 @@ class HistoryScreenUiTest {
         assertEquals(HistoryFilter.Archived, filter)
         rule.onNodeWithText("Date sort").assertIsDisplayed()
 
-        rule.onNodeWithContentDescription("More actions for Date sort").performClick()
-        rule.waitForIdle()
+        rule.onNodeWithText("Delete permanently").assertIsDisplayed()
         rule.onNodeWithText("Unarchive").assertIsDisplayed().performClick()
         rule.waitForIdle()
         assertEquals(1, unarchived)
+        assertEquals(0, deleted)
         assertEquals(HistoryFilter.All, filter)
         rule.onNodeWithText("Date sort").assertIsDisplayed()
     }
