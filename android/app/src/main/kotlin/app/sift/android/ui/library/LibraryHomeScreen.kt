@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.sift.android.data.JobProgress
 import app.sift.android.ui.components.BlankScreenHeader
 import app.sift.android.ui.components.SmallMorphCookie
@@ -157,7 +160,19 @@ fun LibraryHomeScreen(
                     shapes = FilterChipDefaults.shapes(),
                     selected = sorter.includeAllFiles,
                     onClick = { onToggleIncludeAll(!sorter.includeAllFiles) },
-                    label = { Text("All files") },
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    label = {
+                        ProvideTextStyle(
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        ) {
+                            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                                Text("All files")
+                            }
+                        }
+                    },
                 )
                 Text(
                     "All files sorts non-photo files by their modified date.",

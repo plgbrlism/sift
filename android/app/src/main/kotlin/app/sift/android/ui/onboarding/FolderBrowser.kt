@@ -5,6 +5,7 @@ package app.sift.android.ui.onboarding
 import android.os.Environment
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -120,16 +121,17 @@ fun FolderBrowserScreen(
                     ) {
                         Icon(Icons.Rounded.ArrowUpward, contentDescription = "Up")
                     }
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = { sortMenu = true },
-                    ) {
-                        Icon(Icons.Rounded.Sort, contentDescription = "Change layout")
-                    }
-                    DropdownMenuPopup(
-                        expanded = sortMenu,
-                        onDismissRequest = { sortMenu = false },
-                    ) {
+                    Box {
+                        IconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            onClick = { sortMenu = true },
+                        ) {
+                            Icon(Icons.Rounded.Sort, contentDescription = "Change layout")
+                        }
+                        DropdownMenuPopup(
+                            expanded = sortMenu,
+                            onDismissRequest = { sortMenu = false },
+                        ) {
                         DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
                             DropdownMenuItem(
                                 text = { Text("List") },
@@ -156,6 +158,7 @@ fun FolderBrowserScreen(
                                 },
                             )
                         }
+                    }
                     }
                 },
             )

@@ -52,10 +52,10 @@ fun MorphCookie(
 ) {
     val color = MaterialTheme.colorScheme.primary
     Canvas(modifier = modifier.size(size)) {
-        val stroke = (this.size.minDimension * 0.075f).coerceAtLeast(3f)
+        val stroke = (this.size.minDimension * 0.055f).coerceAtLeast(2.5f)
         val cubics = morph.asCubics(morphProgress)
         if (cubics.isEmpty()) return@Canvas
-        val scale = this.size.minDimension * 0.32f
+        val scale = this.size.minDimension * 0.24f
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val first = cubics.first()
@@ -66,7 +66,7 @@ fun MorphCookie(
             first.anchor0X.toDouble(),
             first.anchor0Y.toDouble(),
         ).toFloat() * scale
-        val trailSweep = 98f * ringSweep.coerceIn(0f, 1f)
+        val trailSweep = 90f * ringSweep.coerceIn(0f, 1f)
         if (trailSweep > 0f && trailRadius > 0f) {
             drawArc(
                 color = color,
@@ -134,7 +134,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = morphProgress,
             rotation = rotation,
-            size = 50.dp,
+            size = 40.dp,
             modifier = modifier,
             ringSweep = 1f,
         )
@@ -143,7 +143,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = progress.coerceIn(0f, 1f),
             rotation = progress * 180f,
-            size = 50.dp,
+            size = 40.dp,
             modifier = modifier,
             ringSweep = progress.coerceIn(0f, 1f),
         )
@@ -185,7 +185,7 @@ fun SiftLoading(
             morph = morph,
             morphProgress = morphProgress,
             rotation = rotation,
-            size = if (compact) 56.dp else 108.dp,
+            size = if (compact) 44.dp else 84.dp,
         )
         if (message.isNotBlank()) {
             Text(

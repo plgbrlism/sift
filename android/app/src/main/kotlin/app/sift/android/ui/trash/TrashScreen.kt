@@ -75,10 +75,11 @@ fun TrashScreen(
                 subtitle = "$totalCount ${if (totalCount == 1) "item" else "items"} · ${formatBytes(totalBytes)}",
                 onBack = onBack,
                 actions = {
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }, enabled = totalCount > 0) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Trash actions")
-                    }
-                    DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
+                    Box {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }, enabled = totalCount > 0) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Trash actions")
+                        }
+                        DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
                             DropdownMenuItem(
                                 text = { Text("Empty all") },
@@ -94,6 +95,7 @@ fun TrashScreen(
                                 },
                             )
                         }
+                    }
                     }
                 },
             )
