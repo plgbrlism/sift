@@ -90,7 +90,7 @@ fun SettingsScreen(
             .coerceAtLeast(0),
     )
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title = "Settings", subtitle = "sift 1.0.0", onBack = onBack)
+        ScreenHeader(title = "Settings", subtitle = "sift 1.1.0", onBack = onBack)
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
