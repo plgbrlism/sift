@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.ScrollState
@@ -50,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -203,6 +205,7 @@ private fun PullRefreshBox(
 ) {
     val scrollState = rememberScrollState()
     var pull by remember { mutableFloatStateOf(0f) }
+    var gestureRefresh by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val threshold = with(density) { 96.dp.toPx() }
     val maxDrop = with(density) {
@@ -210,6 +213,9 @@ private fun PullRefreshBox(
     }
     val currentScanning by rememberUpdatedState(scanning)
     val currentOnRescan by rememberUpdatedState(onRescan)
+    LaunchedEffect(scanning) {
+        if (!scanning) gestureRefresh = false
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -223,7 +229,10 @@ private fun PullRefreshBox(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            if (!currentScanning && total >= threshold) currentOnRescan()
+                            if (!currentScanning && total >= threshold) {
+                                gestureRefresh = true
+                                currentOnRescan()
+                            }
                             pull = 0f
                             break
                         }
@@ -234,7 +243,7 @@ private fun PullRefreshBox(
             },
     ) {
         content(scrollState)
-        if (scanning || pull > 0f) {
+        if (pull > 0f || (scanning && gestureRefresh)) {
             val reveal = if (scanning) 1f else (pull / 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
