@@ -59,18 +59,12 @@ fun MorphCookie(
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val first = cubics.first()
-        val anchorAngle = Math.toDegrees(
-            kotlin.math.atan2(first.anchor0Y.toDouble(), first.anchor0X.toDouble())
-        ).toFloat() + rotation
-        val trailRadius = kotlin.math.hypot(
-            first.anchor0X.toDouble(),
-            first.anchor0Y.toDouble(),
-        ).toFloat() * scale
-        val trailSweep = 90f * ringSweep.coerceIn(0f, 1f)
-        if (trailSweep > 0f && trailRadius > 0f) {
+        val trailRadius = this.size.minDimension * 0.34f
+        val trailSweep = 165f * ringSweep.coerceIn(0f, 1f)
+        if (trailSweep > 0f) {
             drawArc(
                 color = color,
-                startAngle = anchorAngle - trailSweep,
+                startAngle = rotation - trailSweep,
                 sweepAngle = trailSweep,
                 useCenter = false,
                 topLeft = Offset(cx - trailRadius, cy - trailRadius),
@@ -134,7 +128,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = morphProgress,
             rotation = rotation,
-            size = 40.dp,
+            size = 68.dp,
             modifier = modifier,
             ringSweep = 1f,
         )
@@ -143,7 +137,7 @@ fun SmallMorphCookie(
             morph = morph,
             morphProgress = progress.coerceIn(0f, 1f),
             rotation = progress * 180f,
-            size = 40.dp,
+            size = 68.dp,
             modifier = modifier,
             ringSweep = progress.coerceIn(0f, 1f),
         )

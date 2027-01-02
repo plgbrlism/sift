@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -202,7 +203,11 @@ private fun PullRefreshBox(
 ) {
     val scrollState = rememberScrollState()
     var pull by remember { mutableFloatStateOf(0f) }
-    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val density = LocalDensity.current
+    val threshold = with(density) { 96.dp.toPx() }
+    val maxDrop = with(density) {
+        (LocalConfiguration.current.screenHeightDp.dp * 0.22f).toPx()
+    }
     val currentScanning by rememberUpdatedState(scanning)
     val currentOnRescan by rememberUpdatedState(onRescan)
     Box(
@@ -235,12 +240,12 @@ private fun PullRefreshBox(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 20.dp)
+                    .padding(top = 12.dp)
                     .graphicsLayer {
                         alpha = reveal
                         scaleX = 0.75f + 0.25f * reveal
                         scaleY = 0.75f + 0.25f * reveal
-                        translationY = (1f - reveal) * -24f
+                        translationY = if (scanning) maxDrop else reveal * maxDrop
                     },
             ) {
                 SmallMorphCookie(active = scanning, progress = reveal)
