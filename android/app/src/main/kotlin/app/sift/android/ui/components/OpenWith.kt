@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import java.io.File
 
-fun openFileWith(context: Context, file: File, libraryRoot: String = "") {
+fun openWithIntent(context: Context, file: File, libraryRoot: String = ""): Intent {
     val actual = File(file.path).takeIf { it.isFile }
         ?: File(libraryRoot, file.path).takeIf { it.isFile }
         ?: error("File not found")
@@ -30,7 +30,11 @@ fun openFileWith(context: Context, file: File, libraryRoot: String = "") {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         clipData = ClipData.newRawUri(actual.name, uri)
     }
-    context.startActivity(Intent.createChooser(intent, "Open with"))
+    return Intent.createChooser(intent, "Open with")
+}
+
+fun openFileWith(context: Context, file: File, libraryRoot: String = "") {
+    context.startActivity(openWithIntent(context, file, libraryRoot))
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

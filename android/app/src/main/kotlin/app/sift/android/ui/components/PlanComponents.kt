@@ -73,7 +73,7 @@ fun displayDestination(path: String): String {
 fun PlanCountText(summary: PlanSummaryUi, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
-            text = if (summary.moveCount == 0) "Nothing to move" else "${summary.moveCount} ${summary.itemNoun}",
+            text = if (summary.workCount == 0) "Nothing to move" else "${summary.workCount} ${summary.itemNoun}",
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.SemiBold,
         )
@@ -88,7 +88,7 @@ fun PlanCountText(summary: PlanSummaryUi, modifier: Modifier = Modifier) {
 @Composable
 fun PlanStatsRow(summary: PlanSummaryUi, modifier: Modifier = Modifier) {
     val stats = buildList {
-        if (summary.moveCount > 0) add("${summary.moveCount} to move")
+        if (summary.workCount > 0) add("${summary.workCount} to move")
         if (summary.inPlaceCount > 0) add("${summary.inPlaceCount} already there")
         if (summary.skippedCount > 0) add("${summary.skippedCount} skipped")
         if (summary.excludedCount > 0) add("${summary.excludedCount} excluded")

@@ -391,6 +391,9 @@ impl PlanFile {
         if clean.items.is_empty() {
             return false;
         }
+        if self.kind == PlanKind::Clean {
+            return true;
+        }
         clean.items.iter().all(|clean_item| {
             self.items.iter().any(|item| {
                 item.source == clean_item.source

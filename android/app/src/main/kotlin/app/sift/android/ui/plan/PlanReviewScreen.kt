@@ -355,7 +355,7 @@ private fun PlanSummaryBlock(
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Text(
-                    "${editMessage} · ${summary.moveCount} files will move",
+                    "${editMessage} · ${summary.workCount} files will move",
                     modifier = Modifier.padding(12.dp),
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -801,12 +801,12 @@ private fun PlanBottomBar(
                 Button(
                     shapes = ButtonDefaults.shapes(),
                     onClick = onApply,
-                    enabled = summary.moveCount > 0,
+                    enabled = summary.workCount > 0,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         when {
-                            summary.moveCount == 0 -> "Nothing to move"
+                            summary.workCount == 0 -> "Nothing to move"
                             summary.duplicates.active && summary.duplicates.copies > 0 &&
                                 summary.kind == app.sift.android.ui.model.PlanKindUi.Clean ->
                                 "Move ${summary.duplicates.copies} copies to Trash"

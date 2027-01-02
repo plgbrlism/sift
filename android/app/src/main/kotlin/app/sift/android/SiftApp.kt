@@ -514,7 +514,7 @@ fun SiftRoot() {
                         screen = AppScreen.Plan
                     }
                 }
-                val total = planSummary?.moveCount ?: 0
+                val total = planSummary?.workCount ?: 0
                 ApplyScreen(
                     state = jobState,
                     total = total,
@@ -531,7 +531,7 @@ fun SiftRoot() {
                         SiftJobBus.state.value = ApplyUiState.Idle
                         if (cleanFlow) {
                             cleanFlow = false
-                            val moved = planSummary?.moveCount ?: 0
+                            val moved = planSummary?.workCount ?: 0
                             scope.launch {
                                 val trashCount = runCatching {
                                     withContext(Dispatchers.IO) { repository?.trashPage()?.totalCount ?: 0 }

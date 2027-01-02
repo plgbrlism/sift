@@ -1,11 +1,15 @@
 package app.sift.android.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import app.sift.android.ui.model.DuplicateSummaryUi
 import app.sift.android.ui.model.PlanCapabilities
+import app.sift.android.ui.model.PlanKindUi
 import app.sift.android.ui.model.PlanSummaryUi
 import app.sift.android.ui.plan.PlanReviewScreen
 import app.sift.android.ui.theme.SiftTheme
@@ -59,6 +63,36 @@ class PlanUiTest {
         rule.onNodeWithText("Files changed since this plan. Refresh the plan.").assertIsDisplayed()
         rule.onNodeWithText("Refresh plan").assertIsDisplayed()
         rule.onNodeWithText("Apply").assertDoesNotExist()
+    }
+
+    @Test
+    fun cleanPlanWithZeroFolderMovesEnablesApplyFromCleanCopies() {
+        var applied = 0
+        val clean = summary(stale = false, moves = 0).copy(
+            kind = PlanKindUi.Clean,
+            duplicates = DuplicateSummaryUi(active = true, groups = 1, copies = 2),
+        )
+        rule.setContent {
+            SiftTheme(themeMode = app.sift.android.ui.model.ThemeMode.Light) {
+                PlanReviewScreen(
+                    summary = clean,
+                    groups = emptyList(),
+                    capabilities = PlanCapabilities(),
+                    expanded = false,
+                    editMessage = null,
+                    editError = null,
+                    loadItemsPage = { _, _, _ -> app.sift.android.ui.model.PlanItemsPageUi(emptyList(), 0, null) },
+                    onPreviewEdit = { clean },
+                    onEdit = {},
+                    onRefresh = {},
+                    onBack = {},
+                    onApply = { applied++ },
+                )
+            }
+        }
+        rule.onNodeWithText("Move 2 copies to Trash").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(1, applied)
     }
 
     @Test

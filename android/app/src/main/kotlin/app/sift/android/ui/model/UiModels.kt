@@ -58,7 +58,10 @@ data class PlanSummaryUi(
     val applyActionLabel: String? = null,
     val kind: PlanKindUi = PlanKindUi.Sort,
     val duplicates: DuplicateSummaryUi = DuplicateSummaryUi(),
-)
+) {
+    val workCount: Int
+        get() = maxOf(moveCount, if (duplicates.active) duplicates.copies else 0)
+}
 
 data class PlanGroupUi(
     val id: String,

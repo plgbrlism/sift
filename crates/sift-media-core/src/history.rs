@@ -85,6 +85,9 @@ fn latest_operations(library: &Library) -> Result<Vec<(u64, OperationRecord)>> {
 pub fn list(library: &Library) -> Result<Vec<HistoryOperation>> {
     let mut out = Vec::new();
     for (_, record) in latest_operations(library)? {
+        if record.plan_id.is_empty() || record.kind == "empty_trash" {
+            continue;
+        }
         out.push(summary(library, &record)?);
     }
     Ok(out)

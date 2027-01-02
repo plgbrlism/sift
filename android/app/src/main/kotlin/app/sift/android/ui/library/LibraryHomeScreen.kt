@@ -14,19 +14,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.Velocity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -97,13 +97,13 @@ fun LibraryHomeScreen(
     onToggleIncludeAll: (Boolean) -> Unit,
     onSort: () -> Unit,
 ) {
-    PullRefreshBox(scanning = sorter.scanning, onRescan = onRescan) {
+    PullRefreshBox(scanning = sorter.scanning, onRescan = onRescan) { scrollState ->
         Column(Modifier.fillMaxSize()) {
             BlankScreenHeader()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(horizontal = 16.dp)
                     .padding(top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -196,42 +196,39 @@ fun LibraryHomeScreen(
 private fun PullRefreshBox(
     scanning: Boolean,
     onRescan: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (ScrollState) -> Unit,
 ) {
+    val scrollState = rememberScrollState()
     var pull by remember { mutableFloatStateOf(0f) }
     val threshold = with(LocalDensity.current) { 96.dp.toPx() }
     val currentScanning by rememberUpdatedState(scanning)
     val currentOnRescan by rememberUpdatedState(onRescan)
-    LaunchedEffect(scanning) {
-        if (scanning) pull = 0f
-    }
-    val connection = remember(threshold) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (currentScanning) return Offset.Zero
-                if (available.y > 0f) {
-                    pull = (pull + available.y).coerceAtMost(threshold * 1.4f)
-                    return Offset(0f, available.y)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("sort-home-scroll")
+            .pointerInput(threshold) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (currentScanning || scrollState.value != 0) return@awaitEachGesture
+                    var total = 0f
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!currentScanning && total >= threshold) currentOnRescan()
+                            pull = 0f
+                            break
+                        }
+                        total = (total + change.positionChange().y).coerceAtLeast(0f)
+                        pull = (total / threshold).coerceIn(0f, 1.4f)
+                    }
                 }
-                if (available.y < 0f && pull > 0f) {
-                    pull = (pull + available.y).coerceAtLeast(0f)
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val trigger = !currentScanning && pull >= threshold
-                pull = 0f
-                if (trigger) currentOnRescan()
-                return Velocity.Zero
-            }
-        }
-    }
-    Box(Modifier.fillMaxSize().nestedScroll(connection)) {
-        content()
+            },
+    ) {
+        content(scrollState)
         if (scanning || pull > 0f) {
-            val reveal = if (scanning) 1f else (pull / threshold).coerceIn(0f, 1f)
+            val reveal = if (scanning) 1f else (pull / 1f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

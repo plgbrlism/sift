@@ -51,21 +51,22 @@ fun MorphCookie(
     ringSweep: Float = 1f,
 ) {
     val color = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier = modifier.size(size)) {
-        val stroke = (this.size.minDimension * 0.045f).coerceAtLeast(2f)
-        val radius = this.size.minDimension / 2f - stroke / 2f
-        drawCircle(
-            color = track.copy(alpha = 0.55f),
-            radius = radius,
-            style = Stroke(stroke),
-        )
-        if (ringSweep > 0f) {
+        val stroke = (this.size.minDimension * 0.07f).coerceAtLeast(3f)
+        val cookieRadius = this.size.minDimension * 0.32f
+        val trailRadius = cookieRadius + stroke * 0.35f
+        val trailSweep = 105f * ringSweep.coerceIn(0f, 1f)
+        if (trailSweep > 0f) {
             drawArc(
-                color = color.copy(alpha = 0.45f),
-                startAngle = rotation - 90f,
-                sweepAngle = 360f * ringSweep.coerceIn(0f, 1f),
+                color = color,
+                startAngle = rotation - trailSweep,
+                sweepAngle = trailSweep,
                 useCenter = false,
+                topLeft = Offset(
+                    this.size.width / 2f - trailRadius,
+                    this.size.height / 2f - trailRadius,
+                ),
+                size = androidx.compose.ui.geometry.Size(trailRadius * 2f, trailRadius * 2f),
                 style = Stroke(stroke, cap = StrokeCap.Round),
             )
         }
@@ -133,7 +134,7 @@ fun SmallMorphCookie(
             rotation = rotation,
             size = 42.dp,
             modifier = modifier,
-            ringSweep = 0.65f,
+            ringSweep = 1f,
         )
     } else {
         MorphCookie(

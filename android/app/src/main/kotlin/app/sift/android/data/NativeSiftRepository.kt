@@ -720,6 +720,8 @@ class NativeSiftRepository private constructor(
                         originalPath = item.optString("source"),
                         sizeBytes = item.optLong("size"),
                         dateLabel = item.optString("cleaned_at").take(10),
+                        cleanPlanId = item.optString("clean_plan_id"),
+                        operationId = item.optString("operation_id"),
                     ),
                 )
             }
